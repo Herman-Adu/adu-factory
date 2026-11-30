@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  agentDrift, assertRegular, cliAgents, hashAgentsDir, installAgents, loadAgents, modelFor, parseAgent,
+  agentDrift, assertRegular, assertRegularPath, cliAgents, hashAgentsDir, installAgents, loadAgents, modelFor, parseAgent,
 } from "../src/agents.ts";
 import { ConfigSchema, FactoryLockSchema } from "../src/schemas.ts";
 
@@ -218,6 +218,36 @@ describe("pinning", () => {
     }
     assert.throws(() => assertRegular(dirty), /link\.ts.*symlink/);
     assert.throws(() => assertRegular(path.join(dirty, "sub", "link.ts")), /symlink/);
+  });
+
+  it("assertRegularPath refuses a symlinked parent directory, not just a symlinked leaf", (t) => {
+    const root = tmp();
+    const outside = path.join(root, "outside");
+    write(path.join(outside, "src"), "a.ts", "x");
+    const template = path.join(root, "template");
+    fs.mkdirSync(template);
+    try {
+      fs.symlinkSync(outside, path.join(template, "factory"), "dir"); // factory -> outside
+    } catch {
+      t.skip("this machine cannot create directory symlinks");
+      return;
+    }
+    // factory/src is a real directory *by lstat of its last component*, but its parent is a link.
+    assert.throws(() => assertRegularPath(template, "factory/src"), /factory is a symlink/);
+  });
+
+  it("assertRegularPath refuses a symlinked starter file such as checks.json", (t) => {
+    const root = tmp();
+    const template = path.join(root, "template");
+    write(path.join(template, "factory"), "real.json", "{}");
+    try {
+      fs.symlinkSync(path.join(template, "factory", "real.json"), path.join(template, "factory", "checks.json"), "file");
+    } catch {
+      t.skip("this machine cannot create symlinks");
+      return;
+    }
+    assert.throws(() => assertRegularPath(template, "factory/checks.json"), /checks\.json is a symlink/);
+    assert.doesNotThrow(() => assertRegularPath(template, "factory/real.json"));
   });
 
   it("install with no template agents leaves an empty directory and an empty lock entry", () => {

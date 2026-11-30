@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { assertRegular, installAgents } from "../src/agents.ts";
+import { assertRegularPath, installAgents } from "../src/agents.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
 const target = process.argv[2] ? path.resolve(process.argv[2]) : null;
@@ -34,8 +34,10 @@ const refreshed = ["factory/src", "factory/bin", ".github/workflows/conventions.
 const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/worktree.json"];
 
 // Everything copied must be real files in the pinned commit: a symlink would be copied
-// as a link (or followed) and bring in content the SHA below does not describe.
-for (const rel of refreshed) assertRegular(path.join(template, rel));
+// as a link (or followed) and bring in content the SHA below does not describe. That
+// includes the starter files (checks.json supplies shell commands) and every parent
+// directory on the way down, not just the leaf.
+for (const rel of [...refreshed, ...keepIfPresent, "factory/agents"]) assertRegularPath(template, rel);
 
 for (const rel of refreshed) {
   const from = path.join(template, rel);

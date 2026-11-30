@@ -202,6 +202,22 @@ const lstatOrNull = (p: string): fs.Stats | null => {
  * dangling one) would install content that is not in the pinned template commit.
  * bin/install runs this on everything it copies.
  */
+export function assertRegularPath(root: string, rel: string): void {
+  // lstat inspects only the last component, so a symlinked parent (factory -> elsewhere)
+  // would pass assertRegular on factory/src. Walk every component from the root.
+  // A path that does not exist is nothing to copy (an optional starter, an empty agents dir).
+  let cur = root;
+  for (const part of rel.split("/")) {
+    cur = path.join(cur, part);
+    const st = lstatOrNull(cur);
+    if (st === null) return;
+    if (st.isSymbolicLink()) {
+      throw new Error(`${cur} is a symlink; the install copies real files only, so it stays pinned to the template commit`);
+    }
+  }
+  assertRegular(cur);
+}
+
 export function assertRegular(p: string): void {
   const st = fs.lstatSync(p);
   if (st.isSymbolicLink()) throw new Error(`${p} is a symlink; the install copies real files only, so it stays pinned to the template commit`);
