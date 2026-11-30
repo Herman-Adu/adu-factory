@@ -1,0 +1,6 @@
+{
+  "base": "main",
+  "copy": [".env.local", ".env"],
+  "postSetup": [["npm", "ci", "--prefer-offline"]],
+  "devServer": null
+}

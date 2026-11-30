@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+import { globToRegExp, protectedViolations, runGate } from "../src/gate.ts";
+
+describe("protected paths", () => {
+  const patterns = ["factory/**", ".github/**", ".claude/**"];
+
+  it("matches nested files under a protected directory", () => {
+    assert.deepEqual(protectedViolations(["factory/checks.json", ".github/workflows/ci.yml", "src/a.ts"], patterns), [
+      "factory/checks.json",
+      ".github/workflows/ci.yml",
+    ]);
+  });
+
+  it("does not match a lookalike", () => {
+    assert.deepEqual(protectedViolations(["factory-notes.md", "src/factory/x.ts"], patterns), []);
+  });
+
+  it("a single star stays within one segment", () => {
+    assert.equal(globToRegExp("src/*.ts").test("src/a.ts"), true);
+    assert.equal(globToRegExp("src/*.ts").test("src/deep/a.ts"), false);
+  });
+});
+
+describe("runGate", () => {
+  /** A bare origin with main, plus a clone whose branch edits one file. */
+  function fixture(changed: string) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-"));
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, stdio: "pipe" });
+    const origin = path.join(dir, "origin.git");
+    git(dir, "init", "--bare", "-b", "main", origin);
+    const work = path.join(dir, "work");
+    git(dir, "clone", origin, work);
+    git(work, "config", "user.email", "t@example.com");
+    git(work, "config", "user.name", "t");
+    fs.writeFileSync(path.join(work, "README.md"), "x");
+    git(work, "add", ".");
+    git(work, "commit", "-m", "init");
+    git(work, "push", "origin", "main");
+    git(work, "checkout", "-b", "feat/1-x");
+    fs.mkdirSync(path.dirname(path.join(work, changed)), { recursive: true });
+    fs.writeFileSync(path.join(work, changed), "y");
+    git(work, "add", ".");
+    git(work, "commit", "-m", "change");
+    return work;
+  }
+  const opts = (work: string, command: string) => ({
+    checks: { schemaVersion: 1 as const, checks: [{ name: "c", command, timeoutSeconds: 20 }] },
+    worktree: work, protectedPaths: ["factory/**"], base: "main", round: 1, phase: "pre-review" as const,
+  });
+
+  it("passes a green check on an ordinary change", () => {
+    const r = runGate(opts(fixture("src/a.ts"), `node -e "process.exit(0)"`));
+    assert.equal(r.passed, true);
+  });
+
+  it("fails a broken check and keeps the output tail", () => {
+    const r = runGate(opts(fixture("src/a.ts"), `node -e "console.error('boom'); process.exit(3)"`));
+    assert.equal(r.passed, false);
+    assert.equal(r.results[0]?.exitCode, 3);
+    assert.match(r.results[0]?.tail ?? "", /boom/);
+  });
+
+  it("fails a green build that touches a protected path", () => {
+    const r = runGate(opts(fixture("factory/checks.json"), `node -e "process.exit(0)"`));
+    assert.equal(r.passed, false);
+    assert.deepEqual(r.protectedViolations, ["factory/checks.json"]);
+  });
+});

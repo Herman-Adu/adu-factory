@@ -1,0 +1,105 @@
+// The factory's files are a contract: versioned Zod schemas, from day one.
+// Anything added later goes in under a schemaVersion bump.
+import { z } from "zod";
+
+export const STAGES = [
+  "queued", "intake", "build", "gate", "review", "approve", "merging", "merged",
+  "needs-info", "needs-human", "rejected",
+] as const;
+export const Stage = z.enum(STAGES);
+export type Stage = z.infer<typeof Stage>;
+
+export const VERDICTS = ["PROCEED", "NEEDS-INFO", "REJECT", "APPROVE", "CHANGES", "ESCALATE"] as const;
+export const Verdict = z.enum(VERDICTS);
+export type Verdict = z.infer<typeof Verdict>;
+
+export const Risk = z.enum(["low", "medium", "high"]);
+export type Risk = z.infer<typeof Risk>;
+
+const Iso = z.iso.datetime();
+
+export const GateResult = z.object({
+  round: z.number().int().min(1),
+  phase: z.enum(["pre-review", "pre-merge"]),
+  passed: z.boolean(),
+  at: Iso,
+  protectedViolations: z.array(z.string()),
+  results: z.array(
+    z.object({
+      name: z.string(),
+      exitCode: z.number().int().nullable(),
+      durationMs: z.number().int().min(0),
+      timedOut: z.boolean(),
+      tail: z.string(),
+    }),
+  ),
+});
+export type GateResult = z.infer<typeof GateResult>;
+
+export const JobSchema = z.object({
+  schemaVersion: z.literal(1),
+  issue: z.number().int().min(1),
+  stage: Stage,
+  round: z.number().int().min(1),
+  // Allowed values are the project's, set in config.json, so this stays a slug here.
+  surface: z.string().regex(/^[a-z][a-z-]*$/),
+  risk: Risk.nullable(),
+  history: z.array(z.object({ stage: Stage, at: Iso, by: z.string() })).min(1),
+  gate: GateResult.nullable(),
+  verdicts: z.array(
+    z.object({ agent: z.string(), round: z.number().int().min(1), verdict: Verdict, at: Iso }),
+  ),
+  pr: z.number().int().min(1).nullable(),
+  timings: z.object({ startedAt: Iso, updatedAt: Iso, finishedAt: Iso.nullable() }),
+});
+export type Job = z.infer<typeof JobSchema>;
+
+export const ChecksSchema = z.object({
+  schemaVersion: z.literal(1),
+  checks: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        command: z.string().min(1),
+        timeoutSeconds: z.number().int().min(1),
+      }),
+    )
+    .min(1),
+});
+export type Checks = z.infer<typeof ChecksSchema>;
+
+export const ConfigSchema = z.object({
+  schemaVersion: z.literal(1),
+  queueLabel: z.string().min(1),
+  concurrency: z.number().int().min(1),
+  maxRounds: z.number().int().min(1),
+  autoMerge: z.boolean(),
+  surfaces: z.array(z.string()).min(1),
+  exclusiveSurfaces: z.array(z.string()),
+  protectedPaths: z.array(z.string()),
+  models: z.object({
+    intake: z.string(), builder: z.string(), reviewer: z.string(), approver: z.string(),
+  }),
+  routing: z.object({
+    always: z.array(z.string()),
+    bySurface: z.record(z.string(), z.array(z.string())),
+    byRisk: z.record(z.string(), z.array(z.string())),
+  }),
+});
+export type Config = z.infer<typeof ConfigSchema>;
+
+export const WorktreeConfigSchema = z.object({
+  base: z.string().default("main"),
+  copy: z.array(z.string()).default([]),
+  postSetup: z.array(z.array(z.string()).min(1)).default([]),
+  devServer: z
+    .object({
+      command: z.array(z.string()).min(1),
+      port: z.number().int().min(1024),
+      health: z.string(),
+      expect: z.number().int(),
+    })
+    .nullable()
+    .default(null),
+});
+export type WorktreeConfig = z.infer<typeof WorktreeConfigSchema>;

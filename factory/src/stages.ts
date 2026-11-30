@@ -1,0 +1,151 @@
+// The stage machine. Pure: no I/O, so every rule is unit-testable.
+//
+//   queued -> intake -> build -> gate -> review -> approve -> merging -> merged
+//
+// Only this module decides what a legal move is. Agents ask the orchestrator,
+// the orchestrator calls bin/job, bin/job calls transition().
+import { route } from "./route.ts";
+import type { Config, GateResult, Job, Risk, Stage, Verdict } from "./schemas.ts";
+
+export class IllegalMove extends Error {
+  constructor(from: Stage, to: Stage, why: string) {
+    super(`illegal move ${from} -> ${to}: ${why}`);
+    this.name = "IllegalMove";
+  }
+}
+
+const EDGES: Record<Stage, Stage[]> = {
+  queued: ["intake"],
+  intake: ["build", "needs-info", "rejected"],
+  build: ["gate"],
+  gate: ["review", "build", "needs-human", "merging"],
+  review: ["approve", "build", "needs-human"],
+  approve: ["merging", "needs-human"],
+  merging: ["merged", "gate", "needs-human"],
+  merged: [],
+  "needs-info": ["intake"],
+  "needs-human": ["build", "merged"],
+  rejected: [],
+};
+
+export const isTerminal = (s: Stage) => EDGES[s].length === 0;
+
+/** The latest verdict this agent gave in the given round (default: the current one). */
+export function verdictOf(job: Job, agent: string, round = job.round): Verdict | null {
+  const mine = job.verdicts.filter((v) => v.agent === agent && v.round === round);
+  return mine.at(-1)?.verdict ?? null;
+}
+
+const gatePassed = (g: GateResult | null, job: Job, phase: GateResult["phase"]) =>
+  g !== null && g.passed && g.round === job.round && g.phase === phase;
+
+const gateFailed = (g: GateResult | null, job: Job) => g !== null && !g.passed && g.round === job.round;
+
+/** Things only the outside world can know. The caller observes them; this module never does. */
+export interface Facts {
+  /** The job's PR is merged on the git host (a human merged it: auto-merge is off). */
+  prMerged?: boolean;
+}
+
+/** Returns why the move is refused, or null when it is legal. */
+export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}): string | null {
+  const from = job.stage;
+  if (!EDGES[from].includes(to)) {
+    return `no such edge (allowed from ${from}: ${EDGES[from].join(", ") || "none, it is terminal"})`;
+  }
+  const budgetLeft = job.round < config.maxRounds;
+
+  switch (`${from}>${to}`) {
+    case "intake>build":
+      if (verdictOf(job, "intake") !== "PROCEED") return "intake has not given PROCEED";
+      if (job.risk === null) return "intake PROCEED must set a risk";
+      return null;
+    case "intake>needs-info":
+      return verdictOf(job, "intake") === "NEEDS-INFO" ? null : "intake has not given NEEDS-INFO";
+    case "intake>rejected":
+      return verdictOf(job, "intake") === "REJECT" ? null : "intake has not given REJECT";
+
+    case "build>gate":
+      return null; // the builder has committed; the gate is what judges it
+
+    case "gate>review":
+      return gatePassed(job.gate, job, "pre-review") ? null : "review requires a passing gate for this round";
+    case "gate>build":
+      if (!gateFailed(job.gate, job)) return "the gate has not failed this round";
+      return budgetLeft ? null : `round ${job.round} is the last (maxRounds ${config.maxRounds}); this goes to needs-human`;
+    case "gate>needs-human":
+      if (!gateFailed(job.gate, job)) return "the gate has not failed this round";
+      return budgetLeft ? `round ${job.round} of ${config.maxRounds}: send it back to build` : null;
+    case "gate>merging":
+      return gatePassed(job.gate, job, "pre-merge") ? null : "merging requires a passing pre-merge gate";
+
+    case "review>approve":
+    case "review>build":
+    case "review>needs-human": {
+      if (job.risk === null) return "job has no risk";
+      const reviewers = route(job.surface, job.risk as Risk, config).reviewers;
+      const given = reviewers.map((r) => verdictOf(job, r));
+      if (given.includes(null)) {
+        return `waiting for ${reviewers.filter((_, i) => given[i] === null).join(", ")}`;
+      }
+      const changes = given.includes("CHANGES");
+      if (to === "approve") return changes ? "a reviewer asked for CHANGES" : null;
+      if (!changes) return "every reviewer approved; this goes to approve";
+      if (to === "build") return budgetLeft ? null : `round ${job.round} is the last; this goes to needs-human`;
+      return budgetLeft ? `round ${job.round} of ${config.maxRounds}: send it back to build` : null;
+    }
+
+    case "approve>merging":
+      if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
+      if (!config.autoMerge) return "autoMerge is off: a human merges the PR";
+      return null;
+    case "approve>needs-human":
+      return verdictOf(job, "approver") === "ESCALATE" ? null : "the approver has not ESCALATEd";
+
+    case "merging>merged":
+      return gatePassed(job.gate, job, "pre-merge") ? null : "merged requires a passing pre-merge gate";
+    case "needs-human>merged":
+      return facts.prMerged ? null : "the PR is not merged on the git host";
+    case "merging>gate":
+    case "merging>needs-human":
+    case "needs-human>build":
+    case "needs-info>intake":
+    case "queued>intake":
+      return null;
+  }
+  return `no rule for ${from} -> ${to}`;
+}
+
+export function transition(job: Job, to: Stage, config: Config, by: string, now: Date, facts: Facts = {}): Job {
+  const why = refusal(job, to, config, facts);
+  if (why !== null) throw new IllegalMove(job.stage, to, why);
+
+  const at = now.toISOString();
+  const backToBuild = to === "build" && job.stage !== "intake";
+  const done = to === "merged" || to === "rejected";
+  return {
+    ...job,
+    stage: to,
+    round: backToBuild ? job.round + 1 : job.round,
+    gate: to === "build" ? null : job.gate,
+    history: [...job.history, { stage: to, at, by }],
+    timings: { ...job.timings, updatedAt: at, finishedAt: done ? at : job.timings.finishedAt },
+  };
+}
+
+export function recordVerdict(job: Job, agent: string, verdict: Verdict, now: Date, risk?: Risk): Job {
+  const at = now.toISOString();
+  return {
+    ...job,
+    risk: risk ?? job.risk,
+    verdicts: [...job.verdicts, { agent, round: job.round, verdict, at }],
+    timings: { ...job.timings, updatedAt: at },
+  };
+}
+
+export function recordGate(job: Job, gate: GateResult, now: Date): Job {
+  if (job.stage !== "gate") {
+    throw new IllegalMove(job.stage, job.stage, "a gate result can only be recorded in the gate stage");
+  }
+  return { ...job, gate, timings: { ...job.timings, updatedAt: now.toISOString() } };
+}

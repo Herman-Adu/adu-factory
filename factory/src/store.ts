@@ -1,0 +1,97 @@
+// Job files. This module is the single writer of job.json: every other
+// module asks for a change through it, and it validates before and after.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  ChecksSchema, ConfigSchema, JobSchema, WorktreeConfigSchema,
+  type Checks, type Config, type Job, type WorktreeConfig,
+} from "./schemas.ts";
+
+/** The main checkout, wherever the command runs from (a worktree included). */
+export function mainRoot(from: string = process.cwd()): string {
+  if (process.env["FACTORY_ROOT"]) return path.resolve(process.env["FACTORY_ROOT"]);
+  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    cwd: from, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+  const abs = path.resolve(common);
+  return path.basename(abs) === ".git" ? path.dirname(abs) : abs;
+}
+
+const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, "utf8"));
+
+export const loadConfig = (root: string): Config => ConfigSchema.parse(readJson(path.join(root, "factory/config.json")));
+export const loadChecks = (root: string): Checks => ChecksSchema.parse(readJson(path.join(root, "factory/checks.json")));
+export const loadWorktreeConfig = (root: string): WorktreeConfig =>
+  WorktreeConfigSchema.parse(readJson(path.join(root, "factory/worktree.json")));
+
+export const jobId = (issue: number) => `issue-${issue}`;
+const jobDir = (root: string, id: string) => path.join(root, "factory/jobs", id);
+const jobFile = (root: string, id: string) => path.join(jobDir(root, id), "job.json");
+
+export function readJob(root: string, id: string): Job {
+  const file = jobFile(root, id);
+  if (!fs.existsSync(file)) throw new Error(`no job ${id} (looked for ${file})`);
+  return JobSchema.parse(readJson(file));
+}
+
+export function listJobs(root: string): Job[] {
+  const dir = path.join(root, "factory/jobs");
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((d) => fs.existsSync(path.join(dir, d, "job.json")))
+    .map((d) => readJob(root, d));
+}
+
+/**
+ * Write-then-rename, so a kill mid-write leaves the previous file intact and
+ * never a half-written one. A stray .tmp is ignored by readers.
+ */
+export function writeJob(root: string, job: Job): void {
+  const valid = JobSchema.parse(job);
+  const id = jobId(valid.issue);
+  fs.mkdirSync(jobDir(root, id), { recursive: true });
+  const tmp = `${jobFile(root, id)}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(valid, null, 2)}\n`);
+  fs.renameSync(tmp, jobFile(root, id));
+  maybeCrash(valid.stage);
+}
+
+/**
+ * Test hook: FACTORY_CRASH_AFTER=<stage> kills the process the moment a job is
+ * persisted in that stage, so acceptance can prove resume-from-files works.
+ */
+function maybeCrash(stage: string): void {
+  if (process.env["FACTORY_CRASH_AFTER"] === stage) {
+    console.error(`factory: FACTORY_CRASH_AFTER=${stage}, dying now`);
+    process.exit(86);
+  }
+}
+
+export function newJob(issue: number, surface: string, now: Date, by: string): Job {
+  const at = now.toISOString();
+  return JobSchema.parse({
+    schemaVersion: 1, issue, stage: "queued", round: 1, surface, risk: null,
+    history: [{ stage: "queued", at, by }], gate: null, verdicts: [], pr: null,
+    timings: { startedAt: at, updatedAt: at, finishedAt: null },
+  });
+}
+
+/** What the orchestrator should do next for a job found on disk. In-flight stages restart. */
+export function nextAction(job: Job): string {
+  switch (job.stage) {
+    case "queued": return "run intake";
+    case "intake": return "run the intake agent";
+    case "build": return `run the builder (round ${job.round})`;
+    case "gate": return job.gate && job.gate.round === job.round ? "advance on the recorded gate result" : "run the gate";
+    case "review": return "run the routed reviewers";
+    case "approve": return "run the approver";
+    case "merging": return "re-run the pre-merge gate, then merge";
+    case "needs-info": return "wait for the author, then back to intake";
+    case "needs-human": return "wait for a human: merge the PR, or comment to send it back to build";
+    case "merged": return "done";
+    case "rejected": return "done";
+  }
+}

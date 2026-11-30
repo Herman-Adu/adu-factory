@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    { "name": "typecheck", "command": "npm run typecheck", "timeoutSeconds": 120 },
+    { "name": "test", "command": "npm test", "timeoutSeconds": 300 }
+  ]
+}

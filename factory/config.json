@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "queueLabel": "ready-for-agent",
+  "concurrency": 2,
+  "maxRounds": 2,
+  "autoMerge": false,
+  "surfaces": ["contract", "ui", "strapi-schema", "strapi-content", "security", "content", "infra", "docs"],
+  "exclusiveSurfaces": ["strapi-schema"],
+  "protectedPaths": ["factory/**", ".github/**", ".claude/**"],
+  "models": {
+    "intake": "strong",
+    "builder": "strong",
+    "reviewer": "strong",
+    "approver": "strong"
+  },
+  "routing": {
+    "always": ["reviewer-spec", "reviewer-standards"],
+    "bySurface": {
+      "ui": ["reviewer-ui"],
+      "security": ["reviewer-security"],
+      "strapi-schema": ["reviewer-schema"]
+    },
+    "byRisk": {
+      "high": ["reviewer-security"]
+    }
+  }
+}

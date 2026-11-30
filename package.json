@@ -1,0 +1,20 @@
+{
+  "name": "adu-factory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Adu Dev software factory: the portable spine (job state machine, gate, router, worktrees).",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"factory/test/*.test.ts\"",
+    "verify": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

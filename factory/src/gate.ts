@@ -1,0 +1,75 @@
+// The deterministic brake. Checks come from the MAIN checkout's checks.json, so
+// a branch cannot edit the checks it is judged by; any change to a protected
+// path fails the gate outright.
+import { execFileSync, spawnSync } from "node:child_process";
+
+import type { Checks, GateResult } from "./schemas.ts";
+
+/** `dir/**` matches anything under dir; `*` stays within one path segment. */
+export function globToRegExp(glob: string): RegExp {
+  let out = "";
+  for (let i = 0; i < glob.length; i += 1) {
+    const c = glob[i] as string;
+    if (c === "*" && glob[i + 1] === "*") {
+      out += ".*";
+      i += 1;
+      if (glob[i + 1] === "/") i += 1;
+    } else if (c === "*") out += "[^/]*";
+    else out += c.replace(/[.+^${}()|[\]\\?]/g, "\\$&");
+  }
+  return new RegExp(`^${out}$`);
+}
+
+export function protectedViolations(files: string[], patterns: string[]): string[] {
+  const res = patterns.map(globToRegExp);
+  return files.filter((f) => res.some((r) => r.test(f)));
+}
+
+export function changedFiles(worktree: string, base: string): string[] {
+  const out = execFileSync("git", ["diff", "--name-only", `origin/${base}...HEAD`], {
+    cwd: worktree, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  return out.split(/\r?\n/).filter(Boolean);
+}
+
+const tailOf = (text: string) => text.trimEnd().split(/\r?\n/).slice(-30).join("\n").slice(-2000);
+
+export interface RunOptions {
+  checks: Checks;
+  worktree: string;
+  protectedPaths: string[];
+  base: string;
+  round: number;
+  phase: GateResult["phase"];
+  now?: () => Date;
+}
+
+export function runGate(opts: RunOptions): GateResult {
+  const now = opts.now ?? (() => new Date());
+  const violations = protectedViolations(changedFiles(opts.worktree, opts.base), opts.protectedPaths);
+
+  const results = opts.checks.checks.map((c) => {
+    const started = Date.now();
+    const r = spawnSync(c.command, {
+      cwd: opts.worktree, shell: true, encoding: "utf8", timeout: c.timeoutSeconds * 1000,
+      maxBuffer: 32 * 1024 * 1024, windowsHide: true,
+    });
+    const timedOut = r.error !== undefined && "code" in r.error && r.error.code === "ETIMEDOUT";
+    return {
+      name: c.name,
+      exitCode: r.status,
+      durationMs: Date.now() - started,
+      timedOut,
+      tail: tailOf(`${r.stdout ?? ""}${r.stderr ?? ""}`),
+    };
+  });
+
+  return {
+    round: opts.round,
+    phase: opts.phase,
+    passed: violations.length === 0 && results.every((r) => r.exitCode === 0 && !r.timedOut),
+    at: now().toISOString(),
+    protectedViolations: violations,
+    results,
+  };
+}

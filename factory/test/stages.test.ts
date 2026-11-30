@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
+import { IllegalMove, recordGate, recordVerdict, transition } from "../src/stages.ts";
+import { newJob } from "../src/store.ts";
+import { route } from "../src/route.ts";
+import fs from "node:fs";
+
+const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
+const t0 = new Date("2026-11-30T10:00:00Z");
+
+const go = (job: Job, to: Parameters<typeof transition>[1]) => transition(job, to, config, "test", t0);
+const gate = (job: Job, over: Partial<GateResult> = {}): Job =>
+  recordGate(job, {
+    round: job.round, phase: "pre-review", passed: true, at: t0.toISOString(), protectedViolations: [], results: [], ...over,
+  }, t0);
+
+/** queued job taken to the build stage through a stub intake. */
+function atBuild(surface = "contract"): Job {
+  let j = go(newJob(1, surface, t0, "test"), "intake");
+  j = recordVerdict(j, "intake", "PROCEED", t0, "low");
+  return go(j, "build");
+}
+
+const approveAll = (job: Job): Job =>
+  route(job.surface, job.risk ?? "low", config).reviewers.reduce((j, r) => recordVerdict(j, r, "APPROVE", t0), job);
+
+describe("illegal moves are refused", () => {
+  it("queued cannot jump straight to build", () => {
+    assert.throws(() => go(newJob(1, "contract", t0, "test"), "build"), IllegalMove);
+  });
+
+  it("review needs a passing gate", () => {
+    const j = go(atBuild(), "gate");
+    assert.throws(() => go(j, "review"), /passing gate/);
+    assert.throws(() => go(gate(j, { passed: false }), "review"), /passing gate/);
+  });
+
+  it("a gate passed in an earlier round does not count", () => {
+    const j = go(atBuild(), "gate");
+    assert.throws(() => go(gate(j, { round: 5 }), "review"), IllegalMove);
+  });
+
+  it("merge needs the approver's APPROVE, and auto-merge is off", () => {
+    let j = go(gate(go(atBuild(), "gate")), "review");
+    j = go(approveAll(j), "approve");
+    assert.throws(() => go(j, "merging"), /APPROVE/);
+    assert.throws(() => go(recordVerdict(j, "approver", "APPROVE", t0), "merging"), /autoMerge is off/);
+  });
+
+  it("a terminal job goes nowhere", () => {
+    let j = go(newJob(1, "contract", t0, "test"), "intake");
+    j = go(recordVerdict(j, "intake", "REJECT", t0), "rejected");
+    assert.throws(() => go(j, "intake"), /terminal/);
+  });
+
+  it("intake cannot proceed without a verdict or a risk", () => {
+    const j = go(newJob(1, "contract", t0, "test"), "intake");
+    assert.throws(() => go(j, "build"), /PROCEED/);
+    assert.throws(() => go(recordVerdict(j, "intake", "PROCEED", t0), "build"), /risk/);
+  });
+});
+
+describe("the happy path, with auto-merge off", () => {
+  it("ends in needs-human, then merged once the host says the PR merged", () => {
+    let j = go(gate(go(atBuild(), "gate")), "review");
+    assert.throws(() => go(j, "approve"), /waiting for reviewer-spec/);
+    j = go(approveAll(j), "approve");
+    j = go(recordVerdict(j, "approver", "ESCALATE", t0), "needs-human");
+    assert.throws(() => go(j, "merged"), /not merged/);
+    j = transition(j, "merged", config, "reconcile", t0, { prMerged: true });
+    assert.equal(j.stage, "merged");
+    assert.notEqual(j.timings.finishedAt, null);
+  });
+});
+
+describe("rounds", () => {
+  it("a failed gate goes back to build once, then to needs-human", () => {
+    let j = gate(go(atBuild(), "gate"), { passed: false });
+    assert.throws(() => go(j, "needs-human"), /send it back to build/);
+    j = go(j, "build");
+    assert.equal(j.round, 2);
+    assert.equal(j.gate, null);
+    j = gate(go(j, "gate"), { passed: false });
+    assert.throws(() => go(j, "build"), /needs-human/);
+    assert.equal(go(j, "needs-human").stage, "needs-human");
+  });
+
+  it("verdicts from an earlier round do not carry over", () => {
+    let j = go(gate(go(atBuild(), "gate")), "review");
+    j = recordVerdict(j, "reviewer-spec", "CHANGES", t0);
+    j = recordVerdict(j, "reviewer-standards", "APPROVE", t0);
+    j = go(j, "build");
+    j = go(gate(go(j, "gate")), "review");
+    assert.throws(() => go(j, "approve"), /waiting for/);
+  });
+
+  it("any CHANGES blocks approve and sends it back", () => {
+    let j = go(gate(go(atBuild(), "gate")), "review");
+    j = recordVerdict(recordVerdict(j, "reviewer-spec", "CHANGES", t0), "reviewer-standards", "APPROVE", t0);
+    assert.throws(() => go(j, "approve"), /CHANGES/);
+    assert.equal(go(j, "build").round, 2);
+  });
+});
+
+describe("routing", () => {
+  it("adds reviewers by surface and by risk, without duplicates", () => {
+    assert.deepEqual(route("contract", "low", config).reviewers, ["reviewer-spec", "reviewer-standards"]);
+    assert.deepEqual(route("ui", "low", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-ui"]);
+    assert.deepEqual(route("security", "high", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-security"]);
+  });
+});

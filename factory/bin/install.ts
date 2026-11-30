@@ -1,0 +1,55 @@
+// bin/install <target-repo>: copy the spine into a project and pin the template SHA.
+//
+// Always refreshed: factory/src, factory/bin, .github/workflows/conventions.yml.
+// Never overwritten if present: factory/config.json, checks.json, worktree.json
+// (they are the project's own). Writes factory.lock.json with the template's commit.
+//
+// The target needs `zod` as a dependency and a clean template checkout is
+// required, so the pinned SHA describes exactly what was copied.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+const template = path.resolve(import.meta.dirname, "../..");
+const target = process.argv[2] ? path.resolve(process.argv[2]) : null;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+function fail(msg: string): never {
+  console.error(`install: ${msg}`);
+  process.exit(1);
+}
+
+if (!target) fail("usage: install <target-repo>");
+if (!fs.existsSync(path.join(target, ".git"))) fail(`${target} is not a git repository`);
+if (target === template) fail("the target is the template itself");
+if (git(template, "status", "--porcelain")) fail("the template has uncommitted changes; commit first so the pinned SHA is true");
+
+const sha = git(template, "rev-parse", "HEAD");
+
+const refreshed = ["factory/src", "factory/bin", ".github/workflows/conventions.yml"];
+const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/worktree.json"];
+
+for (const rel of refreshed) {
+  const from = path.join(template, rel);
+  const to = path.join(target, rel);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.cpSync(from, to, { recursive: true, force: true });
+  console.log(`install: wrote ${rel}`);
+}
+for (const rel of keepIfPresent) {
+  const to = path.join(target, rel);
+  if (fs.existsSync(to)) {
+    console.log(`install: kept ${rel} (the project's own)`);
+    continue;
+  }
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(path.join(template, rel), to);
+  console.log(`install: wrote ${rel} (starter, edit it for this project)`);
+}
+
+const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString() };
+fs.writeFileSync(path.join(target, "factory.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
+console.log(`install: pinned ${sha.slice(0, 12)} in factory.lock.json`);
+console.log("install: next, add `zod` to the target's dependencies, `factory/jobs/` to its .gitignore, and run its Node on the .nvmrc major.");

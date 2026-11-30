@@ -1,0 +1,168 @@
+// bin/job: the only door to job.json.
+//
+//   node factory/bin/job.ts init <issue> <surface>       job in `queued`, no GitHub needed
+//   node factory/bin/job.ts intake <issue>               checks the ticket + frontier, creates the job
+//   node factory/bin/job.ts show <issue>
+//   node factory/bin/job.ts list
+//   node factory/bin/job.ts verdict <issue> <agent> <VERDICT> [--risk low|medium|high]
+//   node factory/bin/job.ts stub <issue> <agent>         canned verdict (Phase 1)
+//   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n]
+//   node factory/bin/job.ts reviewers <issue>            the routed reviewers
+//   node factory/bin/job.ts resume <issue>               what to do next, from files
+//   node factory/bin/job.ts reconcile <issue>            human merged the PR: close the issue
+//
+// Exit codes: 0 ok, 1 error, 2 usage, 3 refused (illegal move / blocked ticket).
+import { classifyBlockers, isUnblocked } from "../src/frontier.ts";
+import * as gh from "../src/github.ts";
+import { checkIntake, surfaceOf } from "../src/intake.ts";
+import { route } from "../src/route.ts";
+import { Risk, Stage, Verdict } from "../src/schemas.ts";
+import { IllegalMove, recordVerdict, transition } from "../src/stages.ts";
+import { jobId, listJobs, loadConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
+import { stubVerdict } from "../src/stubs.ts";
+
+class Usage extends Error {}
+
+function flag(args: string[], name: string): string | undefined {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+function issueArg(s: string | undefined): number {
+  if (!/^[0-9]+$/.test(s ?? "")) throw new Usage("an issue number is required");
+  return Number(s);
+}
+
+function main(argv: string[]): number {
+  const [cmd, ...args] = argv;
+  const root = mainRoot();
+  const config = loadConfig(root);
+  const now = new Date();
+
+  switch (cmd) {
+    case "init": {
+      const n = issueArg(args[0]);
+      const surface = args[1];
+      if (!surface || !config.surfaces.includes(surface)) throw new Usage(`surface must be one of ${config.surfaces.join(", ")}`);
+      const job = newJob(n, surface, now, "init");
+      writeJob(root, job);
+      console.log(`${jobId(n)} created in queued`);
+      return 0;
+    }
+
+    case "intake": {
+      const n = issueArg(args[0]);
+      const repo = gh.repoOf(root);
+      const issue = gh.getIssue(repo, n, root);
+      const problems = checkIntake(issue, config);
+      if (problems.length > 0) {
+        console.error(`#${n} is not ready:\n- ${problems.join("\n- ")}`);
+        return 3;
+      }
+      const statuses = classifyBlockers(gh.getBlockers(repo, n, root), gh.getMergedPrs(repo, root));
+      if (!isUnblocked(statuses)) {
+        for (const s of statuses.filter((x) => x.status !== "merged")) {
+          console.error(
+            s.status === "open"
+              ? `#${n} is blocked: #${s.blocker} is still open`
+              : `#${n} is blocked: #${s.blocker} is closed but no merged PR has a <type>/${s.blocker}-<slug> branch (reported, not guessed)`,
+          );
+        }
+        return 3;
+      }
+      const surface = surfaceOf(issue.labels) as string;
+      let job = transition(newJob(n, surface, now, "intake"), "intake", config, "intake", now);
+      writeJob(root, job);
+      console.log(`${jobId(n)} created, stage ${job.stage}, surface ${surface}`);
+      return 0;
+    }
+
+    case "show":
+      console.log(JSON.stringify(readJob(root, jobId(issueArg(args[0]))), null, 2));
+      return 0;
+
+    case "list":
+      for (const j of listJobs(root)) console.log(`${jobId(j.issue)}\t${j.stage}\tround ${j.round}\t${j.surface}\t${j.risk ?? "-"}`);
+      return 0;
+
+    case "verdict": {
+      const job = readJob(root, jobId(issueArg(args[0])));
+      const agent = args[1];
+      if (!agent) throw new Usage("an agent name is required");
+      const verdict = Verdict.parse(args[2]);
+      const risk = flag(args, "risk");
+      writeJob(root, recordVerdict(job, agent, verdict, now, risk ? Risk.parse(risk) : undefined));
+      console.log(`${agent}: ${verdict}`);
+      return 0;
+    }
+
+    case "stub": {
+      const job = readJob(root, jobId(issueArg(args[0])));
+      const agent = args[1];
+      if (!agent) throw new Usage("an agent name is required");
+      const v = stubVerdict(agent, job);
+      writeJob(root, recordVerdict(job, agent, v.verdict, now, v.risk));
+      console.log(`${agent}: ${v.verdict} (stub)`);
+      return 0;
+    }
+
+    case "advance": {
+      const n = issueArg(args[0]);
+      const to = Stage.parse(args[1]);
+      let job = readJob(root, jobId(n));
+      const prFlag = flag(args, "pr");
+      if (prFlag) job = { ...job, pr: Number(prFlag) };
+      // The one fact the spine has to look up itself: has a human merged the PR?
+      const facts = to === "merged" && job.pr !== null ? { prMerged: gh.isPrMerged(gh.repoOf(root), job.pr, root) } : {};
+      job = transition(job, to, config, flag(args, "by") ?? "orchestrator", now, facts);
+      writeJob(root, job);
+      console.log(`${jobId(n)}: ${job.stage} (round ${job.round})`);
+      return 0;
+    }
+
+    case "reviewers": {
+      const job = readJob(root, jobId(issueArg(args[0])));
+      if (job.risk === null) throw new IllegalMove(job.stage, job.stage, "no risk yet: run intake first");
+      console.log(route(job.surface, job.risk, config).reviewers.join("\n"));
+      return 0;
+    }
+
+    case "resume": {
+      const job = readJob(root, jobId(issueArg(args[0])));
+      console.log(`${jobId(job.issue)} is in ${job.stage}, round ${job.round}: ${nextAction(job)}`);
+      return 0;
+    }
+
+    case "reconcile": {
+      const n = issueArg(args[0]);
+      const job = readJob(root, jobId(n));
+      const repo = gh.repoOf(root);
+      const next = transition(job, "merged", config, "reconcile", now, {
+        prMerged: job.pr !== null && gh.isPrMerged(repo, job.pr, root),
+      });
+      writeJob(root, next);
+      // /implement never closes tickets, so the spine does. That is what moves the frontier.
+      gh.closeIssue(repo, n, root);
+      console.log(`${jobId(n)}: merged, #${n} closed`);
+      return 0;
+    }
+
+    default:
+      throw new Usage("usage: init | intake | show | list | verdict | stub | advance | reviewers | resume | reconcile");
+  }
+}
+
+try {
+  process.exitCode = main(process.argv.slice(2));
+} catch (e) {
+  if (e instanceof Usage) {
+    console.error(`job: ${e.message}`);
+    process.exitCode = 2;
+  } else if (e instanceof IllegalMove) {
+    console.error(`job: ${e.message}`);
+    process.exitCode = 3;
+  } else {
+    console.error(`job: ${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
+  }
+}
