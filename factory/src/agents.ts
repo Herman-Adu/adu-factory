@@ -160,8 +160,19 @@ export function agentDrift(dir: string, locked: Record<string, string>): string[
  * Returns the per-file hashes for the lock.
  */
 export function installAgents(templateDir: string, targetDir: string): Record<string, string> {
+  // A symlink would be copied as a link and stay tied to the template checkout, so
+  // the installed prompt would change or break with it and the hash would follow
+  // the link. Refuse before touching the target.
+  if (fs.existsSync(templateDir)) {
+    for (const f of fs.readdirSync(templateDir)) {
+      if (!fs.lstatSync(path.join(templateDir, f)).isFile()) {
+        throw new Error(`factory/agents must hold regular files only; ${f} is not (a symlink or directory would not stay pinned)`);
+      }
+    }
+  }
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.mkdirSync(targetDir, { recursive: true });
-  if (fs.existsSync(templateDir)) fs.cpSync(templateDir, targetDir, { recursive: true });
+  // dereference as a second layer: whatever is copied is the file's own content.
+  if (fs.existsSync(templateDir)) fs.cpSync(templateDir, targetDir, { recursive: true, dereference: true });
   return hashAgentsDir(targetDir);
 }

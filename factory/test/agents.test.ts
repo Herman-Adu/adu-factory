@@ -159,6 +159,21 @@ describe("pinning", () => {
     assert.equal(fs.existsSync(path.join(target, "b.agent.md")), false, "a deleted agent must not linger");
   });
 
+  it("install refuses a symlink in the template: a link would stay tied to the checkout, not pinned", (t) => {
+    const root = tmp();
+    const template = path.join(root, "template/agents");
+    write(template, "real.agent.md", agent());
+    try {
+      fs.symlinkSync(path.join(template, "real.agent.md"), path.join(template, "linked.agent.md"), "file");
+    } catch {
+      t.skip("this machine cannot create symlinks (Windows without the privilege)");
+      return;
+    }
+    const target = path.join(root, "project/factory/agents");
+    assert.throws(() => installAgents(template, target), /regular files.*linked\.agent\.md/);
+    assert.equal(fs.existsSync(target), false, "nothing is installed when the template is refused");
+  });
+
   it("install with no template agents leaves an empty directory and an empty lock entry", () => {
     const root = tmp();
     assert.deepEqual(installAgents(path.join(root, "none"), path.join(root, "p/agents")), {});
