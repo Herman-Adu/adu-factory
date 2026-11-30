@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  agentDrift, assertRegular, assertRegularPath, cliAgents, hashAgentsDir, installAgents, loadAgents, modelFor, parseAgent,
+  agentDrift, assertRegular, assertRegularPath, cliAgents, lstatOrNull, hashAgentsDir, installAgents, loadAgents, modelFor, parseAgent,
 } from "../src/agents.ts";
 import { ConfigSchema, FactoryLockSchema } from "../src/schemas.ts";
 
@@ -236,13 +236,18 @@ describe("pinning", () => {
     assert.throws(() => assertRegularPath(template, "factory/src"), /factory is a symlink/);
   });
 
-  it("assertRegularPath treats only a missing path as nothing to copy: any other error is loud", () => {
-    const root = tmp();
-    const template = path.join(root, "template");
-    write(template, "factory", "i am a file, so factory/src cannot exist and lstat fails with ENOTDIR");
-    assert.throws(() => assertRegularPath(template, "factory/src"), /ENOTDIR/);
-    // A path that is simply absent is fine.
-    assert.doesNotThrow(() => assertRegularPath(template, "nope/at/all"));
+  it("only a missing path is nothing to copy: any other lstat error is rethrown", () => {
+    // The failing lstat is injected: provoking EACCES or EIO for real differs by platform
+    // (on Windows even a path under a file reports ENOENT).
+    const failing = (code: string) => () => {
+      throw Object.assign(new Error(`${code}: simulated`), { code });
+    };
+    assert.equal(lstatOrNull("anything", failing("ENOENT")), null);
+    for (const code of ["EACCES", "EIO", "ENOTDIR", "ELOOP"]) {
+      assert.throws(() => lstatOrNull("anything", failing(code)), new RegExp(code), code);
+    }
+    // And a path that is really absent is fine end to end.
+    assert.doesNotThrow(() => assertRegularPath(tmp(), "nope/at/all"));
   });
 
   it("assertRegularPath refuses a symlinked starter file such as checks.json", (t) => {

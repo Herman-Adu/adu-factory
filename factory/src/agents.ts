@@ -193,9 +193,9 @@ export function installAgents(templateDir: string, targetDir: string): Record<st
  * ENOTDIR, a loop) is rethrown: reading one as "missing" would let the preflight pass
  * and the install fail halfway, leaving a partly updated project with the old lock.
  */
-const lstatOrNull = (p: string): fs.Stats | null => {
+export const lstatOrNull = (p: string, lstat: (p: string) => fs.Stats = fs.lstatSync): fs.Stats | null => {
   try {
-    return fs.lstatSync(p);
+    return lstat(p);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw e;
