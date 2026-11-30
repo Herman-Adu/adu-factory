@@ -21,6 +21,11 @@ describe("protected paths", () => {
     assert.deepEqual(protectedViolations(["factory-notes.md", "src/factory/x.ts"], patterns), []);
   });
 
+  it("matches a protected path whose name contains a newline", () => {
+    const names = ["factory/a\nb.json", "factory/sub/c\nd.json"];
+    assert.deepEqual(protectedViolations(names, patterns), names);
+  });
+
   it("a single star stays within one segment", () => {
     assert.equal(globToRegExp("src/*.ts").test("src/a.ts"), true);
     assert.equal(globToRegExp("src/*.ts").test("src/deep/a.ts"), false);

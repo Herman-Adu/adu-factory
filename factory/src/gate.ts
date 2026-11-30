@@ -17,7 +17,9 @@ export function globToRegExp(glob: string): RegExp {
     } else if (c === "*") out += "[^/]*";
     else out += c.replace(/[.+^${}()|[\]\\?]/g, "\\$&");
   }
-  return new RegExp(`^${out}$`);
+  // `s`: with -z, git returns names intact, and a name may contain a newline,
+  // which `.` would not match.
+  return new RegExp(`^${out}$`, "s");
 }
 
 export function protectedViolations(files: string[], patterns: string[]): string[] {
