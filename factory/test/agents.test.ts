@@ -37,10 +37,21 @@ describe("parseAgent", () => {
     assert.throws(() => parse(agent({ tools: "" })), /tools is required/);
   });
 
-  it("refuses a read-only agent that lists a write tool, including a scoped one", () => {
-    for (const tools of ["Read, Bash", "Read, Write", "Read, Edit", "Read, NotebookEdit", "Read, Bash(git status:*)"]) {
-      assert.throws(() => parse(agent({ tools })), /readOnly agent may not list/, tools);
+  it("a read-only agent may list only the safe set: anything unclassified is refused", () => {
+    const refused = [
+      "Bash", "Write", "Edit", "NotebookEdit", "Bash(git status:*)",
+      "PowerShell", "Monitor", "Agent", "Task", "WebFetch", "WebSearch",
+      "CronCreate", "RemoteTrigger", "SendMessage", "EnterWorktree",
+      "mcp__kie__kie_post", "mcp__some_server__anything", "SomeFutureTool",
+    ];
+    for (const t of refused) {
+      assert.throws(() => parse(agent({ tools: `Read, ${t}` })), /readOnly agent may list only/, t);
     }
+  });
+
+  it("accepts the safe set, scoped forms included", () => {
+    assert.deepEqual(parse(agent({ tools: "Read, Grep, Glob" })).tools, ["Read", "Grep", "Glob"]);
+    assert.deepEqual(parse(agent({ tools: "Read(src/**), Grep" })).tools, ["Read(src/**)", "Grep"]);
   });
 
   it("lets an agent that is not read-only list Bash", () => {
