@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "description": "Adu Dev software factory: the portable spine (job state machine, gate, router, worktrees).",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test \"factory/test/*.test.ts\"",
-    "verify": "npm run typecheck && npm test"
+    "verify": "npm run typecheck && npm test",
+    "phase1:accept": "node factory/accept/phase1.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"
