@@ -79,6 +79,17 @@ describe("parseAgent", () => {
   });
 });
 
+describe("the documented format", () => {
+  it("the example in factory/agents/README.md loads as an agent", () => {
+    const readme = fs.readFileSync(new URL("../agents/README.md", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+    const block = /```\n(---\n[\s\S]*?\n---\n[\s\S]*?)```/.exec(readme);
+    assert.ok(block, "README must contain a fenced example that starts with ---");
+    const a = parseAgent("example.agent.md", block[1] as string);
+    assert.equal(a.name, "example");
+    assert.equal(a.readOnly, true);
+  });
+});
+
 describe("models come from config, in one place", () => {
   it("resolves the role's tier through the default table", () => {
     assert.equal(modelFor(parse(agent()), config), "opus"); // models.intake is "strong"

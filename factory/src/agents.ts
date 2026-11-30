@@ -6,13 +6,16 @@
 // File format, `<name>.agent.md`:
 //
 //   ---
-//   description: one line, shown to the orchestrator (keep it short: it costs context)
-//   role: intake            one of intake | builder | reviewer | approver
-//   tools: Read, Grep, Glob   required, see below
-//   readOnly: true          optional; a read-only agent may list no write tool
+//   description: Rates the risk of a ticket and says whether it is ready.
+//   role: intake
+//   tools: Read, Grep, Glob
+//   readOnly: true
 //   ---
 //   <the prompt>
 //
+// Everything after a colon is the value, so notes never go on those lines.
+// `description` is one short line (the orchestrator sees it, and it costs
+// context); `role` is one of ROLES; `tools` is required; `readOnly` is optional.
 // There is no `model:` line. The model comes from config.json `models[role]`
 // (a tier such as "strong"), resolved to a model alias here, in one place.
 import crypto from "node:crypto";

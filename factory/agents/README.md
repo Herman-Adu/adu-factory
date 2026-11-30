@@ -6,13 +6,22 @@ and installed with the spine. The spine launches them with
 
 ```
 ---
-description: one line; the orchestrator sees it, so keep it short
-role: intake                one of intake | builder | reviewer | approver
-tools: Read, Grep, Glob     required: an agent with no tools line inherits every tool
-readOnly: true              optional; a read-only agent may list no write tool
+description: Rates the risk of a ticket and says whether it is ready.
+role: intake
+tools: Read, Grep, Glob
+readOnly: true
 ---
 The prompt.
 ```
+
+The example is valid as written: the loader reads everything after the colon as
+the value, so keep notes out of the frontmatter lines. A test parses this block,
+so it cannot drift from the loader.
+
+- `description`: one line. The orchestrator sees it, so keep it short.
+- `role`: one of `intake`, `builder`, `reviewer`, `approver`.
+- `tools`: required, comma-separated. An agent with no `tools` line inherits every tool.
+- `readOnly`: optional (`true` or `false`); a read-only agent may list no write tool.
 
 Rules the loader enforces (`node factory/bin/agent.ts check`):
 
