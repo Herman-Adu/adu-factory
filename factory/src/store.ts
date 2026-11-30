@@ -73,7 +73,7 @@ function maybeCrash(stage: string): void {
 export function newJob(issue: number, surface: string, now: Date, by: string): Job {
   const at = now.toISOString();
   return JobSchema.parse({
-    schemaVersion: 1, issue, stage: "queued", round: 1, surface, risk: null,
+    schemaVersion: 2, issue, stage: "queued", round: 1, budgetStart: 1, surface, risk: null,
     history: [{ stage: "queued", at, by }], gate: null, verdicts: [], pr: null,
     timings: { startedAt: at, updatedAt: at, finishedAt: null },
   });

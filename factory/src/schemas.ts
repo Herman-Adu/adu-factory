@@ -37,10 +37,13 @@ export const GateResult = z.object({
 export type GateResult = z.infer<typeof GateResult>;
 
 export const JobSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   issue: z.number().int().min(1),
   stage: Stage,
   round: z.number().int().min(1),
+  // The round at which the current retry budget began. `round` only ever climbs (verdicts
+  // and gate results are keyed by it); a human resuming a job restarts the budget here.
+  budgetStart: z.number().int().min(1),
   // Allowed values are the project's, set in config.json, so this stays a slug here.
   surface: z.string().regex(/^[a-z][a-z-]*$/),
   risk: Risk.nullable(),
