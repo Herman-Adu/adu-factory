@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  agentDrift, cliAgents, hashAgentsDir, installAgents, loadAgents, modelFor, parseAgent,
+  agentDrift, assertRegular, assertRegularPath, cliAgents, lstatOrNull, hashAgentsDir, installAgents, loadAgents, modelFor, parseAgent,
 } from "../src/agents.ts";
 import { ConfigSchema, FactoryLockSchema } from "../src/schemas.ts";
 
@@ -181,8 +181,97 @@ describe("pinning", () => {
       return;
     }
     const target = path.join(root, "project/factory/agents");
-    assert.throws(() => installAgents(template, target), /regular files.*linked\.agent\.md/);
+    assert.throws(() => installAgents(template, target), /linked\.agent\.md is a symlink/);
     assert.equal(fs.existsSync(target), false, "nothing is installed when the template is refused");
+  });
+
+  it("install refuses a template whose factory/agents directory is itself a symlink", (t) => {
+    const root = tmp();
+    const outside = path.join(root, "outside");
+    write(outside, "evil.agent.md", agent());
+    const template = path.join(root, "template/agents");
+    fs.mkdirSync(path.dirname(template), { recursive: true });
+    try {
+      fs.symlinkSync(outside, template, "dir");
+    } catch {
+      t.skip("this machine cannot create directory symlinks");
+      return;
+    }
+    const target = path.join(root, "project/factory/agents");
+    assert.throws(() => installAgents(template, target), /symlink/);
+    assert.equal(fs.existsSync(target), false, "nothing is installed when the template is refused");
+  });
+
+  it("assertRegular refuses a symlink anywhere in a tree, and accepts a clean one", (t) => {
+    const root = tmp();
+    const clean = path.join(root, "clean");
+    write(path.join(clean, "sub"), "a.ts", "x");
+    assert.doesNotThrow(() => assertRegular(clean));
+
+    const dirty = path.join(root, "dirty");
+    write(path.join(dirty, "sub"), "real.ts", "x");
+    try {
+      fs.symlinkSync(path.join(dirty, "sub", "real.ts"), path.join(dirty, "sub", "link.ts"), "file");
+    } catch {
+      t.skip("this machine cannot create symlinks");
+      return;
+    }
+    assert.throws(() => assertRegular(dirty), /link\.ts.*symlink/);
+    assert.throws(() => assertRegular(path.join(dirty, "sub", "link.ts")), /symlink/);
+  });
+
+  it("assertRegularPath refuses a symlinked parent directory, not just a symlinked leaf", (t) => {
+    const root = tmp();
+    const outside = path.join(root, "outside");
+    write(path.join(outside, "src"), "a.ts", "x");
+    const template = path.join(root, "template");
+    fs.mkdirSync(template);
+    try {
+      fs.symlinkSync(outside, path.join(template, "factory"), "dir"); // factory -> outside
+    } catch {
+      t.skip("this machine cannot create directory symlinks");
+      return;
+    }
+    // factory/src is a real directory *by lstat of its last component*, but its parent is a link.
+    assert.throws(() => assertRegularPath(template, "factory/src"), /factory is a symlink/);
+  });
+
+  it("only a missing path is nothing to copy: any other lstat error is rethrown", () => {
+    // The failing lstat is injected: provoking EACCES or EIO for real differs by platform
+    // (on Windows even a path under a file reports ENOENT).
+    const failing = (code: string) => () => {
+      throw Object.assign(new Error(`${code}: simulated`), { code });
+    };
+    assert.equal(lstatOrNull("anything", failing("ENOENT")), null);
+    for (const code of ["EACCES", "EIO", "ENOTDIR", "ELOOP"]) {
+      assert.throws(() => lstatOrNull("anything", failing(code)), new RegExp(code), code);
+    }
+    // And a path that is really absent is fine end to end.
+    assert.doesNotThrow(() => assertRegularPath(tmp(), "nope/at/all"));
+  });
+
+  it("a required source that is missing fails the preflight, before anything is copied", () => {
+    const template = fs.mkdtempSync(path.join(os.tmpdir(), "agents-"));
+    write(path.join(template, "factory"), "present.ts", "x");
+    assert.throws(() => assertRegularPath(template, "factory/src", { required: true }), /factory[\\/]src is missing from the template/);
+    assert.throws(() => assertRegularPath(template, "factory/bin/sub", { required: true }), /is missing from the template/);
+    // Optional paths (starters, agents) may be absent; a present required one passes.
+    assert.doesNotThrow(() => assertRegularPath(template, "factory/src"));
+    assert.doesNotThrow(() => assertRegularPath(template, "factory/present.ts", { required: true }));
+  });
+
+  it("assertRegularPath refuses a symlinked starter file such as checks.json", (t) => {
+    const root = tmp();
+    const template = path.join(root, "template");
+    write(path.join(template, "factory"), "real.json", "{}");
+    try {
+      fs.symlinkSync(path.join(template, "factory", "real.json"), path.join(template, "factory", "checks.json"), "file");
+    } catch {
+      t.skip("this machine cannot create symlinks");
+      return;
+    }
+    assert.throws(() => assertRegularPath(template, "factory/checks.json"), /checks\.json is a symlink/);
+    assert.doesNotThrow(() => assertRegularPath(template, "factory/real.json"));
   });
 
   it("install with no template agents leaves an empty directory and an empty lock entry", () => {

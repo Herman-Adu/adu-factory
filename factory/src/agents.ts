@@ -170,19 +170,71 @@ export function agentDrift(dir: string, locked: Record<string, string>): string[
  * Returns the per-file hashes for the lock.
  */
 export function installAgents(templateDir: string, targetDir: string): Record<string, string> {
-  // A symlink would be copied as a link and stay tied to the template checkout, so
-  // the installed prompt would change or break with it and the hash would follow
-  // the link. Refuse before touching the target.
-  if (fs.existsSync(templateDir)) {
+  // lstat, never existsSync: existsSync follows a symlink, and a symlinked directory
+  // would let content outside the pinned commit install as if it were part of it.
+  const present = lstatOrNull(templateDir) !== null;
+  if (present) {
+    assertRegular(templateDir);
     for (const f of fs.readdirSync(templateDir)) {
       if (!fs.lstatSync(path.join(templateDir, f)).isFile()) {
-        throw new Error(`factory/agents must hold regular files only; ${f} is not (a symlink or directory would not stay pinned)`);
+        throw new Error(`factory/agents must hold files only; ${f} is a directory`);
       }
     }
   }
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.mkdirSync(targetDir, { recursive: true });
   // dereference as a second layer: whatever is copied is the file's own content.
-  if (fs.existsSync(templateDir)) fs.cpSync(templateDir, targetDir, { recursive: true, dereference: true });
+  if (present) fs.cpSync(templateDir, targetDir, { recursive: true, dereference: true });
   return hashAgentsDir(targetDir);
+}
+
+/**
+ * lstat, with only "does not exist" turned into null. Every other failure (EACCES, EIO,
+ * ENOTDIR, a loop) is rethrown: reading one as "missing" would let the preflight pass
+ * and the install fail halfway, leaving a partly updated project with the old lock.
+ */
+export const lstatOrNull = (p: string, lstat: (p: string) => fs.Stats = fs.lstatSync): fs.Stats | null => {
+  try {
+    return lstat(p);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+};
+
+/**
+ * Throws unless `p` is a real file, or a real directory holding only real files and
+ * real directories all the way down. A symlink anywhere (including `p` itself, or a
+ * dangling one) would install content that is not in the pinned template commit.
+ * bin/install runs this on everything it copies.
+ */
+export function assertRegularPath(root: string, rel: string, opts: { required?: boolean } = {}): void {
+  // lstat inspects only the last component, so a symlinked parent (factory -> elsewhere)
+  // would pass assertRegular on factory/src. Walk every component from the root.
+  // A path that does not exist is nothing to copy (an optional starter, an empty agents
+  // dir) unless it is `required`: a missing source the install needs must fail the
+  // preflight, not the copy, which would leave a half-updated project with the old lock.
+  let cur = root;
+  for (const part of rel.split("/")) {
+    cur = path.join(cur, part);
+    const st = lstatOrNull(cur);
+    if (st === null) {
+      if (opts.required) throw new Error(`${cur} is missing from the template, so the install cannot run`);
+      return;
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`${cur} is a symlink; the install copies real files only, so it stays pinned to the template commit`);
+    }
+  }
+  assertRegular(cur);
+}
+
+export function assertRegular(p: string): void {
+  const st = fs.lstatSync(p);
+  if (st.isSymbolicLink()) throw new Error(`${p} is a symlink; the install copies real files only, so it stays pinned to the template commit`);
+  if (st.isDirectory()) {
+    for (const f of fs.readdirSync(p)) assertRegular(path.join(p, f));
+  } else if (!st.isFile()) {
+    throw new Error(`${p} is neither a regular file nor a directory`);
+  }
 }
