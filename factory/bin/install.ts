@@ -37,7 +37,10 @@ const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/wo
 // as a link (or followed) and bring in content the SHA below does not describe. That
 // includes the starter files (checks.json supplies shell commands) and every parent
 // directory on the way down, not just the leaf.
-for (const rel of [...refreshed, ...keepIfPresent, "factory/agents"]) assertRegularPath(template, rel);
+// The refreshed paths are required (a missing one must fail here, before anything is
+// replaced); the starters and the agents directory are optional.
+for (const rel of refreshed) assertRegularPath(template, rel, { required: true });
+for (const rel of [...keepIfPresent, "factory/agents"]) assertRegularPath(template, rel);
 
 for (const rel of refreshed) {
   const from = path.join(template, rel);

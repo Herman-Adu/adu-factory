@@ -250,6 +250,16 @@ describe("pinning", () => {
     assert.doesNotThrow(() => assertRegularPath(tmp(), "nope/at/all"));
   });
 
+  it("a required source that is missing fails the preflight, before anything is copied", () => {
+    const template = fs.mkdtempSync(path.join(os.tmpdir(), "agents-"));
+    write(path.join(template, "factory"), "present.ts", "x");
+    assert.throws(() => assertRegularPath(template, "factory/src", { required: true }), /factory[\\/]src is missing from the template/);
+    assert.throws(() => assertRegularPath(template, "factory/bin/sub", { required: true }), /is missing from the template/);
+    // Optional paths (starters, agents) may be absent; a present required one passes.
+    assert.doesNotThrow(() => assertRegularPath(template, "factory/src"));
+    assert.doesNotThrow(() => assertRegularPath(template, "factory/present.ts", { required: true }));
+  });
+
   it("assertRegularPath refuses a symlinked starter file such as checks.json", (t) => {
     const root = tmp();
     const template = path.join(root, "template");
