@@ -2,7 +2,7 @@
 
 The portable spine of the Adu Dev software factory. It decides **how work runs**: which tickets may start, what a job is allowed to do next, whether a branch passes the gate. It never uses an LLM. Agents (Phase 2) supply judgment; this supplies state and verdict rules.
 
-Design: `docs/factory/DESIGN.md` in `Herman-Adu/adu-dev`. This repo is the template; `factory-sandbox` is where Phase 1 proves it.
+Design: `docs/factory/DESIGN.md` in `Herman-Adu/adu-dev`. This repo is the template; `factory-fixture` (formerly `factory-sandbox`) is where Phase 1 proves it.
 
 ## Layout
 
