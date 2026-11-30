@@ -1,0 +1,178 @@
+// Agents as pinned data. An agent is a file in factory/agents/, shipped by the
+// template and installed with the spine, so its text is pinned by the same SHA
+// and hashed in factory.lock.json. The spine launches it with
+// `claude -p --agents <json>`; nothing is copied into .claude/agents/.
+//
+// File format, `<name>.agent.md`:
+//
+//   ---
+//   description: Rates the risk of a ticket and says whether it is ready.
+//   role: intake
+//   tools: Read, Grep, Glob
+//   readOnly: true
+//   ---
+//   <the prompt>
+//
+// Everything after a colon is the value, so notes never go on those lines.
+// `description` is one short line (the orchestrator sees it, and it costs
+// context); `role` is one of ROLES; `tools` is required; `readOnly` is optional.
+// There is no `model:` line. The model comes from config.json `models[role]`
+// (a tier such as "strong"), resolved to a model alias here, in one place.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+import type { Config } from "./schemas.ts";
+
+export const ROLES = ["intake", "builder", "reviewer", "approver"] as const;
+export type Role = (typeof ROLES)[number];
+
+/** Tools a read-only agent may never list. Claude Code treats an omitted `tools` as "inherit all". */
+export const WRITE_TOOLS = ["Bash", "Write", "Edit", "NotebookEdit"] as const;
+
+/** Tier name to Claude Code model alias. config.json `tiers` overrides or extends it. */
+export const DEFAULT_TIERS: Record<string, string> = { strong: "opus", standard: "sonnet", fast: "haiku" };
+
+const KEYS = new Set(["description", "role", "tools", "readOnly"]);
+const FILE = /^([a-z][a-z0-9-]*)\.agent\.md$/;
+// A tool name, optionally scoped: `Read`, `mcp__x__y`, `Bash(git status:*)`.
+const TOOL = /^[A-Za-z][\w:.*-]*(\([^()]*\))?$/;
+
+export interface Agent {
+  name: string;
+  description: string;
+  role: Role;
+  tools: string[];
+  readOnly: boolean;
+  prompt: string;
+}
+
+const lf = (text: string) => text.replace(/\r\n/g, "\n");
+
+export function parseAgent(file: string, source: string): Agent {
+  const fail = (why: string): never => {
+    throw new Error(`${file}: ${why}`);
+  };
+  const m = FILE.exec(path.basename(file));
+  if (!m) return fail("file name must be <name>.agent.md (lowercase letters, digits, hyphens)");
+  const name = m[1] as string;
+
+  const text = lf(source);
+  if (!text.startsWith("---\n")) return fail("must start with a --- frontmatter block");
+  const end = text.indexOf("\n---\n", 4);
+  if (end === -1) return fail("frontmatter is not closed with ---");
+
+  const fm = new Map<string, string>();
+  for (const line of text.slice(4, end).split("\n")) {
+    if (line.trim() === "") continue;
+    const kv = /^([A-Za-z]+):\s*(.*)$/.exec(line);
+    if (!kv) return fail(`cannot read frontmatter line: ${line}`);
+    const [, key, value] = kv as unknown as [string, string, string];
+    if (!KEYS.has(key)) return fail(`unknown frontmatter key "${key}" (allowed: ${[...KEYS].join(", ")})`);
+    if (fm.has(key)) return fail(`duplicate frontmatter key "${key}"`);
+    fm.set(key, value.trim());
+  }
+
+  const description = fm.get("description") ?? "";
+  if (description === "") fail("description is required");
+
+  const role = fm.get("role");
+  if (!ROLES.includes(role as Role)) fail(`role must be one of ${ROLES.join(", ")}`);
+
+  const rawTools = fm.get("tools");
+  if (rawTools === undefined || rawTools === "") {
+    fail("tools is required: an agent with no tools line inherits every tool");
+  }
+  const tools = (rawTools as string).split(",").map((t) => t.trim());
+  if (tools.some((t) => !TOOL.test(t))) fail(`tools must be a comma-separated list of tool names (got "${rawTools}")`);
+  if (new Set(tools).size !== tools.length) fail("tools lists a tool twice");
+
+  const ro = fm.get("readOnly") ?? "false";
+  if (ro !== "true" && ro !== "false") fail(`readOnly must be true or false (got "${ro}")`);
+  const readOnly = ro === "true";
+  if (readOnly) {
+    const bad = tools.filter((t) => (WRITE_TOOLS as readonly string[]).includes(t.split("(")[0] as string));
+    if (bad.length > 0) fail(`a readOnly agent may not list ${bad.join(", ")}`);
+  }
+
+  const prompt = text.slice(end + 5).trim();
+  if (prompt === "") fail("the prompt (everything after the frontmatter) is empty");
+
+  return { name, description, role: role as Role, tools, readOnly, prompt };
+}
+
+/** Every `<name>.agent.md` in `dir`, validated, sorted by name. A missing directory is no agents. */
+export function loadAgents(dir: string): Agent[] {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".agent.md"))
+    .sort()
+    .map((f) => parseAgent(f, fs.readFileSync(path.join(dir, f), "utf8")));
+}
+
+export function modelFor(agent: Agent, config: Config): string {
+  const tier = config.models[agent.role];
+  // Own properties only: a tier named "constructor" or "toString" must not resolve to
+  // something inherited from Object.prototype and sail through as a "model".
+  const table = Object.assign(Object.create(null) as Record<string, unknown>, DEFAULT_TIERS, config.tiers ?? {});
+  const alias = Object.hasOwn(table, tier) ? table[tier] : undefined;
+  if (typeof alias !== "string" || alias === "") {
+    throw new Error(`${agent.name}: config.models.${agent.role} is "${tier}", which is not a known tier`);
+  }
+  return alias;
+}
+
+/** The object `claude --agents` takes: keyed by agent name. */
+export function cliAgents(agents: Agent[], config: Config): Record<string, { description: string; prompt: string; tools: string[]; model: string }> {
+  return Object.fromEntries(
+    agents.map((a) => [a.name, { description: a.description, prompt: a.prompt, tools: a.tools, model: modelFor(a, config) }]),
+  );
+}
+
+/** sha256 per file in `dir`, line endings normalised so Windows and CI agree. */
+export function hashAgentsDir(dir: string): Record<string, string> {
+  if (!fs.existsSync(dir)) return {};
+  const out: Record<string, string> = {};
+  for (const f of fs.readdirSync(dir).sort()) {
+    const full = path.join(dir, f);
+    if (!fs.statSync(full).isFile()) continue;
+    out[f] = crypto.createHash("sha256").update(lf(fs.readFileSync(full, "utf8"))).digest("hex");
+  }
+  return out;
+}
+
+/** What differs between the files on disk and the hashes the lock recorded. */
+export function agentDrift(dir: string, locked: Record<string, string>): string[] {
+  const now = hashAgentsDir(dir);
+  const out: string[] = [];
+  for (const [f, h] of Object.entries(locked)) {
+    if (!(f in now)) out.push(`${f}: recorded in the lock but missing on disk`);
+    else if (now[f] !== h) out.push(`${f}: changed since install (edit it upstream in the template, then re-install)`);
+  }
+  for (const f of Object.keys(now)) if (!(f in locked)) out.push(`${f}: on disk but not in the lock`);
+  return out;
+}
+
+/**
+ * Copies the template's agents into a project. The target directory is removed
+ * first, so an agent deleted upstream cannot linger as a runnable prompt.
+ * Returns the per-file hashes for the lock.
+ */
+export function installAgents(templateDir: string, targetDir: string): Record<string, string> {
+  // A symlink would be copied as a link and stay tied to the template checkout, so
+  // the installed prompt would change or break with it and the hash would follow
+  // the link. Refuse before touching the target.
+  if (fs.existsSync(templateDir)) {
+    for (const f of fs.readdirSync(templateDir)) {
+      if (!fs.lstatSync(path.join(templateDir, f)).isFile()) {
+        throw new Error(`factory/agents must hold regular files only; ${f} is not (a symlink or directory would not stay pinned)`);
+      }
+    }
+  }
+  fs.rmSync(targetDir, { recursive: true, force: true });
+  fs.mkdirSync(targetDir, { recursive: true });
+  // dereference as a second layer: whatever is copied is the file's own content.
+  if (fs.existsSync(templateDir)) fs.cpSync(templateDir, targetDir, { recursive: true, dereference: true });
+  return hashAgentsDir(targetDir);
+}
