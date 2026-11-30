@@ -101,6 +101,16 @@ describe("models come from config, in one place", () => {
     const odd = { ...config, models: { ...config.models, intake: "mystery" } };
     assert.throws(() => modelFor(parse(agent()), odd), /not a known tier/);
   });
+  it("does not treat inherited object properties as tiers", () => {
+    for (const tier of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      const odd = { ...config, models: { ...config.models, intake: tier } };
+      assert.throws(() => modelFor(parse(agent()), odd), /not a known tier/, tier);
+    }
+  });
+  it("refuses a tier whose alias is not a non-empty string", () => {
+    const odd = { ...config, tiers: { strong: "" } };
+    assert.throws(() => modelFor(parse(agent()), odd), /not a known tier/);
+  });
   it("builds the object `claude --agents` takes", () => {
     assert.deepEqual(cliAgents([parse(agent())], config), {
       intake: { description: "Rates risk.", prompt: "You are the intake agent.", tools: ["Read", "Grep", "Glob"], model: "opus" },

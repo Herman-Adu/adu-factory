@@ -113,8 +113,11 @@ export function loadAgents(dir: string): Agent[] {
 
 export function modelFor(agent: Agent, config: Config): string {
   const tier = config.models[agent.role];
-  const alias = { ...DEFAULT_TIERS, ...(config.tiers ?? {}) }[tier];
-  if (alias === undefined) {
+  // Own properties only: a tier named "constructor" or "toString" must not resolve to
+  // something inherited from Object.prototype and sail through as a "model".
+  const table = Object.assign(Object.create(null) as Record<string, unknown>, DEFAULT_TIERS, config.tiers ?? {});
+  const alias = Object.hasOwn(table, tier) ? table[tier] : undefined;
+  if (typeof alias !== "string" || alias === "") {
     throw new Error(`${agent.name}: config.models.${agent.role} is "${tier}", which is not a known tier`);
   }
   return alias;
