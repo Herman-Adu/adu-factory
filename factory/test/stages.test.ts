@@ -87,6 +87,33 @@ describe("rounds", () => {
     assert.equal(go(j, "needs-human").stage, "needs-human");
   });
 
+  it("a human resume starts a fresh budget, and round keeps climbing", () => {
+    // Round 1 fails, round 2 fails: the budget (2) is spent, so it escalates.
+    let j = gate(go(atBuild(), "gate"), { passed: false });
+    j = go(go(j, "build"), "gate");
+    j = go(gate(j, { passed: false }), "needs-human");
+    assert.equal(j.round, 2);
+
+    j = go(j, "build");
+    assert.equal(j.round, 3, "round stays monotonic: old verdicts and gates are keyed by it");
+    assert.equal(j.budgetStart, 3);
+
+    // A full budget again: one failure goes back to build, the second escalates.
+    j = gate(go(j, "gate"), { passed: false });
+    assert.throws(() => go(j, "needs-human"), /attempt 1 of 2/);
+    j = go(j, "build");
+    assert.equal(j.round, 4);
+    j = gate(go(j, "gate"), { passed: false });
+    assert.throws(() => go(j, "build"), /attempt 2 is the last/);
+    assert.equal(go(j, "needs-human").stage, "needs-human");
+  });
+
+  it("a job that never needed a human keeps budgetStart at 1", () => {
+    let j = gate(go(atBuild(), "gate"), { passed: false });
+    j = go(j, "build");
+    assert.equal(j.budgetStart, 1);
+  });
+
   it("verdicts from an earlier round do not carry over", () => {
     let j = go(gate(go(atBuild(), "gate")), "review");
     j = recordVerdict(j, "reviewer-spec", "CHANGES", t0);

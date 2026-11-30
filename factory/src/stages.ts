@@ -53,7 +53,9 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
   if (!EDGES[from].includes(to)) {
     return `no such edge (allowed from ${from}: ${EDGES[from].join(", ") || "none, it is terminal"})`;
   }
-  const budgetLeft = job.round < config.maxRounds;
+  // Attempts used in the current budget; a human resume starts a new one.
+  const attempt = job.round - job.budgetStart + 1;
+  const budgetLeft = attempt < config.maxRounds;
 
   switch (`${from}>${to}`) {
     case "intake>build":
@@ -72,10 +74,10 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
       return gatePassed(job.gate, job, "pre-review") ? null : "review requires a passing gate for this round";
     case "gate>build":
       if (!gateFailed(job.gate, job)) return "the gate has not failed this round";
-      return budgetLeft ? null : `round ${job.round} is the last (maxRounds ${config.maxRounds}); this goes to needs-human`;
+      return budgetLeft ? null : `attempt ${attempt} is the last (maxRounds ${config.maxRounds}); this goes to needs-human`;
     case "gate>needs-human":
       if (!gateFailed(job.gate, job)) return "the gate has not failed this round";
-      return budgetLeft ? `round ${job.round} of ${config.maxRounds}: send it back to build` : null;
+      return budgetLeft ? `attempt ${attempt} of ${config.maxRounds}: send it back to build` : null;
     case "gate>merging":
       return gatePassed(job.gate, job, "pre-merge") ? null : "merging requires a passing pre-merge gate";
 
@@ -91,8 +93,8 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
       const changes = given.includes("CHANGES");
       if (to === "approve") return changes ? "a reviewer asked for CHANGES" : null;
       if (!changes) return "every reviewer approved; this goes to approve";
-      if (to === "build") return budgetLeft ? null : `round ${job.round} is the last; this goes to needs-human`;
-      return budgetLeft ? `round ${job.round} of ${config.maxRounds}: send it back to build` : null;
+      if (to === "build") return budgetLeft ? null : `attempt ${attempt} is the last; this goes to needs-human`;
+      return budgetLeft ? `attempt ${attempt} of ${config.maxRounds}: send it back to build` : null;
     }
 
     case "approve>merging":
@@ -127,6 +129,8 @@ export function transition(job: Job, to: Stage, config: Config, by: string, now:
     ...job,
     stage: to,
     round: backToBuild ? job.round + 1 : job.round,
+    // A human resuming a job is new information: the builder gets a fresh budget.
+    budgetStart: job.stage === "needs-human" && to === "build" ? job.round + 1 : job.budgetStart,
     gate: to === "build" ? null : job.gate,
     history: [...job.history, { stage: to, at, by }],
     timings: { ...job.timings, updatedAt: at, finishedAt: done ? at : job.timings.finishedAt },
