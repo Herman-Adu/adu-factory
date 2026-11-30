@@ -15,7 +15,8 @@
 //
 // Everything after a colon is the value, so notes never go on those lines.
 // `description` is one short line (the orchestrator sees it, and it costs
-// context); `role` is one of ROLES; `tools` is required; `readOnly` is optional.
+// context); `role` is one of ROLES; `tools` is required; `readOnly` is optional, and
+// a readOnly agent may list only READ_ONLY_TOOLS.
 // There is no `model:` line. The model comes from config.json `models[role]`
 // (a tier such as "strong"), resolved to a model alias here, in one place.
 import crypto from "node:crypto";
@@ -27,8 +28,14 @@ import type { Config } from "./schemas.ts";
 export const ROLES = ["intake", "builder", "reviewer", "approver"] as const;
 export type Role = (typeof ROLES)[number];
 
-/** Tools a read-only agent may never list. Claude Code treats an omitted `tools` as "inherit all". */
-export const WRITE_TOOLS = ["Bash", "Write", "Edit", "NotebookEdit"] as const;
+/**
+ * The only tools a read-only agent may list. This is an allowlist on purpose: a
+ * denylist of "write tools" misses anything it did not think of (PowerShell, Monitor,
+ * scheduling and remote-trigger tools, Agent, every mcp__ tool, tools added later).
+ * Anything not named here is refused; widening the set is a reviewed change to the
+ * template.
+ */
+export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"] as const;
 
 /** Tier name to Claude Code model alias. config.json `tiers` overrides or extends it. */
 export const DEFAULT_TIERS: Record<string, string> = { strong: "opus", standard: "sonnet", fast: "haiku" };
@@ -91,8 +98,11 @@ export function parseAgent(file: string, source: string): Agent {
   if (ro !== "true" && ro !== "false") fail(`readOnly must be true or false (got "${ro}")`);
   const readOnly = ro === "true";
   if (readOnly) {
-    const bad = tools.filter((t) => (WRITE_TOOLS as readonly string[]).includes(t.split("(")[0] as string));
-    if (bad.length > 0) fail(`a readOnly agent may not list ${bad.join(", ")}`);
+    // A scoped form such as Read(src/**) is judged by its tool name.
+    const bad = tools.filter((t) => !(READ_ONLY_TOOLS as readonly string[]).includes(t.split("(")[0] as string));
+    if (bad.length > 0) {
+      fail(`a readOnly agent may list only ${READ_ONLY_TOOLS.join(", ")} (not ${bad.join(", ")}); use readOnly: false for an agent that needs more`);
+    }
   }
 
   const prompt = text.slice(end + 5).trim();
