@@ -188,11 +188,17 @@ export function installAgents(templateDir: string, targetDir: string): Record<st
   return hashAgentsDir(targetDir);
 }
 
+/**
+ * lstat, with only "does not exist" turned into null. Every other failure (EACCES, EIO,
+ * ENOTDIR, a loop) is rethrown: reading one as "missing" would let the preflight pass
+ * and the install fail halfway, leaving a partly updated project with the old lock.
+ */
 const lstatOrNull = (p: string): fs.Stats | null => {
   try {
     return fs.lstatSync(p);
-  } catch {
-    return null;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
   }
 };
 

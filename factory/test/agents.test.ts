@@ -236,6 +236,15 @@ describe("pinning", () => {
     assert.throws(() => assertRegularPath(template, "factory/src"), /factory is a symlink/);
   });
 
+  it("assertRegularPath treats only a missing path as nothing to copy: any other error is loud", () => {
+    const root = tmp();
+    const template = path.join(root, "template");
+    write(template, "factory", "i am a file, so factory/src cannot exist and lstat fails with ENOTDIR");
+    assert.throws(() => assertRegularPath(template, "factory/src"), /ENOTDIR/);
+    // A path that is simply absent is fine.
+    assert.doesNotThrow(() => assertRegularPath(template, "nope/at/all"));
+  });
+
   it("assertRegularPath refuses a symlinked starter file such as checks.json", (t) => {
     const root = tmp();
     const template = path.join(root, "template");
