@@ -79,6 +79,9 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
       if (!gateFailed(job.gate, job)) return "the gate has not failed this round";
       return budgetLeft ? `attempt ${attempt} of ${config.maxRounds}: send it back to build` : null;
     case "gate>merging":
+      // The return leg of merging>gate: it must not be a way round the approvals.
+      if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
+      if (!config.autoMerge) return "autoMerge is off: a human merges the PR";
       return gatePassed(job.gate, job, "pre-merge") ? null : "merging requires a passing pre-merge gate";
 
     case "review>approve":
@@ -90,10 +93,20 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
       if (given.includes(null)) {
         return `waiting for ${reviewers.filter((_, i) => given[i] === null).join(", ")}`;
       }
+      // Approval is explicit: absence of CHANGES is not enough. REJECT or ESCALATE
+      // from a reviewer is not something a rebuild answers, so it goes to a human.
       const changes = given.includes("CHANGES");
-      if (to === "approve") return changes ? "a reviewer asked for CHANGES" : null;
-      if (!changes) return "every reviewer approved; this goes to approve";
-      if (to === "build") return budgetLeft ? null : `attempt ${attempt} is the last; this goes to needs-human`;
+      const unfit = given.filter((v) => v !== "APPROVE" && v !== "CHANGES");
+      if (to === "approve") {
+        if (changes) return "a reviewer asked for CHANGES";
+        return unfit.length > 0 ? `every routed reviewer must APPROVE (got ${unfit.join(", ")})` : null;
+      }
+      if (!changes && unfit.length === 0) return "every reviewer approved; this goes to approve";
+      if (to === "build") {
+        if (unfit.length > 0) return `a reviewer gave ${unfit.join(", ")}; this goes to needs-human`;
+        return budgetLeft ? null : `attempt ${attempt} is the last; this goes to needs-human`;
+      }
+      if (unfit.length > 0) return null;
       return budgetLeft ? `attempt ${attempt} of ${config.maxRounds}: send it back to build` : null;
     }
 
@@ -105,6 +118,7 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
       return verdictOf(job, "approver") === "ESCALATE" ? null : "the approver has not ESCALATEd";
 
     case "merging>merged":
+      if (!facts.prMerged) return "the PR is not merged on the git host";
       return gatePassed(job.gate, job, "pre-merge") ? null : "merged requires a passing pre-merge gate";
     case "needs-human>merged":
       return facts.prMerged ? null : "the PR is not merged on the git host";
