@@ -18,7 +18,7 @@ import { checkIntake, surfaceOf } from "../src/intake.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
 import { IllegalMove, recordVerdict, transition } from "../src/stages.ts";
-import { jobId, listJobs, loadConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
+import { jobId, listJobs, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 import { stubVerdict } from "../src/stubs.ts";
 
 class Usage extends Error {}
@@ -59,7 +59,7 @@ function main(argv: string[]): number {
         console.error(`#${n} is not ready:\n- ${problems.join("\n- ")}`);
         return 3;
       }
-      const statuses = classifyBlockers(gh.getBlockers(repo, n, root), gh.getMergedPrs(repo, root));
+      const statuses = classifyBlockers(gh.getBlockers(repo, n, root), gh.getMergedPrs(repo, loadWorktreeConfig(root).base, root));
       if (!isUnblocked(statuses)) {
         for (const s of statuses.filter((x) => x.status !== "merged")) {
           console.error(

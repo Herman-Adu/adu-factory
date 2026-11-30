@@ -62,6 +62,51 @@ describe("illegal moves are refused", () => {
   });
 });
 
+describe("approval cannot be routed around", () => {
+  const autoMerge = { ...config, autoMerge: true };
+  const goAuto = (job: Job, to: Parameters<typeof transition>[1], facts = {}) =>
+    transition(job, to, autoMerge, "test", t0, facts);
+  const atMerging = (): Job => {
+    let j = go(gate(go(atBuild(), "gate")), "review");
+    j = goAuto(approveAll(j), "approve");
+    j = goAuto(recordVerdict(j, "approver", "APPROVE", t0), "merging");
+    return goAuto(gate(goAuto(j, "gate"), { phase: "pre-merge" }), "merging");
+  };
+
+  it("a passing pre-merge gate alone cannot enter merging", () => {
+    const j = gate(go(atBuild(), "gate"), { phase: "pre-merge" });
+    assert.throws(() => go(j, "merging"), /approver's APPROVE/);
+    assert.throws(() => goAuto(j, "merging"), /approver's APPROVE/);
+    const approved = recordVerdict(j, "approver", "APPROVE", t0);
+    assert.throws(() => go(approved, "merging"), /autoMerge is off/);
+    assert.equal(goAuto(approved, "merging").stage, "merging");
+  });
+
+  it("re-gating from merging still needs the approval", () => {
+    const back = goAuto(atMerging(), "gate");
+    assert.equal(back.stage, "gate");
+    assert.equal(goAuto(gate(back, { phase: "pre-merge" }), "merging").stage, "merging");
+    assert.throws(() => go(gate(back, { phase: "pre-merge" }), "merging"), /autoMerge is off/);
+  });
+
+  it("REJECT or ESCALATE from a reviewer is not approval", () => {
+    for (const bad of ["REJECT", "ESCALATE"] as const) {
+      let j = go(gate(go(atBuild(), "gate")), "review");
+      j = recordVerdict(recordVerdict(j, "reviewer-spec", bad, t0), "reviewer-standards", "APPROVE", t0);
+      assert.throws(() => go(j, "approve"), new RegExp(bad));
+      assert.throws(() => go(j, "build"), /needs-human/);
+      assert.equal(go(j, "needs-human").stage, "needs-human");
+    }
+  });
+
+  it("merging>merged needs the host to confirm the merge", () => {
+    const j = atMerging();
+    assert.throws(() => goAuto(j, "merged"), /not merged/);
+    assert.throws(() => goAuto(j, "merged", { prMerged: false }), /not merged/);
+    assert.equal(goAuto(j, "merged", { prMerged: true }).stage, "merged");
+  });
+});
+
 describe("the happy path, with auto-merge off", () => {
   it("ends in needs-human, then merged once the host says the PR merged", () => {
     let j = go(gate(go(atBuild(), "gate")), "review");

@@ -39,9 +39,10 @@ export function getBlockers(repo: string, n: number, cwd?: string): Blocker[] {
   }));
 }
 
-export function getMergedPrs(repo: string, cwd?: string): MergedPr[] {
-  return (paged(`repos/${repo}/pulls?state=closed&per_page=100`, cwd) as Raw[])
-    .filter((p) => p["merged_at"] != null)
+/** Merged PRs into `base` only: a blocker merged into another branch has not reached it. */
+export function getMergedPrs(repo: string, base: string, cwd?: string): MergedPr[] {
+  return (paged(`repos/${repo}/pulls?state=closed&base=${encodeURIComponent(base)}&per_page=100`, cwd) as Raw[])
+    .filter((p) => p["merged_at"] != null && (p["base"] as Raw)["ref"] === base)
     .map((p) => ({ number: Number(p["number"]), headRef: String((p["head"] as Raw)["ref"]) }));
 }
 
