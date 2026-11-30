@@ -2,12 +2,26 @@
 // the ticket may proceed to the intake agent.
 import type { Config } from "./schemas.ts";
 
+/** One issue comment. `association` and `userType` say whose words these are. */
+export interface IssueComment {
+  author: string;
+  /** GitHub `author_association`: OWNER, MEMBER, CONTRIBUTOR, NONE, ... */
+  association: string;
+  /** GitHub `user.type`: User, Bot, ... */
+  userType: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface IssueFacts {
   number: number;
   state: string;
   isPullRequest: boolean;
   labels: string[];
   body: string;
+  /** `parent_issue_url`: the native sub-issue parent, null when there is none. */
+  parentIssueUrl: string | null;
+  comments: IssueComment[];
 }
 
 export function checkIntake(issue: IssueFacts, config: Config): string[] {
@@ -26,7 +40,8 @@ export function checkIntake(issue: IssueFacts, config: Config): string[] {
   if (!/acceptance criteria/i.test(issue.body) && !/^\s*- \[[ x]\]/m.test(issue.body)) {
     problems.push("body has no acceptance criteria (a heading or a checklist)");
   }
-  if (!/\b(parent|spec)\b[^\n]*#\d+/i.test(issue.body)) {
+  // A native sub-issue parent is the real link; the body line is the fallback.
+  if (issue.parentIssueUrl === null && !/\b(parent|spec)\b[^\n]*#\d+/i.test(issue.body)) {
     problems.push("body has no parent spec link (a line naming parent or spec with an #issue)");
   }
   return problems;
