@@ -147,4 +147,23 @@ describe("sweepStale", () => {
     run(work(), "fetch", "origin");
     assert.equal(remoteRefs().includes("origin/fix/7-g"), false);
   });
+
+  it("finds a renamed local branch through its upstream and deletes it", () => {
+    pushedBranch("fix/8-h", { squash: true });
+    run(work(), "branch", "-m", "fix/8-h", "saved"); // upstream stays origin/fix/8-h
+    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set() });
+    assert.deepEqual(r.deleted, ["saved"]);
+    assert.deepEqual(locals(), ["main"]);
+    assert.equal(remoteRefs().includes("origin/fix/8-h"), false);
+  });
+
+  it("keeps the ref while a renamed branch is checked out in a worktree", () => {
+    pushedBranch("fix/9-i", { squash: true });
+    run(work(), "branch", "-m", "fix/9-i", "saved");
+    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(["saved"]) });
+    assert.deepEqual(r.deleted, []);
+    assert.deepEqual(r.kept.map((k) => k.branch), ["saved"]);
+    assert.ok(locals().includes("saved"));
+    assert.ok(remoteRefs().includes("origin/fix/9-i"));
+  });
 });
