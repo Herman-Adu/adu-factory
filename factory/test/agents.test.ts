@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  agentDrift, cliAgents, hashAgentsDir, installAgents, loadAgents, modelFor, parseAgent,
+  agentDrift, assertRegular, cliAgents, hashAgentsDir, installAgents, loadAgents, modelFor, parseAgent,
 } from "../src/agents.ts";
 import { ConfigSchema, FactoryLockSchema } from "../src/schemas.ts";
 
@@ -183,6 +183,41 @@ describe("pinning", () => {
     const target = path.join(root, "project/factory/agents");
     assert.throws(() => installAgents(template, target), /regular files.*linked\.agent\.md/);
     assert.equal(fs.existsSync(target), false, "nothing is installed when the template is refused");
+  });
+
+  it("install refuses a template whose factory/agents directory is itself a symlink", (t) => {
+    const root = tmp();
+    const outside = path.join(root, "outside");
+    write(outside, "evil.agent.md", agent());
+    const template = path.join(root, "template/agents");
+    fs.mkdirSync(path.dirname(template), { recursive: true });
+    try {
+      fs.symlinkSync(outside, template, "dir");
+    } catch {
+      t.skip("this machine cannot create directory symlinks");
+      return;
+    }
+    const target = path.join(root, "project/factory/agents");
+    assert.throws(() => installAgents(template, target), /symlink/);
+    assert.equal(fs.existsSync(target), false, "nothing is installed when the template is refused");
+  });
+
+  it("assertRegular refuses a symlink anywhere in a tree, and accepts a clean one", (t) => {
+    const root = tmp();
+    const clean = path.join(root, "clean");
+    write(path.join(clean, "sub"), "a.ts", "x");
+    assert.doesNotThrow(() => assertRegular(clean));
+
+    const dirty = path.join(root, "dirty");
+    write(path.join(dirty, "sub"), "real.ts", "x");
+    try {
+      fs.symlinkSync(path.join(dirty, "sub", "real.ts"), path.join(dirty, "sub", "link.ts"), "file");
+    } catch {
+      t.skip("this machine cannot create symlinks");
+      return;
+    }
+    assert.throws(() => assertRegular(dirty), /link\.ts.*symlink/);
+    assert.throws(() => assertRegular(path.join(dirty, "sub", "link.ts")), /symlink/);
   });
 
   it("install with no template agents leaves an empty directory and an empty lock entry", () => {
