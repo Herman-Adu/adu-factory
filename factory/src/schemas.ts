@@ -83,6 +83,8 @@ export const ConfigSchema = z.object({
   models: z.object({
     intake: z.string(), builder: z.string(), reviewer: z.string(), approver: z.string(),
   }),
+  /** Optional: tier name to Claude Code model alias, overriding src/agents.ts DEFAULT_TIERS. */
+  tiers: z.record(z.string(), z.string()).optional(),
   routing: z.object({
     always: z.array(z.string()),
     bySurface: z.record(z.string(), z.array(z.string())),
@@ -90,6 +92,16 @@ export const ConfigSchema = z.object({
   }),
 });
 export type Config = z.infer<typeof ConfigSchema>;
+
+/** factory.lock.json: written by bin/install. `agents` is the sha256 of each file in factory/agents. */
+export const FactoryLockSchema = z.object({
+  schemaVersion: z.literal(1),
+  template: z.string(),
+  sha: z.string(),
+  installedAt: z.string(),
+  agents: z.record(z.string(), z.string()).optional(),
+});
+export type FactoryLock = z.infer<typeof FactoryLockSchema>;
 
 export const WorktreeConfigSchema = z.object({
   base: z.string().default("main"),

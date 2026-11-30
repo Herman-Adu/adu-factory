@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+import {
+  agentDrift, cliAgents, hashAgentsDir, installAgents, loadAgents, modelFor, parseAgent,
+} from "../src/agents.ts";
+import { ConfigSchema, FactoryLockSchema } from "../src/schemas.ts";
+
+const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
+
+const agent = (over: Record<string, string | null> = {}) => {
+  const fm: Record<string, string | null> = {
+    description: "Rates risk.", role: "intake", tools: "Read, Grep, Glob", readOnly: "true", ...over,
+  };
+  const lines = Object.entries(fm).filter(([, v]) => v !== null).map(([k, v]) => `${k}: ${v}`);
+  return `---\n${lines.join("\n")}\n---\nYou are the intake agent.\n`;
+};
+const parse = (text: string, file = "intake.agent.md") => parseAgent(file, text);
+
+describe("parseAgent", () => {
+  it("reads a valid agent", () => {
+    assert.deepEqual(parse(agent()), {
+      name: "intake", description: "Rates risk.", role: "intake", tools: ["Read", "Grep", "Glob"],
+      readOnly: true, prompt: "You are the intake agent.",
+    });
+  });
+
+  it("accepts CRLF line endings", () => {
+    assert.equal(parse(agent().replace(/\n/g, "\r\n")).name, "intake");
+  });
+
+  it("refuses an agent with no tools line: omitting it would inherit every tool", () => {
+    assert.throws(() => parse(agent({ tools: null })), /tools is required/);
+    assert.throws(() => parse(agent({ tools: "" })), /tools is required/);
+  });
+
+  it("refuses a read-only agent that lists a write tool, including a scoped one", () => {
+    for (const tools of ["Read, Bash", "Read, Write", "Read, Edit", "Read, NotebookEdit", "Read, Bash(git status:*)"]) {
+      assert.throws(() => parse(agent({ tools })), /readOnly agent may not list/, tools);
+    }
+  });
+
+  it("lets an agent that is not read-only list Bash", () => {
+    assert.deepEqual(parse(agent({ role: "builder", readOnly: "false", tools: "Read, Edit, Bash" })).tools, ["Read", "Edit", "Bash"]);
+  });
+
+  it("refuses unknown keys, so a typo cannot drop a restriction", () => {
+    assert.throws(() => parse(agent({ readonly: "true" })), /unknown frontmatter key "readonly"/);
+    assert.throws(() => parse(agent({ model: "opus" })), /unknown frontmatter key "model"/);
+  });
+
+  it("refuses a duplicate key", () => {
+    assert.throws(() => parse(agent().replace("---\n", "---\nrole: builder\n")), /duplicate frontmatter key "role"/);
+  });
+
+  it("needs a description, a known role, a boolean readOnly and a prompt", () => {
+    assert.throws(() => parse(agent({ description: "" })), /description is required/);
+    assert.throws(() => parse(agent({ role: "wizard" })), /role must be one of/);
+    assert.throws(() => parse(agent({ readOnly: "yes" })), /readOnly must be true or false/);
+    assert.throws(() => parse("---\ndescription: d\nrole: intake\ntools: Read\n---\n\n"), /prompt/);
+  });
+
+  it("needs frontmatter, and a closed block", () => {
+    assert.throws(() => parse("no frontmatter"), /must start with/);
+    assert.throws(() => parse("---\ndescription: d\n"), /not closed/);
+  });
+
+  it("takes the name from the file and rejects other file names", () => {
+    assert.equal(parse(agent({ role: "reviewer" }), "reviewer-spec.agent.md").name, "reviewer-spec");
+    assert.throws(() => parse(agent(), "Intake.agent.md"), /<name>\.agent\.md/);
+    assert.throws(() => parse(agent(), "intake.md"), /<name>\.agent\.md/);
+  });
+
+  it("refuses a tool name with shell-looking characters", () => {
+    assert.throws(() => parse(agent({ tools: "Read; rm -rf" })), /comma-separated list of tool names/);
+  });
+});
+
+describe("models come from config, in one place", () => {
+  it("resolves the role's tier through the default table", () => {
+    assert.equal(modelFor(parse(agent()), config), "opus"); // models.intake is "strong"
+  });
+  it("lets config.tiers override a tier", () => {
+    assert.equal(modelFor(parse(agent()), { ...config, tiers: { strong: "claude-opus-5-5" } }), "claude-opus-5-5");
+  });
+  it("refuses an unknown tier rather than launching on a default", () => {
+    const odd = { ...config, models: { ...config.models, intake: "mystery" } };
+    assert.throws(() => modelFor(parse(agent()), odd), /not a known tier/);
+  });
+  it("builds the object `claude --agents` takes", () => {
+    assert.deepEqual(cliAgents([parse(agent())], config), {
+      intake: { description: "Rates risk.", prompt: "You are the intake agent.", tools: ["Read", "Grep", "Glob"], model: "opus" },
+    });
+  });
+});
+
+describe("pinning", () => {
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "agents-"));
+  const write = (dir: string, name: string, text: string) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, name), text);
+  };
+
+  it("a missing directory is no agents", () => {
+    assert.deepEqual(loadAgents(path.join(tmp(), "nope")), []);
+  });
+
+  it("loads only *.agent.md files, sorted, and ignores the README", () => {
+    const dir = path.join(tmp(), "agents");
+    write(dir, "README.md", "# docs");
+    write(dir, "b.agent.md", agent());
+    write(dir, "a.agent.md", agent());
+    assert.deepEqual(loadAgents(dir).map((a) => a.name), ["a", "b"]);
+  });
+
+  it("hashes ignore line endings", () => {
+    const a = path.join(tmp(), "agents");
+    const b = path.join(tmp(), "agents");
+    write(a, "x.agent.md", agent());
+    write(b, "x.agent.md", agent().replace(/\n/g, "\r\n"));
+    assert.deepEqual(hashAgentsDir(a), hashAgentsDir(b));
+  });
+
+  it("install copies the agents, returns their hashes, and removes one deleted upstream", () => {
+    const root = tmp();
+    const template = path.join(root, "template/agents");
+    const target = path.join(root, "project/factory/agents");
+    write(template, "a.agent.md", agent());
+    write(template, "b.agent.md", agent());
+    assert.deepEqual(Object.keys(installAgents(template, target)).sort(), ["a.agent.md", "b.agent.md"]);
+
+    fs.rmSync(path.join(template, "b.agent.md"));
+    const after = installAgents(template, target);
+    assert.deepEqual(Object.keys(after), ["a.agent.md"]);
+    assert.equal(fs.existsSync(path.join(target, "b.agent.md")), false, "a deleted agent must not linger");
+  });
+
+  it("install with no template agents leaves an empty directory and an empty lock entry", () => {
+    const root = tmp();
+    assert.deepEqual(installAgents(path.join(root, "none"), path.join(root, "p/agents")), {});
+  });
+
+  it("drift: changed, missing and extra files are each reported", () => {
+    const dir = path.join(tmp(), "agents");
+    write(dir, "a.agent.md", agent());
+    write(dir, "b.agent.md", agent());
+    const locked = hashAgentsDir(dir);
+    assert.deepEqual(agentDrift(dir, locked), []);
+
+    write(dir, "a.agent.md", agent({ description: "Edited in the project." }));
+    fs.rmSync(path.join(dir, "b.agent.md"));
+    write(dir, "c.agent.md", agent());
+    const out = agentDrift(dir, locked).join("\n");
+    assert.match(out, /a\.agent\.md: changed since install/);
+    assert.match(out, /b\.agent\.md: recorded in the lock but missing/);
+    assert.match(out, /c\.agent\.md: on disk but not in the lock/);
+  });
+
+  it("the lock schema accepts the agents field and still accepts an older lock without it", () => {
+    const base = { schemaVersion: 1, template: "o/t", sha: "abc", installedAt: "2026-11-30T00:00:00Z" };
+    assert.ok(FactoryLockSchema.parse({ ...base, agents: { "a.agent.md": "ff" } }).agents);
+    assert.equal(FactoryLockSchema.parse(base).agents, undefined);
+  });
+});
