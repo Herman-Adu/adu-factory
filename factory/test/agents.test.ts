@@ -181,7 +181,7 @@ describe("pinning", () => {
       return;
     }
     const target = path.join(root, "project/factory/agents");
-    assert.throws(() => installAgents(template, target), /regular files.*linked\.agent\.md/);
+    assert.throws(() => installAgents(template, target), /linked\.agent\.md is a symlink/);
     assert.equal(fs.existsSync(target), false, "nothing is installed when the template is refused");
   });
 
