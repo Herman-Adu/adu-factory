@@ -17,7 +17,9 @@ export function globToRegExp(glob: string): RegExp {
     } else if (c === "*") out += "[^/]*";
     else out += c.replace(/[.+^${}()|[\]\\?]/g, "\\$&");
   }
-  return new RegExp(`^${out}$`);
+  // `s`: with -z, git returns names intact, and a name may contain a newline,
+  // which `.` would not match.
+  return new RegExp(`^${out}$`, "s");
 }
 
 export function protectedViolations(files: string[], patterns: string[]): string[] {
@@ -25,11 +27,17 @@ export function protectedViolations(files: string[], patterns: string[]): string
   return files.filter((f) => res.some((r) => r.test(f)));
 }
 
+/**
+ * Every path the branch touches. `--no-renames` so a move reports both its
+ * source and its destination (rename detection lists only the destination, which
+ * hides a protected file being moved out); `-z` so git never quotes a name, which
+ * would hide a protected prefix behind a leading quote.
+ */
 export function changedFiles(worktree: string, base: string): string[] {
-  const out = execFileSync("git", ["diff", "--name-only", `origin/${base}...HEAD`], {
+  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `origin/${base}...HEAD`], {
     cwd: worktree, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   });
-  return out.split(/\r?\n/).filter(Boolean);
+  return out.split("\0").filter(Boolean);
 }
 
 const tailOf = (text: string) => text.trimEnd().split(/\r?\n/).slice(-30).join("\n").slice(-2000);

@@ -137,10 +137,14 @@ function main(argv: string[]): number {
       const n = issueArg(args[0]);
       const job = readJob(root, jobId(n));
       const repo = gh.repoOf(root);
-      const next = transition(job, "merged", config, "reconcile", now, {
-        prMerged: job.pr !== null && gh.isPrMerged(repo, job.pr, root),
-      });
-      writeJob(root, next);
+      // Idempotent: if an earlier run wrote `merged` but the close failed, this retry
+      // must still close the issue, not trip over the terminal state.
+      if (job.stage !== "merged") {
+        const next = transition(job, "merged", config, "reconcile", now, {
+          prMerged: job.pr !== null && gh.isPrMerged(repo, job.pr, root),
+        });
+        writeJob(root, next);
+      }
       // /implement never closes tickets, so the spine does. That is what moves the frontier.
       gh.closeIssue(repo, n, root);
       console.log(`${jobId(n)}: merged, #${n} closed`);

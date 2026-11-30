@@ -21,6 +21,11 @@ describe("protected paths", () => {
     assert.deepEqual(protectedViolations(["factory-notes.md", "src/factory/x.ts"], patterns), []);
   });
 
+  it("matches a protected path whose name contains a newline", () => {
+    const names = ["factory/a\nb.json", "factory/sub/c\nd.json"];
+    assert.deepEqual(protectedViolations(names, patterns), names);
+  });
+
   it("a single star stays within one segment", () => {
     assert.equal(globToRegExp("src/*.ts").test("src/a.ts"), true);
     assert.equal(globToRegExp("src/*.ts").test("src/deep/a.ts"), false);
@@ -28,8 +33,8 @@ describe("protected paths", () => {
 });
 
 describe("runGate", () => {
-  /** A bare origin with main, plus a clone whose branch edits one file. */
-  function fixture(changed: string) {
+  /** A bare origin with main, plus a clone whose branch edits one file, or moves `from` to `changed`. */
+  function fixture(changed: string, from?: string) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-"));
     const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, stdio: "pipe" });
     const origin = path.join(dir, "origin.git");
@@ -39,12 +44,17 @@ describe("runGate", () => {
     git(work, "config", "user.email", "t@example.com");
     git(work, "config", "user.name", "t");
     fs.writeFileSync(path.join(work, "README.md"), "x");
+    if (from) {
+      fs.mkdirSync(path.dirname(path.join(work, from)), { recursive: true });
+      fs.writeFileSync(path.join(work, from), "enough content that git sees a move as a rename\n".repeat(8));
+    }
     git(work, "add", ".");
     git(work, "commit", "-m", "init");
     git(work, "push", "origin", "main");
     git(work, "checkout", "-b", "feat/1-x");
     fs.mkdirSync(path.dirname(path.join(work, changed)), { recursive: true });
-    fs.writeFileSync(path.join(work, changed), "y");
+    if (from) git(work, "mv", from, changed);
+    else fs.writeFileSync(path.join(work, changed), "y");
     git(work, "add", ".");
     git(work, "commit", "-m", "change");
     return work;
@@ -70,5 +80,17 @@ describe("runGate", () => {
     const r = runGate(opts(fixture("factory/checks.json"), `node -e "process.exit(0)"`));
     assert.equal(r.passed, false);
     assert.deepEqual(r.protectedViolations, ["factory/checks.json"]);
+  });
+
+  it("fails a protected file moved out of its directory (rename detection)", () => {
+    const r = runGate(opts(fixture("docs/checks.json", "factory/checks.json"), `node -e "process.exit(0)"`));
+    assert.equal(r.passed, false);
+    assert.ok(r.protectedViolations.includes("factory/checks.json"), "the rename's source must be reported");
+  });
+
+  it("fails a protected path whose name git would quote", () => {
+    const r = runGate(opts(fixture("factory/café.json"), `node -e "process.exit(0)"`));
+    assert.equal(r.passed, false);
+    assert.deepEqual(r.protectedViolations, ["factory/café.json"]);
   });
 });
