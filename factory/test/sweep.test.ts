@@ -91,7 +91,7 @@ describe("sweepStale", () => {
     pushedBranch("fix/1-a", { squash: true });
     pushedBranch("fix/2-b", { squash: true });
     run(work(), "fetch", "origin"); // a plain fetch, as before: refs still present
-    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set() });
+    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(), isMerged: () => true });
     assert.deepEqual([...r.deleted].sort(), ["fix/1-a", "fix/2-b"]);
     assert.deepEqual(r.kept, []);
     assert.deepEqual(locals(), ["main"]);
@@ -103,7 +103,7 @@ describe("sweepStale", () => {
     run(work(), "checkout", "-q", "fix/3-c");
     commit(work(), "extra.txt", "unpushed", "feat: unpushed work");
     run(work(), "checkout", "-q", "main");
-    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set() });
+    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(), isMerged: () => true });
     assert.deepEqual(r.deleted, []);
     assert.deepEqual(r.kept.map((k) => k.branch), ["fix/3-c"]);
     assert.ok(locals().includes("fix/3-c"));
@@ -112,7 +112,7 @@ describe("sweepStale", () => {
 
   it("leaves a branch that a worktree has checked out", () => {
     pushedBranch("fix/4-d", { squash: true });
-    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(["fix/4-d"]) });
+    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(["fix/4-d"]), isMerged: () => true });
     assert.deepEqual(r.deleted, []);
     assert.deepEqual(r.kept.map((k) => k.branch), ["fix/4-d"]);
     assert.ok(locals().includes("fix/4-d"));
@@ -121,7 +121,7 @@ describe("sweepStale", () => {
   it("prunes a stale ref that has no local branch at all", () => {
     pushedBranch("fix/5-e", { squash: true });
     run(work(), "branch", "-d", "fix/5-e");
-    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set() });
+    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(), isMerged: () => true });
     assert.deepEqual(r.deleted, []);
     assert.equal(remoteRefs().includes("origin/fix/5-e"), false);
   });
@@ -129,7 +129,7 @@ describe("sweepStale", () => {
   it("touches nothing when the remote cannot be reached", () => {
     pushedBranch("fix/6-f", { squash: true });
     run(work(), "remote", "set-url", "origin", path.join(dir, "missing.git"));
-    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set() });
+    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(), isMerged: () => true });
     assert.equal(r.offline, true);
     assert.ok(locals().includes("fix/6-f"));
   });
@@ -140,7 +140,7 @@ describe("sweepStale", () => {
     run(work(), "checkout", "-q", "fix/7-g");
     commit(work(), "extra.txt", "unpushed", "feat: unpushed work");
     run(work(), "checkout", "-q", "main");
-    sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set() });
+    sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(), isMerged: () => true });
     fetchWithoutPruning({ git: gitIn(work()), remote: "origin" });
     assert.ok(remoteRefs().includes("origin/fix/7-g"));
     // and the config really would have pruned it: a bare fetch drops the ref
@@ -151,7 +151,7 @@ describe("sweepStale", () => {
   it("finds a renamed local branch through its upstream and deletes it", () => {
     pushedBranch("fix/8-h", { squash: true });
     run(work(), "branch", "-m", "fix/8-h", "saved"); // upstream stays origin/fix/8-h
-    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set() });
+    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(), isMerged: () => true });
     assert.deepEqual(r.deleted, ["saved"]);
     assert.deepEqual(locals(), ["main"]);
     assert.equal(remoteRefs().includes("origin/fix/8-h"), false);
@@ -160,10 +160,35 @@ describe("sweepStale", () => {
   it("keeps the ref while a renamed branch is checked out in a worktree", () => {
     pushedBranch("fix/9-i", { squash: true });
     run(work(), "branch", "-m", "fix/9-i", "saved");
-    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(["saved"]) });
+    const r = sweepStale({ git: gitIn(work()), remote: "origin", inUse: new Set(["saved"]), isMerged: () => true });
     assert.deepEqual(r.deleted, []);
     assert.deepEqual(r.kept.map((k) => k.branch), ["saved"]);
     assert.ok(locals().includes("saved"));
     assert.ok(remoteRefs().includes("origin/fix/9-i"));
+  });
+
+  it("keeps a branch whose remote was deleted without a merge, and its ref", () => {
+    pushedBranch("fix/10-j", { squash: false }); // closed unmerged: tip still equals its upstream
+    const seen: string[][] = [];
+    const r = sweepStale({
+      git: gitIn(work()), remote: "origin", inUse: new Set(),
+      isMerged: (remoteBranch, tip) => { seen.push([remoteBranch, tip]); return false; },
+    });
+    assert.deepEqual(r.deleted, []);
+    assert.deepEqual(r.kept.map((k) => k.branch), ["fix/10-j"]);
+    assert.ok(locals().includes("fix/10-j"));
+    assert.ok(remoteRefs().includes("origin/fix/10-j"));
+    assert.deepEqual(seen, [["fix/10-j", run(work(), "rev-parse", "fix/10-j")]]);
+  });
+
+  it("keeps a branch when the merge check itself fails", () => {
+    pushedBranch("fix/11-k", { squash: true });
+    const r = sweepStale({
+      git: gitIn(work()), remote: "origin", inUse: new Set(),
+      isMerged: () => { throw new Error("gh unavailable"); },
+    });
+    assert.deepEqual(r.deleted, []);
+    assert.ok(locals().includes("fix/11-k"));
+    assert.ok(remoteRefs().includes("origin/fix/11-k"));
   });
 });
