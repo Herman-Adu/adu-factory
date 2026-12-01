@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { JobExists, createJob, jobExists, newJob, readJob, writeJob } from "../src/store.ts";
+import { JobExists, createJob, jobExists, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 
 const bin = path.resolve(import.meta.dirname, "../bin/job.ts");
 const config = path.resolve(import.meta.dirname, "../config.json");
@@ -93,6 +93,26 @@ describe("a creator that died between link and cleanup", () => {
     assert.equal(readJob(root, "issue-7").stage, "intake");
     assert.equal(JSON.parse(fs.readFileSync(stale, "utf8")).stage, "queued", "the leftover still holds the old content, untouched");
     assert.ok(fs.existsSync(file));
+  });
+});
+
+describe("resume guidance for a queued job", () => {
+  it("names the supported continuation, not the intake command that now refuses", () => {
+    const text = nextAction(newJob(7, "contract", now, "init"));
+    assert.match(text, /advance 7 intake/);
+    assert.doesNotMatch(text, /^run intake$/);
+  });
+});
+
+describe("a job file that cannot be read", () => {
+  it("intake still refuses with the existence message, before any network call", () => {
+    const root = sandbox();
+    fs.mkdirSync(path.join(root, "factory/jobs/issue-7"), { recursive: true });
+    fs.writeFileSync(path.join(root, "factory/jobs/issue-7/job.json"), "{ not json");
+    const r = run(root, ["intake", "7"]);
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /already exists/);
+    assert.match(r.stderr, /remove factory\/jobs\/issue-7/);
   });
 });
 

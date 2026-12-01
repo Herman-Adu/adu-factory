@@ -53,7 +53,7 @@ function main(argv: string[]): number {
     case "intake": {
       const n = issueArg(args[0]);
       // Before any network call; createJob below is the atomic guard.
-      if (jobExists(root, jobId(n))) throw new JobExists(jobId(n), n, readJob(root, jobId(n)).stage);
+      if (jobExists(root, jobId(n))) throw JobExists.of(root, jobId(n), n);
       const repo = gh.repoOf(root);
       const issue = gh.getIssue(repo, n, root);
       const problems = checkIntake(issue, config);

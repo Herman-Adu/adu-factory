@@ -78,11 +78,18 @@ export const jobExists = (root: string, id: string): boolean => fs.existsSync(jo
 export class JobExists extends Error {
   constructor(id: string, issue: number, stage: string | null) {
     super(
-      `${id} already exists${stage ? ` (stage ${stage})` : ""}; a job is created once. ` +
-        `Run \`job resume ${issue}\` to see what it needs next. ` +
+      `${id} already exists${stage ? ` (stage ${stage})` : " (its job.json cannot be read)"}; a job is created once. ` +
+        (stage ? `Run \`job resume ${issue}\` to see what it needs next. ` : "") +
         `To start over on purpose, remove factory/jobs/${id} by hand.`,
     );
     this.name = "JobExists";
+  }
+
+  /** For a job already on disk: names its stage when the file reads, and still refuses when it does not. */
+  static of(root: string, id: string, issue: number): JobExists {
+    let stage: string | null = null;
+    try { stage = readJob(root, id).stage; } catch { /* unreadable: refuse without a stage */ }
+    return new JobExists(id, issue, stage);
   }
 }
 
@@ -101,11 +108,7 @@ export function createJob(root: string, job: Job): void {
   try {
     fs.linkSync(tmp, file);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") {
-      let stage: string | null = null;
-      try { stage = readJob(root, id).stage; } catch { /* unreadable: say it exists without a stage */ }
-      throw new JobExists(id, valid.issue, stage);
-    }
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") throw JobExists.of(root, id, valid.issue);
     throw e;
   } finally {
     fs.rmSync(tmp, { force: true });
@@ -136,7 +139,8 @@ export function newJob(issue: number, surface: string, now: Date, by: string): J
 /** What the orchestrator should do next for a job found on disk. In-flight stages restart. */
 export function nextAction(job: Job): string {
   switch (job.stage) {
-    case "queued": return "run intake";
+    // `job intake` only creates a job and now refuses an existing one; a queued job moves on by advance.
+    case "queued": return `run: job advance ${job.issue} intake`;
     case "intake": return "run the intake agent";
     case "build": return `run the builder (round ${job.round})`;
     case "gate": return job.gate && job.gate.round === job.round ? "advance on the recorded gate result" : "run the gate";
