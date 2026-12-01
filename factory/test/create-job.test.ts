@@ -62,6 +62,40 @@ describe("createJob", () => {
   });
 });
 
+describe("a creator that died between link and cleanup", () => {
+  // Its temp file stays hard-linked to job.json. A later process must never open
+  // that name for writing, or the write truncates the saved job through the link.
+  const leftover = (root: string) => {
+    const file = path.join(root, "factory/jobs/issue-7/job.json");
+    const stale = `${file}.${process.pid}.tmp`;
+    fs.linkSync(file, stale);
+    return { file, stale };
+  };
+
+  it("createJob refuses without touching the saved job, even when the PID is reused", () => {
+    const root = sandbox();
+    createJob(root, newJob(7, "contract", now, "init"));
+    const { file, stale } = leftover(root);
+    const before = fs.readFileSync(file, "utf8");
+
+    assert.throws(() => createJob(root, newJob(7, "ui", now, "intake")), JobExists);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
+    assert.equal(fs.readFileSync(stale, "utf8"), before);
+  });
+
+  it("writeJob does not truncate the saved job through the leftover link", () => {
+    const root = sandbox();
+    createJob(root, newJob(7, "contract", now, "init"));
+    const { file, stale } = leftover(root);
+    const moved = { ...readJob(root, "issue-7"), stage: "intake" as const };
+
+    writeJob(root, moved);
+    assert.equal(readJob(root, "issue-7").stage, "intake");
+    assert.equal(JSON.parse(fs.readFileSync(stale, "utf8")).stage, "queued", "the leftover still holds the old content, untouched");
+    assert.ok(fs.existsSync(file));
+  });
+});
+
 describe("job init", () => {
   it("a second init exits non-zero and does not touch the job", () => {
     const root = sandbox();

@@ -1,6 +1,7 @@
 // Job files. This module is the single writer of job.json: every other
 // module asks for a change through it, and it validates before and after.
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -53,10 +54,22 @@ export function writeJob(root: string, job: Job): void {
   const valid = JobSchema.parse(job);
   const id = jobId(valid.issue);
   fs.mkdirSync(jobDir(root, id), { recursive: true });
-  const tmp = `${jobFile(root, id)}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(valid, null, 2)}\n`);
+  const tmp = writeTemp(jobFile(root, id), valid);
   fs.renameSync(tmp, jobFile(root, id));
   maybeCrash(valid.stage);
+}
+
+/**
+ * A temp file no earlier process can have left behind: a fresh random name,
+ * opened exclusively (`wx`), so it never reuses or truncates an existing file.
+ * A PID-based name is not safe: a creator that dies after linking leaves its
+ * temp hard-linked to job.json, and a later process with the same PID would
+ * truncate the saved job through that link.
+ */
+function writeTemp(file: string, job: Job): string {
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(job, null, 2)}\n`, { flag: "wx" });
+  return tmp;
 }
 
 export const jobExists = (root: string, id: string): boolean => fs.existsSync(jobFile(root, id));
@@ -84,8 +97,7 @@ export function createJob(root: string, job: Job): void {
   const id = jobId(valid.issue);
   fs.mkdirSync(jobDir(root, id), { recursive: true });
   const file = jobFile(root, id);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(valid, null, 2)}\n`);
+  const tmp = writeTemp(file, valid);
   try {
     fs.linkSync(tmp, file);
   } catch (e) {
