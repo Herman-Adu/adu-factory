@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { assertRegularPath, installAgents } from "../src/agents.ts";
+import { MIN_CLAUDE_VERSION, checkClaudeVersion } from "../src/claude-version.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
 const target = process.argv[2] ? path.resolve(process.argv[2]) : null;
@@ -27,6 +28,24 @@ if (!target) fail("usage: install <target-repo>");
 if (!fs.existsSync(path.join(target, ".git"))) fail(`${target} is not a git repository`);
 if (target === template) fail("the target is the template itself");
 if (git(template, "status", "--porcelain")) fail("the template has uncommitted changes; commit first so the pinned SHA is true");
+
+// The launch flags are version-gated. Refuse an older Claude Code before copying
+// anything. A missing `claude` only warns: install copies files, and CI may not
+// have the CLI, but the factory cannot launch an agent without it.
+let claudeOutput: string | null = null;
+try {
+  // Constant arguments; the shell is only for Windows, where an npm install is claude.cmd.
+  claudeOutput = execFileSync("claude", ["--version"], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32",
+  });
+} catch {
+  console.warn(`install: warning: \`claude\` was not found on PATH. The factory cannot launch an agent without Claude Code ${MIN_CLAUDE_VERSION} or newer.`);
+}
+if (claudeOutput !== null) {
+  const check = checkClaudeVersion(claudeOutput);
+  if (!check.ok) fail(check.message);
+  console.log(`install: claude ${check.version} (needs ${MIN_CLAUDE_VERSION} or newer)`);
+}
 
 const sha = git(template, "rev-parse", "HEAD");
 
