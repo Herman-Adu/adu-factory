@@ -54,6 +54,19 @@ describe("parseAgent", () => {
     assert.deepEqual(parse(agent({ tools: "Read(src/**), Grep" })).tools, ["Read(src/**)", "Grep"]);
   });
 
+  it("a read-only agent may list StructuredOutput: it is how the answer comes back", () => {
+    assert.deepEqual(
+      parse(agent({ tools: "Read, Grep, Glob, StructuredOutput" })).tools,
+      ["Read", "Grep", "Glob", "StructuredOutput"],
+    );
+  });
+
+  it("StructuredOutput does not open the door to look-alikes", () => {
+    for (const t of ["StructuredOutputs", "structuredoutput", "mcp__x__StructuredOutput"]) {
+      assert.throws(() => parse(agent({ tools: `Read, ${t}` })), /readOnly agent may list only/, t);
+    }
+  });
+
   it("lets an agent that is not read-only list Bash", () => {
     assert.deepEqual(parse(agent({ role: "builder", readOnly: "false", tools: "Read, Edit, Bash" })).tools, ["Read", "Edit", "Bash"]);
   });
