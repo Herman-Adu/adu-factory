@@ -18,7 +18,7 @@ import { checkIntake, surfaceOf } from "../src/intake.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
 import { IllegalMove, recordVerdict, transition } from "../src/stages.ts";
-import { jobId, listJobs, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
+import { JobExists, createJob, jobExists, jobId, listJobs, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 import { stubVerdict } from "../src/stubs.ts";
 
 class Usage extends Error {}
@@ -45,13 +45,15 @@ function main(argv: string[]): number {
       const surface = args[1];
       if (!surface || !config.surfaces.includes(surface)) throw new Usage(`surface must be one of ${config.surfaces.join(", ")}`);
       const job = newJob(n, surface, now, "init");
-      writeJob(root, job);
+      createJob(root, job);
       console.log(`${jobId(n)} created in queued`);
       return 0;
     }
 
     case "intake": {
       const n = issueArg(args[0]);
+      // Before any network call; createJob below is the atomic guard.
+      if (jobExists(root, jobId(n))) throw JobExists.of(root, jobId(n), n);
       const repo = gh.repoOf(root);
       const issue = gh.getIssue(repo, n, root);
       const problems = checkIntake(issue, config);
@@ -72,7 +74,7 @@ function main(argv: string[]): number {
       }
       const surface = surfaceOf(issue.labels) as string;
       let job = transition(newJob(n, surface, now, "intake"), "intake", config, "intake", now);
-      writeJob(root, job);
+      createJob(root, job);
       console.log(`${jobId(n)} created, stage ${job.stage}, surface ${surface}`);
       return 0;
     }
@@ -162,7 +164,7 @@ try {
   if (e instanceof Usage) {
     console.error(`job: ${e.message}`);
     process.exitCode = 2;
-  } else if (e instanceof IllegalMove) {
+  } else if (e instanceof IllegalMove || e instanceof JobExists) {
     console.error(`job: ${e.message}`);
     process.exitCode = 3;
   } else {
