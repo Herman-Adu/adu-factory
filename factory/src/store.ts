@@ -59,6 +59,48 @@ export function writeJob(root: string, job: Job): void {
   maybeCrash(valid.stage);
 }
 
+export const jobExists = (root: string, id: string): boolean => fs.existsSync(jobFile(root, id));
+
+/** Thrown when a job is created over one that exists. Creating never replaces. */
+export class JobExists extends Error {
+  constructor(id: string, issue: number, stage: string | null) {
+    super(
+      `${id} already exists${stage ? ` (stage ${stage})` : ""}; a job is created once. ` +
+        `Run \`job resume ${issue}\` to see what it needs next. ` +
+        `To start over on purpose, remove factory/jobs/${id} by hand.`,
+    );
+    this.name = "JobExists";
+  }
+}
+
+/**
+ * Create-only: the only way a job comes into being. Writes a temp file, then
+ * hard-links it into place, which fails if job.json exists, so two racing
+ * creators cannot both win and an existing job is never replaced. Moves of an
+ * existing job go through writeJob.
+ */
+export function createJob(root: string, job: Job): void {
+  const valid = JobSchema.parse(job);
+  const id = jobId(valid.issue);
+  fs.mkdirSync(jobDir(root, id), { recursive: true });
+  const file = jobFile(root, id);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(valid, null, 2)}\n`);
+  try {
+    fs.linkSync(tmp, file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") {
+      let stage: string | null = null;
+      try { stage = readJob(root, id).stage; } catch { /* unreadable: say it exists without a stage */ }
+      throw new JobExists(id, valid.issue, stage);
+    }
+    throw e;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  maybeCrash(valid.stage);
+}
+
 /**
  * Test hook: FACTORY_CRASH_AFTER=<stage> kills the process the moment a job is
  * persisted in that stage, so acceptance can prove resume-from-files works.
