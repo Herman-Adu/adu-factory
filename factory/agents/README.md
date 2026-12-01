@@ -22,7 +22,10 @@ so it cannot drift from the loader.
 - `role`: one of `intake`, `builder`, `reviewer`, `approver`.
 - `tools`: required, comma-separated. An agent with no `tools` line inherits every tool.
 - `readOnly`: optional (`true` or `false`). A read-only agent may list only `Read`,
-  `Grep` and `Glob` (a scoped form such as `Read(src/**)` is fine). Anything else
+  `Grep`, `Glob` and `StructuredOutput` (a scoped form such as `Read(src/**)` is
+  fine). `StructuredOutput` is how a schema-checked answer comes back: it reads and
+  writes nothing, and a toolset without it makes Claude Code ignore `--json-schema`
+  and still report `success`. Anything else
   is refused, because a list of "forbidden tools" always misses one (`PowerShell`,
   `Monitor`, `Agent`, every `mcp__` tool, tools added later). An agent that needs
   more is `readOnly: false`, or the allowlist in `src/agents.ts` is widened in a
@@ -33,7 +36,7 @@ Rules the loader enforces (`node factory/bin/agent.ts check`):
 - There is no `model:` line. The model is `config.json` `models[role]`, a tier name
   (`strong`, `standard`, `fast`, or one you add under `tiers`), resolved to a Claude
   Code model alias in `src/agents.ts`.
-- `tools` is required. A `readOnly` agent may list only `Read`, `Grep` and `Glob`.
+- `tools` is required. A `readOnly` agent may list only `Read`, `Grep`, `Glob` and `StructuredOutput`.
 - Unknown or duplicate frontmatter keys are errors, so a typo cannot silently
   drop a restriction.
 

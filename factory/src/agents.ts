@@ -34,8 +34,12 @@ export type Role = (typeof ROLES)[number];
  * scheduling and remote-trigger tools, Agent, every mcp__ tool, tools added later).
  * Anything not named here is refused; widening the set is a reviewed change to the
  * template.
+ *
+ * `StructuredOutput` is how a schema-checked answer comes back (`--json-schema`). It
+ * reads and writes nothing, and without it in the list Claude Code leaves the tool out,
+ * ignores the schema, and still ends the run as `success` (observed, 2.1.332).
  */
-export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"] as const;
+export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob", "StructuredOutput"] as const;
 
 /** Tier name to Claude Code model alias. config.json `tiers` overrides or extends it. */
 export const DEFAULT_TIERS: Record<string, string> = { strong: "opus", standard: "sonnet", fast: "haiku" };
