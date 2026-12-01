@@ -42,6 +42,7 @@ describe("intake", () => {
     number: 5, state: "open", isPullRequest: false,
     labels: ["ready-for-agent", "surface:contract"],
     body: "Parent spec: #2\n\n## Acceptance criteria\n- [ ] it works",
+    parentIssueUrl: null, comments: [],
   };
 
   it("accepts a well-formed ticket", () => assert.deepEqual(checkIntake(ok, config), []));
@@ -54,6 +55,13 @@ describe("intake", () => {
   it("refuses two surfaces and an unknown surface", () => {
     assert.match(checkIntake({ ...ok, labels: ["ready-for-agent", "surface:ui", "surface:docs"] }, config).join(), /exactly one/);
     assert.match(checkIntake({ ...ok, labels: ["ready-for-agent", "surface:nope"] }, config).join(), /not one of/);
+  });
+
+  it("accepts a native parent when the body names none", () => {
+    const body = "## Acceptance criteria\n- [ ] it works";
+    assert.match(checkIntake({ ...ok, body }, config).join(), /parent spec link/);
+    const native = "https://api.github.com/repos/Herman-Adu/adu-dev/issues/2";
+    assert.deepEqual(checkIntake({ ...ok, body, parentIssueUrl: native }, config), []);
   });
 
   it("refuses a pull request", () => {
