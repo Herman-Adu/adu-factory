@@ -15,8 +15,30 @@ factory/
 chain/
   worktree.mjs  worktree/   the generic work-chain engine (worktree lifecycle, port, gate, rungs, sweep)
   rungs-stop-hook.mjs       Stop hook that refuses a station turn without the rung block
+  verify.mjs                the generic verify runner: runs the steps worktree.config.json lists
+  skills/                   the five station skills (start-work, make-pr, resolve-review-suggestions, verify, finish-work), repo-neutral
   test-kit.mjs              maps the engine's vitest-style tests onto node:test
+worktree.config.json        this repo's chain config (schemaVersion 1)
 ```
+
+### `worktree.config.json`
+
+One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` through `chain/worktree/config.mjs` (plain JS, no dependencies, so it can be copied into repos without zod). Unknown versions and malformed fields are refused with the field named.
+
+```json
+{
+  "schemaVersion": 1,
+  "base": "main",
+  "copy": [".env.local"],
+  "postSetup": [["npm", "ci", "--prefer-offline"]],
+  "devServer": { "command": ["npm", "run", "dev"], "port": 3000, "health": "/", "expect": 200 },
+  "verify": { "steps": ["typecheck", "test"], "env": {} }
+}
+```
+
+`base`, `copy`, `postSetup`, `devServer` and `env` are optional; `schemaVersion` and `verify.steps` are required. A step is an npm script name, run as `npm run <step>` in order; the first failure stops the run, is named, and leaves no pass marker. A repo with no `devServer` simply has no dev-server stations. This repo's steps are `typecheck` and `test`.
+
+The executor's own `factory/worktree.json` (Zod, `WorktreeConfigSchema`) carries the same `base`, `copy`, `postSetup` and `devServer` shapes, so the two files agree field for field. They are still two files: merging them means changing the executor and the installer, which is the install ticket's job (adu-factory#37).
 
 `chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` with its code unchanged (only the tests' import line now points at `test-kit.mjs`), plain `.mjs` with no build step and not covered by `tsc --noEmit`. It is deliberately separate from `factory/src/worktree.ts`: that is the executor's own worktree code, a different job, and the "bin/worktree drift" trigger in DESIGN.md still applies to the pair.
 

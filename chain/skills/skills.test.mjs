@@ -1,0 +1,51 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "../test-kit.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const STATIONS = ["start-work", "make-pr", "resolve-review-suggestions", "verify", "finish-work"];
+
+// What a repo that is not adu-dev would trip over: its verify steps, its routes, its hosts,
+// its ports, its repo-specific skills. A station says "the repo's verify steps" instead.
+const ADU_DEV_WORDING = [
+  /adu-dev/i,
+  /adu-cms/i,
+  /notum/i,
+  /boot-check/,
+  /house-rules/,
+  /house-review/,
+  /skills:check/,
+  /CONTENT_SOURCE/,
+  /\.next\b/,
+  /\bVercel\b/i,
+  /\bStrapi\b/i,
+  /:(3000|1337|4310)\b/,
+  /`\/(work|services|platform|contact)`/,
+  /work\.json/,
+  /case stud/i,
+  /forge-scene/,
+  /npm run lint/,
+];
+
+const read = (name) => fs.readFileSync(path.join(here, name, "SKILL.md"), "utf8");
+
+describe("the shipped station skills", () => {
+  it.each(STATIONS)("%s exists with a name and description", (name) => {
+    const text = read(name);
+    expect(text).toMatch(new RegExp(`^---\\nname: ${name}\\n`));
+    expect(text).toMatch(/\ndescription: /);
+  });
+
+  it.each(STATIONS)("%s carries no adu-dev wording", (name) => {
+    const text = read(name);
+    const hits = ADU_DEV_WORDING.filter((re) => re.test(text)).map(String);
+    expect(hits).toEqual([]);
+  });
+
+  it("the set is exactly the stations: a repo-specific skill does not ship by accident", () => {
+    const dirs = fs.readdirSync(here, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    expect(dirs.sort()).toEqual([...STATIONS].sort());
+  });
+});
