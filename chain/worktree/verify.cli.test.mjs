@@ -49,6 +49,27 @@ describe("chain/verify.mjs", () => {
     expect(fs.existsSync(marker())).toBe(false);
   });
 
+  it("runs the root's scripts even when started inside a nested package", () => {
+    makeRepo(["a"], { a: node("require('fs').writeFileSync('root-ran.txt','')") });
+    fs.writeFileSync(
+      path.join(repo, "sub", "package.json"),
+      JSON.stringify({ name: "nested", version: "1.0.0", scripts: { a: node("require('fs').writeFileSync('nested-ran.txt','')") } }),
+    );
+    const res = run();
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(path.join(repo, "root-ran.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(repo, "sub", "nested-ran.txt"))).toBe(false);
+  });
+
+  it("an unusable config on a rerun clears the earlier pass", () => {
+    makeRepo(["a"], { a: node("") });
+    expect(run().status).toBe(0);
+    expect(fs.existsSync(marker())).toBe(true);
+    fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 2, verify: { steps: ["a"] } }));
+    expect(run().status).toBe(2);
+    expect(fs.existsSync(marker())).toBe(false);
+  });
+
   it("refuses an unusable config with exit 2", () => {
     makeRepo(["a"], { a: node("") });
     fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ verify: { steps: ["a"] } }));

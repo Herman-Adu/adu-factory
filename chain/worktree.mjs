@@ -227,7 +227,8 @@ async function cleanup(branch) {
   if (isInside(process.cwd(), tree.path)) {
     die(`cwd ${process.cwd()} is inside ${tree.path}. Run from the main checkout: ${root}`, 4);
   }
-  await dev("stop", tree.path);
+  // A repo with no devServer has nothing to stop; only the direct dev commands refuse.
+  if (loadConfig(root).devServer) await dev("stop", tree.path);
   fs.rmSync(path.join(tree.path, LOG_FILE), { force: true }); // our own state must not block removal
   // No --force: a dirty tree is refused, never destroyed.
   const dirty = git(["-C", tree.path, "status", "--porcelain"], root);
