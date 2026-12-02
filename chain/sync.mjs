@@ -12,15 +12,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { TEMPLATE_REPO, chainFiles, normalise, render, settingsText, withStopHook } from "./manifest.mjs";
+import { TEMPLATE_REPO, chainFiles, normalise, render, settingsText, withStopHook } from "../factory/src/chain-manifest.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
 
-// Only these starters are generated here; CLAUDE.md and worktree.config.json are this repo's own.
+// Only docs/agents starters are generated here; CLAUDE.md, AGENTS.md and worktree.config.json are this repo's own.
 const GENERATED_STARTERS = /^docs\/agents\//;
 // Directories sync owns outright: a file in them that sync did not make is stale.
-const OWNED_DIRS = ["scripts", ".claude/skills"];
+const OWNED_DIRS = ["scripts", ".claude/skills", "docs/agents"];
 
 /** @returns {Map<string, string>} destination -> expected text */
 function expected() {

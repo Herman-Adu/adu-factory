@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { chainFiles } from "../../chain/manifest.mjs";
+import { chainFiles } from "../src/chain-manifest.mjs";
 import { installChain, repoOfRemote } from "../src/chain.ts";
 import { BRANCH, TITLE, TYPES, branchFromIssue, checkConventions } from "../src/conventions.ts";
 
@@ -108,6 +108,41 @@ describe("installChain", () => {
     }
   });
 
+  it("refuses to write through a symlinked destination directory", (ctx) => {
+    const shared = fs.mkdtempSync(path.join(os.tmpdir(), "chain-shared-"));
+    try {
+      fs.mkdirSync(path.join(target, ".claude"));
+      try {
+        fs.symlinkSync(shared, path.join(target, ".claude/skills"), "junction");
+      } catch {
+        return ctx.skip("cannot create a symlink here");
+      }
+      assert.throws(() => installChain(template, target, undefined, null), /symlink/);
+      assert.deepEqual(fs.readdirSync(shared), [], "nothing may land in the linked directory");
+      assert.ok(!fs.existsSync(path.join(target, "scripts")), "the preflight stops the install before any write");
+    } finally {
+      fs.rmSync(shared, { recursive: true, force: true });
+    }
+  });
+
+  it("never removes a retired file that sits behind a symlinked directory", (ctx) => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "chain-outside-"));
+    try {
+      fs.writeFileSync(path.join(outside, "helper.mjs"), "keep\n");
+      fs.mkdirSync(path.join(target, "scripts"));
+      try {
+        fs.symlinkSync(outside, path.join(target, "scripts/retired"), "junction");
+      } catch {
+        return ctx.skip("cannot create a symlink here");
+      }
+      const r = installChain(template, target, { "scripts/retired/helper.mjs": sha256("keep\n") }, null);
+      assert.equal(fs.readFileSync(path.join(outside, "helper.mjs"), "utf8"), "keep\n");
+      assert.match(r.warnings.join("\n"), /symlink/);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("removes a file an earlier install shipped and the template dropped, unless it was edited", () => {
     fs.mkdirSync(path.join(target, "scripts"), { recursive: true });
     fs.writeFileSync(path.join(target, "scripts/gone.mjs"), "old\n");
@@ -128,7 +163,33 @@ describe("repoOfRemote", () => {
   });
 });
 
+describe("what install copies is self-contained", () => {
+  // install copies factory/src and factory/bin into a target and nothing from chain/, so a
+  // relative import that leaves factory/ is unresolved there.
+  it("no file under factory/src or factory/bin imports from outside factory/", () => {
+    for (const dir of ["factory/src", "factory/bin"]) {
+      for (const name of fs.readdirSync(path.join(template, dir))) {
+        const file = path.join(template, dir, name);
+        for (const m of read(file).matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']*)["']/g)) {
+          const resolved = path.resolve(path.dirname(file), m[1]!);
+          assert.ok(!path.relative(path.join(template, "factory"), resolved).startsWith(".."), `${dir}/${name} imports ${m[1]}`);
+        }
+      }
+    }
+  });
+});
+
 describe("the template's own copy of the chain", () => {
+  it("drift check names a stale generated doc, and sync would remove it", () => {
+    const stale = path.join(template, "docs/agents/retired.md");
+    fs.writeFileSync(stale, "old\n");
+    try {
+      assert.throws(() => execFileSync("node", ["chain/sync.mjs", "--check"], { cwd: template, encoding: "utf8", stdio: "pipe" }), /stale: docs\/agents\/retired\.md/);
+    } finally {
+      fs.rmSync(stale, { force: true });
+    }
+  });
+
   it("has not drifted from chain/ (CI runs the same check)", () => {
     execFileSync("node", ["chain/sync.mjs", "--check"], { cwd: template, encoding: "utf8" });
   });

@@ -1,17 +1,31 @@
 // Install the work chain into a target repo: the engine, the station skills,
 // Matt's pinned vendored set and the docs/agents starters.
 //
-// What ships, and where it lands, is chain/manifest.mjs, the same list that
+// What ships, and where it lands, is factory/src/chain-manifest.mjs, the same list that
 // generates the template's own copy. Owned files are replaced and hashed in the
 // lock; starters, and any config the project already has, are never overwritten.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { chainFiles, render, settingsText, withStopHook } from "../../chain/manifest.mjs";
-import { assertRegularPath } from "./agents.ts";
+import { chainFiles, render, settingsText, withStopHook } from "./chain-manifest.mjs";
+import { assertRegularPath, lstatOrNull } from "./agents.ts";
 
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
+
+const SETTINGS = ".claude/settings.json";
+
+/** The first component of `rel` under `root` that is a symlink (or junction), or null. A missing component is fine. */
+function symlinkIn(root: string, rel: string): string | null {
+  let cur = root;
+  for (const part of rel.split("/")) {
+    cur = path.join(cur, part);
+    const st = lstatOrNull(cur);
+    if (st === null) return null;
+    if (st.isSymbolicLink()) return cur;
+  }
+  return null;
+}
 
 export interface ChainInstall {
   /** Owned files written, path to sha256 (goes in the lock). */
@@ -31,6 +45,12 @@ export function installChain(template: string, target: string, previous: Record<
   const list = chainFiles(template);
   // Everything is checked before anything is written: a symlink must stop the install, not half-apply it.
   for (const f of list) assertRegularPath(template, f.from, { required: true });
+  // The destination side too: a linked `.claude/skills` or `scripts/` would carry the writes
+  // (and a later cleanup) out of the target, onto files the lock never described.
+  for (const rel of [...list.map((f) => f.to), SETTINGS]) {
+    const link = symlinkIn(target, rel);
+    if (link) throw new Error(`${link} is a symlink; the install writes real files inside the target only. Replace it with a real directory and re-run`);
+  }
 
   const result: ChainInstall = { files: {}, starters: { written: [], kept: [] }, removed: [], warnings: [], settings: "unchanged" };
   const write = (rel: string, text: string) => {
@@ -63,6 +83,12 @@ export function installChain(template: string, target: string, previous: Record<
       result.warnings.push(`${rel} in the lock is outside the target, so it was ignored`);
       continue;
     }
+    // Lexical containment is not enough: `scripts/retired` may itself be a link out of the target.
+    const link = symlinkIn(target, rel);
+    if (link) {
+      result.warnings.push(`${rel} in the lock sits behind the symlink ${link}, so it was left in place`);
+      continue;
+    }
     if (!fs.existsSync(at)) continue;
     if (sha256(fs.readFileSync(at, "utf8").replace(/\r\n/g, "\n")) === hash) {
       fs.rmSync(at);
@@ -72,7 +98,7 @@ export function installChain(template: string, target: string, previous: Record<
     }
   }
 
-  const settingsPath = path.join(target, ".claude/settings.json");
+  const settingsPath = path.join(target, SETTINGS);
   const existing = fs.existsSync(settingsPath);
   let current: Record<string, unknown> = {};
   if (existing) {
@@ -89,10 +115,10 @@ export function installChain(template: string, target: string, previous: Record<
   }
   const merged = settingsText(withStopHook(current));
   if (!existing) {
-    write(".claude/settings.json", merged);
+    write(SETTINGS, merged);
     result.settings = "written";
   } else if (merged !== fs.readFileSync(settingsPath, "utf8").replace(/\r\n/g, "\n")) {
-    write(".claude/settings.json", merged);
+    write(SETTINGS, merged);
     result.settings = "merged";
   }
   return result;

@@ -1,5 +1,8 @@
 // What the work chain ships, and where each file lands in a repo that has it.
 //
+// Lives in factory/src because install copies that directory into a target and never
+// chain/, so anything factory/src imports has to sit beside it.
+//
 // One list, two consumers: chain/sync.mjs generates the template's own copy from
 // it and CI fails on drift; factory/bin/install.ts copies it into a target and
 // hashes it in factory.lock.json. Plain JS with no dependencies, so both can

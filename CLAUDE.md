@@ -32,7 +32,7 @@ it, including after its code-review fixes.
 
 - `chain/` is the **source** of the work chain: engine, station skills,
   `vendor/skills` (Matt Pocock's pinned set), `docs-agents/` and `templates/`
-  starters. `chain/manifest.mjs` is the one list of what ships and where it
+  starters. `factory/src/chain-manifest.mjs` is the one list of what ships and where it
   lands.
 - `scripts/`, `.claude/skills/`, `.claude/settings.json` and `docs/agents/`
   are a **generated, committed copy** (`npm run chain:sync`). Never edit them

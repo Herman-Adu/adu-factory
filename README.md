@@ -18,7 +18,7 @@ chain/
   verify.mjs                the generic verify runner: runs the steps worktree.config.json lists
   skills/                   the five station skills (start-work, make-pr, resolve-review-suggestions, verify, finish-work), repo-neutral
   test-kit.mjs              maps the engine's vitest-style tests onto node:test
-  manifest.mjs              the one list of what the chain ships and where it lands
+  (the list of what ships lives in factory/src/chain-manifest.mjs: install copies factory/src, never chain/)
   sync.mjs                  generates this repo's own scripts/, .claude/ and docs/agents/ from chain/; --check fails on drift
   skills-vendor.mjs         check/pull for the vendored set
   vendor/skills/            Matt Pocock's skills at a pinned release (vendor.lock.json, licence)
@@ -46,7 +46,7 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` through `
 
 `verify.env` is applied to every step, and the steps come from the tree being verified, so a branch can change both: that is the same trust a branch already has over its own `package.json` scripts.
 
-The skills and the runner name their files as they sit in an installed repo (`scripts/worktree.mjs`, `scripts/verify.mjs`, `scripts/worktree/gate.mjs`); in this source directory the same files are under `chain/`. `chain/manifest.mjs` owns that mapping. This repo runs the chain from its generated `scripts/` and `.claude/`, so `start-work` through `finish-work` work from its own root; CI (`npm run chain:check`, `npm run skills:check`) fails when that copy drifts from `chain/`.
+The skills and the runner name their files as they sit in an installed repo (`scripts/worktree.mjs`, `scripts/verify.mjs`, `scripts/worktree/gate.mjs`); in this source directory the same files are under `chain/`. `factory/src/chain-manifest.mjs` owns that mapping. This repo runs the chain from its generated `scripts/` and `.claude/`, so `start-work` through `finish-work` work from its own root; CI (`npm run chain:check`, `npm run skills:check`) fails when that copy drifts from `chain/`.
 
 ### Install
 
