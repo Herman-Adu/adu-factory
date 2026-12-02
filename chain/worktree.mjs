@@ -41,7 +41,7 @@ const loadConfig = (root) => {
 };
 
 /** The dev server is optional: a library repo has none. */
-const devServerOf = (root) => loadConfig(root).devServer ?? die("worktree.config.json has no devServer, so there is nothing to start, stop or check", 2);
+const requireDevServer = (root) => loadConfig(root).devServer ?? die("worktree.config.json has no devServer, so there is nothing to start, stop or check", 2);
 
 const listTrees = (root) => parseWorktrees(git(["worktree", "list", "--porcelain"], root));
 
@@ -119,7 +119,7 @@ const LOG_FILE = ".dev-server.log";
 async function dev(action, dirArg, ...flags) {
   if (!dirArg) die("usage: dev start|stop <worktree> [--port N]", 2);
   const dir = path.resolve(dirArg);
-  const cfgServer = devServerOf(canonicalRoot());
+  const cfgServer = requireDevServer(canonicalRoot());
   const pi = flags.indexOf("--port");
   const port = pi >= 0 ? Number(flags[pi + 1]) : cfgServer.port;
   if (!Number.isInteger(port) || port < 1024) die("--port needs an integer >= 1024", 2);
@@ -206,7 +206,7 @@ function reportHolders(port, root) {
 
 /** Exit 0 when the configured dev port is free, 3 when held. Used to end finish-work. */
 async function portStatus() {
-  const devServer = devServerOf(canonicalRoot());
+  const devServer = requireDevServer(canonicalRoot());
   if (await waitPortFree(devServer.port, 5000)) return console.log(`port ${devServer.port} is free`);
   console.error(`worktree: port ${devServer.port} is held`);
   reportHolders(devServer.port, canonicalRoot());

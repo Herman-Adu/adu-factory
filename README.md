@@ -38,9 +38,13 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` through `
 
 `base`, `copy`, `postSetup`, `devServer` and `env` are optional; `schemaVersion` and `verify.steps` are required. A step is an npm script name, run as `npm run <step>` in order; the first failure stops the run, is named, and leaves no pass marker. A repo with no `devServer` simply has no dev-server stations. This repo's steps are `typecheck` and `test`.
 
-The executor's own `factory/worktree.json` (Zod, `WorktreeConfigSchema`) carries the same `base`, `copy`, `postSetup` and `devServer` shapes, so the two files agree field for field. They are still two files: merging them means changing the executor and the installer, which is the install ticket's job (adu-factory#37).
+`verify.env` is applied to every step, and the steps come from the tree being verified, so a branch can change both: that is the same trust a branch already has over its own `package.json` scripts.
 
-`chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` with its code unchanged (only the tests' import line now points at `test-kit.mjs`), plain `.mjs` with no build step and not covered by `tsc --noEmit`. It is deliberately separate from `factory/src/worktree.ts`: that is the executor's own worktree code, a different job, and the "bin/worktree drift" trigger in DESIGN.md still applies to the pair.
+The skills and the runner name their files as they sit in an installed repo (`scripts/worktree.mjs`, `scripts/verify.mjs`, `scripts/worktree/gate.mjs`); in this source directory the same files are under `chain/`. The installer and the template's sync step (adu-factory#37) own that mapping.
+
+The executor's own `factory/worktree.json` (Zod, `WorktreeConfigSchema`) uses the same names and types for `base`, `copy`, `postSetup` and `devServer` (it requires `health` and `expect` where the chain config defaults them to `/` and `200`), and has no `schemaVersion` or `verify` yet. They are still two files: merging them means changing the executor and the installer, which is the install ticket's job (adu-factory#37).
+
+`chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` (#35, code unchanged apart from the tests' import line pointing at `test-kit.mjs`; #36 then made it read `worktree.config.json` through one parser and added the verify runner and station skills), plain `.mjs` with no build step and not covered by `tsc --noEmit`. It is deliberately separate from `factory/src/worktree.ts`: that is the executor's own worktree code, a different job, and the "bin/worktree drift" trigger in DESIGN.md still applies to the pair.
 
 TypeScript runs directly under Node type stripping; `tsc --noEmit` is one of the factory's own checks. Zod is the only runtime dependency.
 

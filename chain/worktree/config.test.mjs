@@ -50,6 +50,7 @@ describe("parseConfig", () => {
     [{ copy: "a" }, /copy/],
     [{ postSetup: [["npm"], "ci"] }, /postSetup/],
     [{ devServer: { command: ["x"], port: "3000" } }, /devServer/],
+    [{ devServer: { command: ["x"], port: 3000, health: "healthz" } }, /devServer/],
     [{ verify: { steps: ["test"], env: { A: 1 } } }, /verify\.env/],
   ])("refuses a malformed field: %s", ([patch, re]) => {
     const raw = { schemaVersion: 1, verify: { steps: ["test"] }, ...patch };

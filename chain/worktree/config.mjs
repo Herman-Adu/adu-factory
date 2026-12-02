@@ -39,8 +39,8 @@ function parseBase(base = "main") {
 function parseDevServer(s) {
   if (s === undefined || s === null) return null;
   const { command, port, health = "/", expect = 200 } = s;
-  if (!isCommand(command) || !Number.isInteger(port) || port < 1024 || !isString(health) || !Number.isInteger(expect)) {
-    fail(`"devServer" needs a command array, an integer port >= 1024, and optional health and expect`);
+  if (!isCommand(command) || !Number.isInteger(port) || port < 1024 || !isString(health) || !health.startsWith("/") || !Number.isInteger(expect)) {
+    fail(`"devServer" needs a command array, an integer port >= 1024, and optional health (a path starting with "/") and expect`);
   }
   return { command, port, health, expect };
 }

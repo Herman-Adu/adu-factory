@@ -24,7 +24,7 @@ try {
 
 // Lives in the worktree's git dir, never committed. A new commit changes HEAD, so the tick
 // goes stale by itself.
-const marker = path.join(path.resolve(git("rev-parse", "--git-dir")), "verify.json");
+const marker = path.join(git("rev-parse", "--absolute-git-dir"), "verify.json");
 const npm = process.env.npm_execpath; // set when invoked through `npm run`
 
 const runStep = (name, env) => {
@@ -35,5 +35,5 @@ const runStep = (name, env) => {
   return res.status;
 };
 
-const res = runVerify({ steps: cfg.verify.steps, env: cfg.verify.env, runStep, marker, head: git("rev-parse", "HEAD"), log: console.log });
+const res = runVerify({ steps: cfg.verify.steps, env: cfg.verify.env, runStep, marker, head: git("rev-parse", "HEAD"), log: console.log, logError: console.error });
 process.exit(res.status);

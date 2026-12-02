@@ -5,7 +5,7 @@ import fs from "node:fs";
  * Run `steps` in order. `runStep(name, env)` returns an exit status; 0 passes.
  * The marker is the pass record the rung block reads.
  */
-export function runVerify({ steps, env, runStep, marker, head, log }) {
+export function runVerify({ steps, env, runStep, marker, head, log, logError = log }) {
   // A rerun starts with no pass on record: a failed rerun at the same HEAD must not leave
   // an earlier success standing.
   fs.rmSync(marker, { force: true });
@@ -13,7 +13,7 @@ export function runVerify({ steps, env, runStep, marker, head, log }) {
     log(`\n== verify: ${name} ==`);
     const status = runStep(name, env);
     if (status !== 0) {
-      log(`\nverify FAILED at step: ${name}`);
+      logError(`\nverify FAILED at step: ${name}`);
       // A null status is a signal kill: still a failure, never an exit 0.
       return { ok: false, status: status ?? 1, failed: name };
     }

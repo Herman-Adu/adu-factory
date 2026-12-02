@@ -24,7 +24,7 @@ node scripts/worktree.mjs dev start "<worktree path>"
 (One `cd` inside the one command is fine; it does not persist.) With no path,
 ask for it; the current directory may be the main checkout.
 
-`npm run verify` runs `scripts/verify.mjs`: the configured steps in order, with
+`npm run verify` runs the chain's verify runner (`scripts/verify.mjs` in an installed repo): the configured steps in order, with
 `verify.env` applied to every one, naming the failing step and stopping there. It
 reads the steps from the tree being verified, so a branch that changes them is
 verified by the new list.

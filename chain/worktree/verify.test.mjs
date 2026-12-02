@@ -55,7 +55,7 @@ describe("runVerify", () => {
   it("a failing step stops the run, is named, passes its status on, and leaves no pass record", () => {
     const { calls, runStep } = fakeRunner({ test: 7 });
     const out = [];
-    const res = runVerify({ steps: ["typecheck", "test", "build"], env: {}, runStep, marker, head: "abc123", log: (m) => out.push(m) });
+    const res = runVerify({ steps: ["typecheck", "test", "build"], env: {}, runStep, marker, head: "abc123", log: quiet, logError: (m) => out.push(m) });
     expect(res).toEqual({ ok: false, status: 7, failed: "test" });
     expect(calls.map((c) => c.name)).toEqual(["typecheck", "test"]);
     expect(fs.existsSync(marker)).toBe(false);
