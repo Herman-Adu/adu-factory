@@ -50,7 +50,7 @@ The skills and the runner name their files as they sit in an installed repo (`sc
 
 ### Install
 
-`node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook (merged into `.claude/settings.json`), and every chain file hashed under `chain` in `factory.lock.json`, so a later install removes a file the template dropped (unless it was edited locally). `worktree.config.json`, `CLAUDE.md` and `docs/agents/*` are starters, written only where absent. Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
+`node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook (merged into `.claude/settings.json`), and every chain file hashed under `chain` in `factory.lock.json`, so a later install removes a file the template dropped (unless it was edited locally). `worktree.config.json`, `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` are starters, written only where absent. Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
 
 The executor's own `factory/worktree.json` (Zod, `WorktreeConfigSchema`) uses the same names and types for `base`, `copy`, `postSetup` and `devServer` (it requires `health` and `expect` where the chain config defaults them to `/` and `200`), and has no `schemaVersion` or `verify` yet. They are still two files: merging them means changing the executor and the installer, which is future work.
 

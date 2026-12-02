@@ -11,7 +11,7 @@
 //   chain/skills/<station>/          -> .claude/skills/<station>/
 //   chain/vendor/skills/**           -> .claude/skills/**   (Matt's set, vendor.lock.json, licence)
 //   chain/docs-agents/*              -> docs/agents/*       (starter: never overwritten)
-//   chain/templates/*                -> CLAUDE.md, worktree.config.json (starter)
+//   chain/templates/*                -> CLAUDE.md, AGENTS.md, worktree.config.json (starter)
 import fs from "node:fs";
 import path from "node:path";
 
@@ -53,6 +53,7 @@ export function chainFiles(root) {
   for (const f of walk(root, "chain/vendor/skills")) owned(f, f.replace(/^chain\/vendor\/skills\//, ".claude/skills/"));
   for (const f of walk(root, "chain/docs-agents")) starter(f, f.replace(/^chain\/docs-agents\//, "docs/agents/"));
   starter("chain/templates/CLAUDE.md", "CLAUDE.md");
+  starter("chain/templates/AGENTS.md", "AGENTS.md");
   starter("chain/templates/worktree.config.json", "worktree.config.json");
   return files;
 }

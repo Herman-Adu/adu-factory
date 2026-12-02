@@ -57,7 +57,12 @@ export function installChain(template: string, target: string, previous: Record<
   // installed is removed; one the project edited is reported and left.
   for (const [rel, hash] of Object.entries(previous ?? {})) {
     if (rel in result.files) continue;
-    const at = path.join(target, rel);
+    // The lock is data in the target: a path that leaves the target is never touched.
+    const at = path.resolve(target, rel);
+    if (path.isAbsolute(rel) || path.relative(path.resolve(target), at).split(path.sep).includes("..")) {
+      result.warnings.push(`${rel} in the lock is outside the target, so it was ignored`);
+      continue;
+    }
     if (!fs.existsSync(at)) continue;
     if (sha256(fs.readFileSync(at, "utf8").replace(/\r\n/g, "\n")) === hash) {
       fs.rmSync(at);
@@ -76,6 +81,11 @@ export function installChain(template: string, target: string, previous: Record<
     } catch {
       throw new Error(".claude/settings.json is not valid JSON, so the Stop hook cannot be merged into it; fix it and re-run");
     }
+  }
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  const hooks = isObject(current) ? current["hooks"] : undefined;
+  if (!isObject(current) || (hooks !== undefined && (!isObject(hooks) || (hooks["Stop"] !== undefined && !Array.isArray(hooks["Stop"]))))) {
+    throw new Error(".claude/settings.json is not shaped so the Stop hook can be merged into it (an object whose hooks.Stop is a list); fix it and re-run");
   }
   const merged = settingsText(withStopHook(current));
   if (!existing) {

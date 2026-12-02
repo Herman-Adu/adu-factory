@@ -94,8 +94,10 @@ console.log(`install: wrote factory/agents (${Object.keys(agents).length} file(s
 let previousChain: Record<string, string> | undefined;
 try {
   previousChain = FactoryLockSchema.parse(JSON.parse(fs.readFileSync(path.join(target, "factory.lock.json"), "utf8"))).chain;
-} catch {
-  // No lock, or one from before the chain existed.
+} catch (e) {
+  // No lock, or one from before the chain existed, is normal. A lock that is there but
+  // unreadable means orphaned files cannot be found, so say so instead of hiding it.
+  if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn("install: warning: factory.lock.json could not be read, so files an earlier install shipped will not be cleaned up");
 }
 let remote: string | null = null;
 try {
@@ -103,7 +105,7 @@ try {
 } catch {
   // No origin: starters keep an <owner>/<repo> placeholder.
 }
-let chain;
+let chain: ReturnType<typeof installChain>;
 try {
   chain = installChain(template, target, previousChain, remote);
 } catch (e) {

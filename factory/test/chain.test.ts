@@ -56,6 +56,7 @@ describe("installChain", () => {
     assert.equal(read(target, "worktree.config.json"), "{\"mine\":true}\n");
     assert.equal(read(target, "docs/agents/domain.md"), "mine\n");
     assert.deepEqual([...r.starters.kept].sort(), ["CLAUDE.md", "docs/agents/domain.md", "worktree.config.json"]);
+    assert.ok(r.starters.written.includes("AGENTS.md"));
     assert.ok(r.starters.written.includes("docs/agents/rungs.md"));
   });
 
@@ -85,6 +86,26 @@ describe("installChain", () => {
     fs.mkdirSync(path.join(target, ".claude"));
     fs.writeFileSync(path.join(target, ".claude/settings.json"), "{ not json");
     assert.throws(() => installChain(template, target, undefined, null), /not valid JSON/);
+  });
+
+  it("refuses settings it cannot merge into, whatever their shape", () => {
+    fs.mkdirSync(path.join(target, ".claude"));
+    for (const bad of ["null", "[]", '{"hooks":{"Stop":{}}}', '{"hooks":3}']) {
+      fs.writeFileSync(path.join(target, ".claude/settings.json"), bad);
+      assert.throws(() => installChain(template, target, undefined, null), /Stop hook can be merged/, bad);
+    }
+  });
+
+  it("ignores a lock entry that points outside the target", () => {
+    const outside = path.join(path.dirname(target), `outside-${path.basename(target)}`);
+    fs.writeFileSync(outside, "keep\n");
+    try {
+      const r = installChain(template, target, { [`../${path.basename(outside)}`]: sha256("keep\n") }, null);
+      assert.equal(fs.readFileSync(outside, "utf8"), "keep\n");
+      assert.match(r.warnings.join("\n"), /outside the target/);
+    } finally {
+      fs.rmSync(outside, { force: true });
+    }
   });
 
   it("removes a file an earlier install shipped and the template dropped, unless it was edited", () => {
@@ -165,6 +186,10 @@ describe("the stations and this repo's conventions workflow agree", () => {
     assert.ok(jobs("conventions.yml").includes("conventions"));
     assert.ok(!/^    name:/m.test(read(template, ".github/workflows/ci.yml")), "a job `name:` would rename the check");
     assert.ok(!/^    name:/m.test(read(template, ".github/workflows/conventions.yml")), "a job `name:` would rename the check");
+  });
+
+  it("CI runs the verify runner, so its steps are the config's steps", () => {
+    assert.match(read(template, ".github/workflows/ci.yml"), /- run: npm run verify$/m);
   });
 
   it("the conventions workflow re-runs on an edited title and runs on every PR", () => {

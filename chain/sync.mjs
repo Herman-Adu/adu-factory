@@ -23,7 +23,7 @@ const GENERATED_STARTERS = /^docs\/agents\//;
 const OWNED_DIRS = ["scripts", ".claude/skills"];
 
 /** @returns {Map<string, string>} destination -> expected text */
-export function expected() {
+function expected() {
   const out = new Map();
   for (const f of chainFiles(root)) {
     if (f.kind === "starter" && !GENERATED_STARTERS.test(f.to)) continue;
