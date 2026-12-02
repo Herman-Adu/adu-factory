@@ -1,0 +1,161 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "../test-kit.mjs";
+
+import { chainOf, descendantsOf, freePort, isPortFree, listenersOn, mentionsDir, ownerOf, ownsPid, parseListeners, waitPortFree } from "./proc.mjs";
+
+describe("mentionsDir", () => {
+  it("matches a whole path, either slash", () => {
+    expect(mentionsDir(String.raw`node "C:\W\fix-82\node_modules\next" dev`, "C:/W/fix-82", true)).toBe(true);
+    expect(mentionsDir("node --cwd=/home/a/fix-82", "/home/a/fix-82", false)).toBe(true);
+  });
+  it("does not match a longer sibling name", () => {
+    expect(mentionsDir("node C:/w/fix-82-b/x", "C:/w/fix-82", true)).toBe(false);
+    expect(mentionsDir("node /h/fix-82+other/x", "/h/fix-82", false)).toBe(false);
+  });
+  it("does not match a path that merely ends with the worktree's path", () => {
+    expect(mentionsDir("node /backup/home/adu/worktrees/fix-82/node_modules/next", "/home/adu/worktrees/fix-82", false)).toBe(false);
+  });
+  it("refuses a quoted sibling whose name continues past a space", () => {
+    expect(mentionsDir('node "C:/w/fix-82 other/node_modules/next" dev', "C:/w/fix-82", true)).toBe(false);
+    expect(mentionsDir("node '/h/fix-82 other/x'", "/h/fix-82", false)).toBe(false);
+  });
+  it("still matches a quoted path that closes right after the directory, and an unquoted argument boundary", () => {
+    expect(mentionsDir('node "C:/w/fix-82" dev', "C:/w/fix-82", true)).toBe(true);
+    expect(mentionsDir('node "C:/w/x y/a" C:/w/fix-82 dev', "C:/w/fix-82", true)).toBe(true);
+  });
+  it("folds case only where the filesystem does", () => {
+    expect(mentionsDir("node C:/W/FIX-82/x", "c:/w/fix-82", true)).toBe(true);
+    expect(mentionsDir("node /H/fix-82/x", "/h/fix-82", false)).toBe(false);
+  });
+});
+
+describe("ownsPid", () => {
+  const table = new Map([
+    [10, { ppid: 1, cmd: "cmd.exe /c npm run dev" }],
+    [11, { ppid: 10, cmd: "node C:/w/a/node_modules/next/dist/bin/next dev" }],
+    [20, { ppid: 1, cmd: "someone-elses-editor" }],
+  ]);
+  it("walks down to the children", () => {
+    expect(descendantsOf(10, table)).toEqual([10, 11]);
+    expect(ownsPid(10, "C:/w/a", table)).toBe(true);
+  });
+  it("refuses a recycled pid that belongs to another program", () => {
+    expect(ownsPid(20, "C:/w/a", table)).toBe(false);
+  });
+  it("refuses when the process table could not be read", () => {
+    expect(ownsPid(10, "C:/w/a", new Map())).toBe(false);
+  });
+});
+
+describe("parseListeners", () => {
+  it("reads LISTENING pids on the port only", () => {
+    const out = [
+      "  TCP    0.0.0.0:3000    0.0.0.0:0    LISTENING    111",
+      "  TCP    [::]:3000       [::]:0       LISTENING    111",
+      "  TCP    127.0.0.1:3000  127.0.0.1:5   ESTABLISHED  222",
+      "  TCP    0.0.0.0:30001   0.0.0.0:0    LISTENING    333",
+      "  TCP    0.0.0.0:1337    0.0.0.0:0    LISTENING    444",
+    ].join("\r\n");
+    expect(parseListeners(out, 3000)).toEqual([111]);
+  });
+});
+
+describe("ownerOf / chainOf", () => {
+  const table = new Map([
+    [1, { ppid: 0, cmd: "init" }],
+    [2, { ppid: 1, cmd: "node C:/w/a/node_modules/next/dist/bin/next dev" }],
+    [3, { ppid: 2, cmd: "next-server (v16)" }],
+  ]);
+  it("walks ancestors, nearest first", () => {
+    expect(chainOf(3, table).map((c) => c.pid)).toEqual([3, 2, 1]);
+  });
+  it("names the owner through an ancestor, longest path winning", () => {
+    expect(ownerOf(chainOf(3, table), ["C:/w", "C:/w/a"])).toBe("C:/w/a");
+    expect(ownerOf(chainOf(3, table), ["C:/w/b"])).toBeNull();
+  });
+});
+
+// Real processes on a real port: the bug is the OS's, so a mock would prove nothing.
+const spawned = [];
+let tmp;
+afterEach(() => {
+  for (const c of spawned.splice(0)) c.kill();
+  if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  tmp = undefined;
+});
+
+const freeTcpPort = () =>
+  new Promise((resolve) => {
+    const s = net.createServer().listen(0, () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+
+/** A listener whose command line carries `marker` (a path), optionally closing after `closeAfterMs`. */
+async function listen(port, marker, closeAfterMs) {
+  const code = `const s=require("net").createServer().listen(${port});${closeAfterMs ? `setTimeout(()=>process.exit(0),${closeAfterMs});` : ""}`;
+  const child = spawn(process.execPath, ["-e", code, marker], { stdio: "ignore" });
+  spawned.push(child);
+  for (let i = 0; i < 100 && (await isPortFree(port)); i += 1) await new Promise((r) => setTimeout(r, 50));
+  return child;
+}
+
+describe("freePort", () => {
+  it("kills the worktree's own orphan, found with no pid file", async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-own-"));
+    const port = await freeTcpPort();
+    const child = await listen(port, tmp);
+    expect(listenersOn(port)).toContain(child.pid);
+    const r = await freePort(port, tmp, { timeoutMs: 5000 });
+    expect(r).toMatchObject({ free: true, killed: [child.pid], foreign: [] });
+  });
+
+  it("kills a pathless listener captured before its launcher died, and fails the stop when it survives", { timeout: 30000 }, async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-orphan-"));
+    const port = await freeTcpPort();
+    const child = await listen(port, "next-server"); // nothing in its command line names tmp
+    expect(await freePort(port, tmp, { timeoutMs: 300 })).toMatchObject({ killed: [], free: false });
+    const r = await freePort(port, tmp, { timeoutMs: 5000, also: [child.pid] });
+    expect(r).toMatchObject({ free: true, killed: [child.pid] });
+    const stuck = await listen(port, "next-server");
+    const survived = await freePort(port, tmp, { timeoutMs: 300, also: [stuck.pid], kill: () => {} });
+    expect(survived).toMatchObject({ free: false, killed: [stuck.pid] });
+  });
+
+  it("never touches a process from another checkout", async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-mine-"));
+    const port = await freeTcpPort();
+    const child = await listen(port, path.join(os.tmpdir(), "some-other-checkout"));
+    const r = await freePort(port, tmp, { timeoutMs: 600 });
+    expect(r.killed).toEqual([]);
+    expect(r.free).toBe(false);
+    expect(r.foreign.map((h) => h.pid)).toEqual([child.pid]);
+    expect(r.foreign[0].cmd).toContain("some-other-checkout");
+    expect(child.exitCode).toBeNull();
+  });
+
+  it("waits for a port that frees late", async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-late-"));
+    const port = await freeTcpPort();
+    await listen(port, tmp, 700);
+    expect(await waitPortFree(port, 5000, 50)).toBe(true);
+  });
+
+  it("gives up at the timeout when the port stays busy", async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-busy-"));
+    const port = await freeTcpPort();
+    await listen(port, "x");
+    expect(await waitPortFree(port, 300, 50)).toBe(false);
+  });
+
+  it("does not kill a stale pid-file target: nothing listening means nothing to kill", async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-stale-"));
+    const port = await freeTcpPort();
+    expect(await freePort(port, tmp, { timeoutMs: 300 })).toEqual({ killed: [], foreign: [], free: true });
+  });
+});

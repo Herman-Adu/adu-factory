@@ -1,0 +1,47 @@
+import { describe, expect, it } from "../test-kit.mjs";
+
+import { decide } from "./stophook.mjs";
+
+const line = (o) => JSON.stringify(o);
+const user = (text) => line({ type: "user", message: { role: "user", content: text } });
+const asst = (text) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
+const skill = (name) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Skill", input: { skill: name } }] } });
+const toolResult = () => line({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } });
+const cmd = (n) => user(`<command-message>${n}</command-message>\n<command-name>/${n}</command-name>`);
+const t = (...ls) => ls.join("\n");
+
+describe("decide", () => {
+  it("blocks a station turn whose final message lacks the header", () => {
+    const v = decide(t(cmd("make-pr"), toolResult(), asst("PR opened.")));
+    expect(v.block).toBe(true);
+    expect(v.reason).toMatch(/rungs <issue>/);
+  });
+
+  it("allows a station turn that ends with the header", () => {
+    expect(decide(t(cmd("make-pr"), asst("done\n\nRungs for Issue 84   ← next: verify"))).block).toBe(false);
+  });
+
+  it("catches a station run through the Skill tool", () => {
+    expect(decide(t(user("please"), skill("verify"), toolResult(), asst("passed"))).block).toBe(true);
+  });
+
+  it("allows ordinary chat", () => {
+    expect(decide(t(user("what is a rung?"), asst("A step."))).block).toBe(false);
+  });
+
+  it("ignores a command tag quoted in assistant prose", () => {
+    expect(decide(t(user("explain the hook"), asst("It looks for <command-name>/verify</command-name> in the user record."))).block).toBe(false);
+  });
+
+  it("allows finish-work, which prints no block", () => {
+    expect(decide(t(cmd("finish-work"), asst("merged"))).block).toBe(false);
+  });
+
+  it("only looks at the current turn", () => {
+    expect(decide(t(cmd("implement"), asst("x"), user("thanks, unrelated question"), asst("answer"))).block).toBe(false);
+  });
+
+  it("never loops once the hook already re-prompted", () => {
+    expect(decide(t(cmd("make-pr"), asst("no block")), { stopHookActive: true }).block).toBe(false);
+  });
+});

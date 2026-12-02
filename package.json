@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"factory/test/*.test.ts\"",
+    "test": "node --test \"factory/test/*.test.ts\" \"chain/worktree/*.test.mjs\"",
     "verify": "npm run typecheck && npm test",
     "phase1:accept": "node factory/accept/phase1.ts"
   },
