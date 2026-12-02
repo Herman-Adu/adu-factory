@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+
+import { chainFiles } from "../../chain/manifest.mjs";
+import { installChain, repoOfRemote } from "../src/chain.ts";
+import { BRANCH, TITLE, TYPES, branchFromIssue, checkConventions } from "../src/conventions.ts";
+
+// The engine is untyped plain JS on purpose; load it without a declaration file.
+const { branchFromIssue: chainBranchFromIssue, isValidBranch: chainIsValidBranch } = createRequire(import.meta.url)("../../chain/worktree/lib.mjs") as {
+  branchFromIssue: (i: object) => string;
+  isValidBranch: (n: string) => boolean;
+};
+const template = path.resolve(import.meta.dirname, "../..");
+const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
+const read = (...p: string[]) => fs.readFileSync(path.join(...p), "utf8");
+
+let target: string;
+beforeEach(() => {
+  target = fs.mkdtempSync(path.join(os.tmpdir(), "chain-install-"));
+});
+afterEach(() => fs.rmSync(target, { recursive: true, force: true }));
+
+describe("installChain", () => {
+  it("ships the engine, the station skills and Matt's pinned set, and no tests", () => {
+    const r = installChain(template, target, undefined, "o/r");
+    for (const f of [
+      "scripts/worktree.mjs", "scripts/worktree/gate.mjs", "scripts/verify.mjs", "scripts/rungs-stop-hook.mjs",
+      "scripts/skills-vendor.mjs", ".claude/skills/start-work/SKILL.md", ".claude/skills/finish-work/SKILL.md",
+      ".claude/skills/tdd/SKILL.md", ".claude/skills/vendor.lock.json", ".claude/skills/LICENSE.mattpocock-skills",
+    ]) assert.ok(fs.existsSync(path.join(target, f)), `${f} missing`);
+    assert.ok(!Object.keys(r.files).some((f) => /\.test\.mjs$|test-kit/.test(f)));
+    assert.ok(!fs.existsSync(path.join(target, "scripts/worktree/gate.test.mjs")));
+    // The lock records exactly what was written.
+    for (const [rel, hash] of Object.entries(r.files)) assert.equal(sha256(read(target, rel)), hash, rel);
+  });
+
+  it("the installed vendored set passes its own drift check", () => {
+    installChain(template, target, undefined, null);
+    const out = execFileSync("node", ["scripts/skills-vendor.mjs", "check"], { cwd: target, encoding: "utf8" });
+    assert.match(out, /match mattpocock\/skills@/);
+  });
+
+  it("never overwrites a project's own starters, and says so", () => {
+    fs.writeFileSync(path.join(target, "CLAUDE.md"), "mine\n");
+    fs.writeFileSync(path.join(target, "worktree.config.json"), "{\"mine\":true}\n");
+    fs.mkdirSync(path.join(target, "docs/agents"), { recursive: true });
+    fs.writeFileSync(path.join(target, "docs/agents/domain.md"), "mine\n");
+    const r = installChain(template, target, undefined, "o/r");
+    assert.equal(read(target, "CLAUDE.md"), "mine\n");
+    assert.equal(read(target, "worktree.config.json"), "{\"mine\":true}\n");
+    assert.equal(read(target, "docs/agents/domain.md"), "mine\n");
+    assert.deepEqual([...r.starters.kept].sort(), ["CLAUDE.md", "docs/agents/domain.md", "worktree.config.json"]);
+    assert.ok(r.starters.written.includes("docs/agents/rungs.md"));
+  });
+
+  it("fills {{repo}} in a starter from the target's remote, else leaves a placeholder", () => {
+    installChain(template, target, undefined, "acme/widgets");
+    assert.match(read(target, "docs/agents/issue-tracker.md"), /GitHub issues on `acme\/widgets`/);
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "chain-install-"));
+    try {
+      installChain(template, other, undefined, null);
+      assert.match(read(other, "docs/agents/issue-tracker.md"), /on `<owner>\/<repo>`/);
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it("merges the Stop hook into existing settings, keeps the rest, and is idempotent", () => {
+    fs.mkdirSync(path.join(target, ".claude"));
+    fs.writeFileSync(path.join(target, ".claude/settings.json"), JSON.stringify({ permissions: { allow: ["Bash(gh api:*)"] }, hooks: { Stop: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }));
+    assert.equal(installChain(template, target, undefined, null).settings, "merged");
+    const s = JSON.parse(read(target, ".claude/settings.json"));
+    assert.deepEqual(s.permissions, { allow: ["Bash(gh api:*)"] });
+    assert.equal(s.hooks.Stop.length, 2);
+    assert.equal(installChain(template, target, undefined, null).settings, "unchanged");
+  });
+
+  it("refuses unreadable settings instead of replacing them", () => {
+    fs.mkdirSync(path.join(target, ".claude"));
+    fs.writeFileSync(path.join(target, ".claude/settings.json"), "{ not json");
+    assert.throws(() => installChain(template, target, undefined, null), /not valid JSON/);
+  });
+
+  it("removes a file an earlier install shipped and the template dropped, unless it was edited", () => {
+    fs.mkdirSync(path.join(target, "scripts"), { recursive: true });
+    fs.writeFileSync(path.join(target, "scripts/gone.mjs"), "old\n");
+    fs.writeFileSync(path.join(target, "scripts/edited.mjs"), "local edit\n");
+    const r = installChain(template, target, { "scripts/gone.mjs": sha256("old\n"), "scripts/edited.mjs": sha256("old\n") }, null);
+    assert.deepEqual(r.removed, ["scripts/gone.mjs"]);
+    assert.ok(!fs.existsSync(path.join(target, "scripts/gone.mjs")));
+    assert.ok(fs.existsSync(path.join(target, "scripts/edited.mjs")));
+    assert.match(r.warnings.join("\n"), /scripts\/edited\.mjs.*edited locally/);
+  });
+});
+
+describe("repoOfRemote", () => {
+  it("reads https and ssh remotes", () => {
+    assert.equal(repoOfRemote("https://github.com/Herman-Adu/adu-dev.git"), "Herman-Adu/adu-dev");
+    assert.equal(repoOfRemote("git@github.com:o/r.git\n"), "o/r");
+    assert.equal(repoOfRemote("https://example.com/x"), null);
+  });
+});
+
+describe("the template's own copy of the chain", () => {
+  it("has not drifted from chain/ (CI runs the same check)", () => {
+    execFileSync("node", ["chain/sync.mjs", "--check"], { cwd: template, encoding: "utf8" });
+  });
+
+  it("ships nothing that names adu-dev, a stack or a host", () => {
+    const wording = [/adu-dev/i, /adu-cms/i, /notum/i, /\bVercel\b/i, /\bStrapi\b/i, /CONTENT_SOURCE/, /docs\/STATE\.md/];
+    for (const f of chainFiles(template).filter((x) => x.to.startsWith("docs/agents/") || x.to === "CLAUDE.md")) {
+      const text = read(template, f.from);
+      assert.deepEqual(wording.filter((re) => re.test(text)).map(String), [], f.from);
+    }
+  });
+});
+
+// The stations assume one branch rule and one title rule, and finish-work waits on two check names.
+// This repo's own conventions workflow has to be the thing that enforces them.
+describe("the stations and this repo's conventions workflow agree", () => {
+  const issues = [
+    { number: 37, title: "feat: install ships the chain, the template syncs its own copy, and CI checks drift" },
+    { number: 12, title: "fix(gate): a typo", labels: ["bug"] },
+    { number: 5, title: "Docs only", labels: [{ name: "documentation" }] },
+    { number: 9, title: "chore!: Ünïcode & symbols -- everywhere" },
+    { number: 1, title: "" },
+  ];
+
+  it("every branch start-work names passes the conventions check", () => {
+    for (const issue of issues) {
+      const name = chainBranchFromIssue(issue);
+      assert.equal(name, branchFromIssue(issue), "the two name derivations differ");
+      assert.deepEqual(checkConventions("feat: ok", name), [], name);
+    }
+  });
+
+  it("the chain's branch rule is the conventions rule", () => {
+    assert.equal(BRANCH.source, new RegExp(BRANCH.source).source);
+    const samples = [
+      "feat/1-a", "fix/16-forge-scene-lint", "feat/1", "feat/x-1", "Feat/1-a", "feat/1-A", "feat/1-a_b", "feat/1-a--b", "feat/1-a-",
+      "chore/0-x", "unknown/1-a", "feat//1-a", "feat/1-a/b", ...TYPES.map((t) => `${t}/2-x`),
+    ];
+    for (const s of samples) assert.equal(chainIsValidBranch(s), BRANCH.test(s), s);
+  });
+
+  it("finish-work's PR title rule is the title rule the conventions check enforces", () => {
+    const skill = read(template, "chain/skills/make-pr/SKILL.md");
+    assert.match(skill, /Conventional Commit, at most 72 chars after the type/);
+    assert.ok(TITLE.test(`feat(x): ${"a".repeat(70)}`));
+    assert.ok(!TITLE.test(`feat(x): ${"a".repeat(72)}`));
+  });
+
+  it("CI exposes the check names finish-work waits for", () => {
+    const skill = read(template, "chain/skills/finish-work/SKILL.md");
+    assert.match(skill, /Check runs `verify` and `conventions`/);
+    const jobs = (file: string) => [...read(template, ".github/workflows", file).matchAll(/^  ([a-z][\w-]*):\s*$/gm)].map((m) => m[1]);
+    // A job's check name is its `name:` if set, else its id. Neither job sets one.
+    assert.ok(jobs("ci.yml").includes("verify"));
+    assert.ok(jobs("conventions.yml").includes("conventions"));
+    assert.ok(!/^    name:/m.test(read(template, ".github/workflows/ci.yml")), "a job `name:` would rename the check");
+    assert.ok(!/^    name:/m.test(read(template, ".github/workflows/conventions.yml")), "a job `name:` would rename the check");
+  });
+
+  it("the conventions workflow re-runs on an edited title and runs on every PR", () => {
+    const wf = read(template, ".github/workflows/conventions.yml");
+    assert.match(wf, /types: \[opened, edited, synchronize, reopened\]/);
+    assert.match(wf, /PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}/);
+    assert.match(wf, /HEAD_REF: \$\{\{ github\.head_ref \}\}/);
+  });
+});

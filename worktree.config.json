@@ -4,6 +4,6 @@
   "copy": [],
   "postSetup": [["npm", "ci", "--prefer-offline"]],
   "verify": {
-    "steps": ["typecheck", "test"]
+    "steps": ["typecheck", "test", "chain:check", "skills:check"]
   }
 }

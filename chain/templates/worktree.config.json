@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "base": "main",
+  "copy": [],
+  "postSetup": [["npm", "ci", "--prefer-offline"]],
+  "verify": {
+    "steps": ["typecheck", "test"]
+  }
+}

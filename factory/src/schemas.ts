@@ -100,6 +100,8 @@ export const FactoryLockSchema = z.object({
   sha: z.string(),
   installedAt: z.string(),
   agents: z.record(z.string(), z.string()).optional(),
+  /** The work chain's owned files, path to sha256: what a later install may safely remove. */
+  chain: z.record(z.string(), z.string()).optional(),
 });
 export type FactoryLock = z.infer<typeof FactoryLockSchema>;
 

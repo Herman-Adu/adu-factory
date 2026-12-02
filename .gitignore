@@ -1,3 +1,4 @@
 node_modules/
 factory/jobs/
 *.tsbuildinfo
+.claude/settings.local.json

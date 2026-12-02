@@ -31,3 +31,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The generated chain copy and the vendored skills must match their sources.
+      - run: npm run chain:check
+      - run: npm run skills:check
