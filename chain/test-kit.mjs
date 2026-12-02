@@ -1,6 +1,9 @@
 // The engine's tests were written against vitest. This repo runs node:test with
 // no framework, so this maps the handful of vitest names they use onto
 // node:test and node:assert. Test code is otherwise unchanged.
+// Limits: toMatchObject is a shallow per-key deepEqual (not a recursive subset),
+// toEqual is strict, it.each takes single values with one %s, and toThrow takes a
+// RegExp. Extend here before porting a test that needs more.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it as nodeIt } from "node:test";
 
