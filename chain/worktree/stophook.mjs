@@ -1,0 +1,60 @@
+// Stop-hook decision: a station turn must end with the rung block. Pure, no I/O.
+// Wired in .claude/settings.json through scripts/rungs-stop-hook.mjs.
+
+export const HEADER = "Rungs for Issue";
+// finish-work prints no block (docs/agents/rungs.md), so it is not a station here.
+export const STATIONS = ["start-work", "implement", "make-pr", "resolve-review-suggestions", "verify"];
+
+const entries = (transcript) =>
+  transcript
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((l) => {
+      try {
+        return [JSON.parse(l)];
+      } catch {
+        return [];
+      }
+    });
+
+const blocks = (e) => (Array.isArray(e?.message?.content) ? e.message.content : typeof e?.message?.content === "string" ? [{ type: "text", text: e.message.content }] : []);
+const textOf = (e) => blocks(e).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+// A real prompt, not a tool result fed back to the model.
+const isPrompt = (e) => e.type === "user" && !blocks(e).some((b) => b.type === "tool_result") && !e.isMeta;
+
+const stationOf = (s) => STATIONS.find((n) => s === n || s.endsWith(`:${n}`));
+
+/**
+ * @param {string} transcript JSONL transcript text.
+ * @param {{ stopHookActive?: boolean }} [opts]
+ * @returns {{ block: boolean, reason?: string }}
+ */
+export function decide(transcript, { stopHookActive = false } = {}) {
+  if (stopHookActive) return { block: false }; // already re-prompted once: never loop
+  const all = entries(transcript);
+  const start = all.findLastIndex(isPrompt);
+  const turn = all.slice(Math.max(start, 0));
+
+  const ran = new Set();
+  for (const e of turn) {
+    // Only the user's own command record: an assistant answer quoting the tag is not a station.
+    for (const m of (e.type === "user" ? textOf(e) : "").matchAll(/<command-name>\/?([\w:-]+)<\/command-name>/g)) {
+      const st = stationOf(m[1]);
+      if (st) ran.add(st);
+    }
+    for (const b of blocks(e)) {
+      if (b.type === "tool_use" && b.name === "Skill") {
+        const st = stationOf(String(b.input?.skill ?? ""));
+        if (st) ran.add(st);
+      }
+    }
+  }
+  if (ran.size === 0) return { block: false };
+
+  const last = [...turn].reverse().find((e) => e.type === "assistant" && textOf(e).trim());
+  if (last && textOf(last).includes(HEADER)) return { block: false };
+  return {
+    block: true,
+    reason: `A station skill ran this turn (${[...ran].join(", ")}) but the final message has no "${HEADER}" block. Run \`node scripts/worktree.mjs rungs <issue>\` and paste its stdout verbatim as the last thing in your final message.`,
+  };
+}

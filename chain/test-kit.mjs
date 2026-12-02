@@ -1,0 +1,36 @@
+// The engine's tests were written against vitest. This repo runs node:test with
+// no framework, so this maps the handful of vitest names they use onto
+// node:test and node:assert. Test code is otherwise unchanged.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it as nodeIt } from "node:test";
+
+const format = (title, arg) => title.replace("%s", String(arg));
+
+export const it = Object.assign((...args) => nodeIt(...args), {
+  each: (cases) => (title, fn) => {
+    for (const c of cases) nodeIt(format(title, c), () => fn(c));
+  },
+});
+
+function matches(actual, expected) {
+  for (const [k, v] of Object.entries(expected)) assert.deepEqual(actual?.[k], v);
+}
+
+export function expect(actual) {
+  const base = {
+    toBe: (e) => assert.strictEqual(actual, e),
+    toEqual: (e) => assert.deepEqual(actual, e),
+    toBeNull: () => assert.strictEqual(actual, null),
+    toContain: (e) => assert.ok(actual.includes(e), `expected ${JSON.stringify(actual)} to contain ${JSON.stringify(e)}`),
+    toMatch: (re) => assert.match(actual, re),
+    toMatchObject: (e) => matches(actual, e),
+    toBeLessThanOrEqual: (e) => assert.ok(actual <= e, `expected ${actual} <= ${e}`),
+    toThrow: (re) => assert.throws(actual, re),
+  };
+  base.not = {
+    toContain: (e) => assert.ok(!actual.includes(e), `expected ${JSON.stringify(actual)} not to contain ${JSON.stringify(e)}`),
+  };
+  return base;
+}
+
+export { afterEach, beforeEach, describe };

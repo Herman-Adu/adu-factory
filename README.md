@@ -12,7 +12,13 @@ factory/
   bin/        job, gate, worktree, check-conventions, install   (run with `node factory/bin/<name>.ts`)
   test/       node:test, no framework
   config.json checks.json worktree.json     per-project; install never overwrites them
+chain/
+  worktree.mjs  worktree/   the generic work-chain engine (worktree lifecycle, port, gate, rungs, sweep)
+  rungs-stop-hook.mjs       Stop hook that refuses a station turn without the rung block
+  test-kit.mjs              maps the engine's vitest-style tests onto node:test
 ```
+
+`chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved verbatim from `scripts/` in `adu-dev`, plain `.mjs` with no build step. It is deliberately separate from `factory/src/worktree.ts`: that is the executor's own worktree code, a different job, and the "bin/worktree drift" trigger in DESIGN.md still applies to the pair.
 
 TypeScript runs directly under Node type stripping; `tsc --noEmit` is one of the factory's own checks. Zod is the only runtime dependency.
 

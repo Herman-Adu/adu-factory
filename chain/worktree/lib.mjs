@@ -1,0 +1,79 @@
+// Pure helpers for scripts/worktree.mjs. No I/O, so they are unit-testable.
+
+import path from "node:path";
+
+export const TYPES = [
+  "feat", "fix", "docs", "chore", "refactor", "perf", "test", "build", "ci", "style", "revert",
+];
+
+const types = TYPES.join("|");
+
+/** Same rule as scripts/check-conventions.mjs, which is authoritative. */
+export const BRANCH = new RegExp("^(" + types + ")/[0-9]+-[a-z0-9]+(-[a-z0-9]+)*$");
+
+export const isValidBranch = (name) => BRANCH.test(name);
+
+/** `fix/16-forge-scene-lint` -> `fix-16-forge-scene-lint` (a safe directory name). */
+export const slugOf = (branch) => branch.replace(/\//g, "-");
+
+/** Worktrees live beside the repo, never inside it (a nested tree dirties the parent). */
+export const worktreeDir = (root, branch) =>
+  path.join(path.dirname(root), "worktrees", slugOf(branch));
+
+const norm = (p) => {
+  const n = path.resolve(p);
+  return process.platform === "win32" ? n.toLowerCase() : n;
+};
+
+/** True when `child` is `parent` or lives under it. */
+export function isInside(child, parent) {
+  const rel = path.relative(norm(parent), norm(child));
+  // ".." is the parent; a child may legitimately be named "..cache"
+  const escapes = rel === ".." || rel.startsWith(".." + path.sep);
+  return rel === "" || (!escapes && !path.isAbsolute(rel));
+}
+
+/** `git worktree list --porcelain` -> [{ path, branch|null }] */
+export function parseWorktrees(text) {
+  const out = [];
+  let cur = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) {
+      cur = { path: line.slice(9), branch: null };
+      out.push(cur);
+    } else if (cur && line.startsWith("branch ")) {
+      cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
+    }
+  }
+  return out;
+}
+
+/** Why a candidate worktree path is unacceptable, or null. */
+export function nestingProblem(target, worktrees) {
+  for (const w of worktrees) {
+    if (isInside(target, w.path)) return `${target} falls under existing worktree ${w.path}`;
+  }
+  return null;
+}
+
+/** Issue -> `<type>/<n>-<slug>`. bug -> fix; docs -> docs; chore -> chore; else feat. */
+export function branchFromIssue({ number, title, labels = [] }) {
+  const names = labels.map((l) => (typeof l === "string" ? l : l.name));
+  const type = names.includes("bug")
+    ? "fix"
+    : names.includes("documentation")
+      ? "docs"
+      : /^(feat|fix|docs|chore|refactor|perf|test|build|ci|style|revert)(\(|:)/.test(title)
+        ? title.match(/^[a-z]+/)[0]
+        : "feat";
+  const subject = title.replace(/^[a-z]+(\([^)]*\))?!?:\s*/, "");
+  const slug = subject
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/[\s-]+/)
+    .filter(Boolean)
+    .slice(0, 5)
+    .join("-");
+  return `${type}/${number}-${slug || "work"}`;
+}
