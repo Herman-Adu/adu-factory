@@ -1,0 +1,63 @@
+import { describe, expect, it } from "../test-kit.mjs";
+
+import { parseConfig } from "./config.mjs";
+
+describe("parseConfig", () => {
+  it("a repo listing only typecheck and test is a complete config", () => {
+    const cfg = parseConfig({ schemaVersion: 1, verify: { steps: ["typecheck", "test"] } });
+    expect(cfg.verify.steps).toEqual(["typecheck", "test"]);
+  });
+
+  it.each([undefined, 0, 2, "1"])("refuses schemaVersion %s, naming the supported one", (schemaVersion) => {
+    expect(() => parseConfig({ schemaVersion, verify: { steps: ["test"] } })).toThrow(/schemaVersion.*1/);
+  });
+
+  it.each([undefined, {}, { steps: [] }, { steps: "test" }, { steps: [7] }, { steps: ["--ignore-scripts"] }, { steps: ["a b"] }, { steps: ["test", "test"] }])(
+    "refuses verify %s",
+    (verify) => {
+      expect(() => parseConfig({ schemaVersion: 1, verify })).toThrow(/verify\.steps/);
+    },
+  );
+
+  it("a minimal config gets the defaults the engine assumed before", () => {
+    expect(parseConfig({ schemaVersion: 1, verify: { steps: ["test"] } })).toEqual({
+      schemaVersion: 1,
+      base: "main",
+      copy: [],
+      postSetup: [],
+      devServer: null,
+      verify: { steps: ["test"], env: {} },
+    });
+  });
+
+  it("adu-dev's whole config shape parses, its forced env included", () => {
+    const adu = {
+      schemaVersion: 1,
+      base: "main",
+      copy: [".env.local", ".env"],
+      postSetup: [["npm", "ci", "--prefer-offline"]],
+      devServer: { command: ["npm", "run", "dev"], port: 3000, health: "/", expect: 200 },
+      verify: {
+        steps: ["typecheck", "lint", "test", "house-rules", "skills:check", "build", "boot-check"],
+        env: { CONTENT_SOURCE: "local" },
+      },
+    };
+    expect(parseConfig(adu)).toEqual(adu);
+  });
+
+  it.each([
+    [{ base: "-x" }, /base/],
+    [{ copy: "a" }, /copy/],
+    [{ postSetup: [["npm"], "ci"] }, /postSetup/],
+    [{ devServer: { command: ["x"], port: "3000" } }, /devServer/],
+    [{ devServer: { command: ["x"], port: 3000, health: "healthz" } }, /devServer/],
+    [{ verify: { steps: ["test"], env: { A: 1 } } }, /verify\.env/],
+  ])("refuses a malformed field: %s", ([patch, re]) => {
+    const raw = { schemaVersion: 1, verify: { steps: ["test"] }, ...patch };
+    expect(() => parseConfig(raw)).toThrow(re);
+  });
+
+  it("accepts colon-named scripts, which npm uses for namespacing", () => {
+    expect(parseConfig({ schemaVersion: 1, verify: { steps: ["skills:check"] } }).verify.steps).toEqual(["skills:check"]);
+  });
+});

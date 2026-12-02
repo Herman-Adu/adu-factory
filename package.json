@@ -9,8 +9,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"factory/test/*.test.ts\" \"chain/worktree/*.test.mjs\"",
-    "verify": "npm run typecheck && npm test",
+    "test": "node --test \"factory/test/*.test.ts\" \"chain/worktree/*.test.mjs\" \"chain/skills/*.test.mjs\"",
+    "verify": "node chain/verify.mjs",
     "phase1:accept": "node factory/accept/phase1.ts"
   },
   "dependencies": {

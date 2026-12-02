@@ -20,6 +20,7 @@ import path from "node:path";
 import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
 import { copilotReviewVerdict } from "./worktree/gate.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
+import { parseConfig } from "./worktree/config.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { branchFromIssue, isInside, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
 
@@ -31,8 +32,16 @@ function canonicalRoot() {
   return path.basename(common) === ".git" ? path.dirname(common) : common;
 }
 
-const loadConfig = (root) =>
-  JSON.parse(fs.readFileSync(path.join(root, "worktree.config.json"), "utf8"));
+const loadConfig = (root) => {
+  try {
+    return parseConfig(JSON.parse(fs.readFileSync(path.join(root, "worktree.config.json"), "utf8")));
+  } catch (e) {
+    die(e.message, 2);
+  }
+};
+
+/** The dev server is optional: a library repo has none. */
+const requireDevServer = (root) => loadConfig(root).devServer ?? die("worktree.config.json has no devServer, so there is nothing to start, stop or check", 2);
 
 const listTrees = (root) => parseWorktrees(git(["worktree", "list", "--porcelain"], root));
 
@@ -110,7 +119,7 @@ const LOG_FILE = ".dev-server.log";
 async function dev(action, dirArg, ...flags) {
   if (!dirArg) die("usage: dev start|stop <worktree> [--port N]", 2);
   const dir = path.resolve(dirArg);
-  const { devServer: cfgServer } = loadConfig(canonicalRoot());
+  const cfgServer = requireDevServer(canonicalRoot());
   const pi = flags.indexOf("--port");
   const port = pi >= 0 ? Number(flags[pi + 1]) : cfgServer.port;
   if (!Number.isInteger(port) || port < 1024) die("--port needs an integer >= 1024", 2);
@@ -197,7 +206,7 @@ function reportHolders(port, root) {
 
 /** Exit 0 when the configured dev port is free, 3 when held. Used to end finish-work. */
 async function portStatus() {
-  const { devServer } = loadConfig(canonicalRoot());
+  const devServer = requireDevServer(canonicalRoot());
   if (await waitPortFree(devServer.port, 5000)) return console.log(`port ${devServer.port} is free`);
   console.error(`worktree: port ${devServer.port} is held`);
   reportHolders(devServer.port, canonicalRoot());
@@ -218,7 +227,8 @@ async function cleanup(branch) {
   if (isInside(process.cwd(), tree.path)) {
     die(`cwd ${process.cwd()} is inside ${tree.path}. Run from the main checkout: ${root}`, 4);
   }
-  await dev("stop", tree.path);
+  // A repo with no devServer has nothing to stop; only the direct dev commands refuse.
+  if (loadConfig(root).devServer) await dev("stop", tree.path);
   fs.rmSync(path.join(tree.path, LOG_FILE), { force: true }); // our own state must not block removal
   // No --force: a dirty tree is refused, never destroyed.
   const dirty = git(["-C", tree.path, "status", "--porcelain"], root);

@@ -1,0 +1,80 @@
+// The CLI glue the runner's unit tests inject around: real config read, real `npm run`,
+// real exit status, real marker. One temp git repo per test.
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+
+const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "verify.mjs");
+
+let repo;
+beforeEach(() => {
+  repo = fs.mkdtempSync(path.join(os.tmpdir(), "verify-cli-"));
+});
+afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));
+
+function makeRepo(steps, scripts) {
+  const git = (...a) => execFileSync("git", a, { cwd: repo, stdio: "ignore" });
+  fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: "t", version: "1.0.0", scripts }));
+  fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps, env: { SEEN: "yes" } } }));
+  fs.mkdirSync(path.join(repo, "sub"));
+  git("init", "-q");
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+}
+
+// Run from a subdirectory on purpose: the config and the steps must both resolve at the root.
+const run = () => spawnSync(process.execPath, [CLI], { cwd: path.join(repo, "sub"), encoding: "utf8", env: { ...process.env, npm_execpath: "" } });
+const marker = () => path.join(repo, ".git", "verify.json");
+const node = (code) => `node -e "${code}"`;
+
+describe("chain/verify.mjs", () => {
+  it("runs the configured steps from the repo root and records the head", () => {
+    makeRepo(["a", "b"], { a: node("require('fs').writeFileSync('a.txt','')"), b: node("process.exit(process.env.SEEN === 'yes' ? 0 : 9)") });
+    const res = run();
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(path.join(repo, "a.txt"))).toBe(true);
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+    expect(JSON.parse(fs.readFileSync(marker(), "utf8"))).toEqual({ sha: head });
+  });
+
+  it("exits with the failing step's status, names it on stderr, and records nothing", () => {
+    makeRepo(["a", "b", "c"], { a: node(""), b: node("process.exit(3)"), c: node("process.exit(0)") });
+    const res = run();
+    expect(res.status).toBe(3);
+    expect(res.stderr).toContain("verify FAILED at step: b");
+    expect(fs.existsSync(marker())).toBe(false);
+  });
+
+  it("runs the root's scripts even when started inside a nested package", () => {
+    makeRepo(["a"], { a: node("require('fs').writeFileSync('root-ran.txt','')") });
+    fs.writeFileSync(
+      path.join(repo, "sub", "package.json"),
+      JSON.stringify({ name: "nested", version: "1.0.0", scripts: { a: node("require('fs').writeFileSync('nested-ran.txt','')") } }),
+    );
+    const res = run();
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(path.join(repo, "root-ran.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(repo, "sub", "nested-ran.txt"))).toBe(false);
+  });
+
+  it("an unusable config on a rerun clears the earlier pass", () => {
+    makeRepo(["a"], { a: node("") });
+    expect(run().status).toBe(0);
+    expect(fs.existsSync(marker())).toBe(true);
+    fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 2, verify: { steps: ["a"] } }));
+    expect(run().status).toBe(2);
+    expect(fs.existsSync(marker())).toBe(false);
+  });
+
+  it("refuses an unusable config with exit 2", () => {
+    makeRepo(["a"], { a: node("") });
+    fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ verify: { steps: ["a"] } }));
+    const res = run();
+    expect(res.status).toBe(2);
+    expect(res.stderr).toMatch(/schemaVersion/);
+  });
+});
