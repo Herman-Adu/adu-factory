@@ -8,7 +8,7 @@ export const TYPES = [
 
 const types = TYPES.join("|");
 
-/** Same rule as scripts/check-conventions.mjs, which is authoritative. */
+/** The branch rule the stations assume. The template's own conventions check (factory/src/conventions.ts) must agree; factory/test/chain.test.ts keeps them equal. */
 export const BRANCH = new RegExp("^(" + types + ")/[0-9]+-[a-z0-9]+(-[a-z0-9]+)*$");
 
 export const isValidBranch = (name) => BRANCH.test(name);

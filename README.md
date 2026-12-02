@@ -18,6 +18,12 @@ chain/
   verify.mjs                the generic verify runner: runs the steps worktree.config.json lists
   skills/                   the five station skills (start-work, make-pr, resolve-review-suggestions, verify, finish-work), repo-neutral
   test-kit.mjs              maps the engine's vitest-style tests onto node:test
+  (the list of what ships lives in factory/src/chain-manifest.mjs: install copies factory/src, never chain/)
+  sync.mjs                  generates this repo's own scripts/, .claude/ and docs/agents/ from chain/; --check fails on drift
+  skills-vendor.mjs         check/pull for the vendored set
+  vendor/skills/            Matt Pocock's skills at a pinned release (vendor.lock.json, licence)
+  docs-agents/ templates/   starters install writes only where absent (docs/agents/*, CLAUDE.md, worktree.config.json)
+scripts/ .claude/ docs/agents/   GENERATED from chain/ by `npm run chain:sync`; never edited by hand
 worktree.config.json        this repo's chain config (schemaVersion 1)
 ```
 
@@ -40,9 +46,13 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` through `
 
 `verify.env` is applied to every step, and the steps come from the tree being verified, so a branch can change both: that is the same trust a branch already has over its own `package.json` scripts.
 
-The skills and the runner name their files as they sit in an installed repo (`scripts/worktree.mjs`, `scripts/verify.mjs`, `scripts/worktree/gate.mjs`); in this source directory the same files are under `chain/`. The installer and the template's sync step (adu-factory#37) own that mapping.
+The skills and the runner name their files as they sit in an installed repo (`scripts/worktree.mjs`, `scripts/verify.mjs`, `scripts/worktree/gate.mjs`); in this source directory the same files are under `chain/`. `factory/src/chain-manifest.mjs` owns that mapping. This repo runs the chain from its generated `scripts/` and `.claude/`, so `start-work` through `finish-work` work from its own root; CI (`npm run chain:check`, `npm run skills:check`) fails when that copy drifts from `chain/`.
 
-The executor's own `factory/worktree.json` (Zod, `WorktreeConfigSchema`) uses the same names and types for `base`, `copy`, `postSetup` and `devServer` (it requires `health` and `expect` where the chain config defaults them to `/` and `200`), and has no `schemaVersion` or `verify` yet. They are still two files: merging them means changing the executor and the installer, which is the install ticket's job (adu-factory#37).
+### Install
+
+`node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook (merged into `.claude/settings.json`), and every chain file hashed under `chain` in `factory.lock.json`, so a later install removes a file the template dropped (unless it was edited locally). `worktree.config.json`, `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` are starters, written only where absent. Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
+
+The executor's own `factory/worktree.json` (Zod, `WorktreeConfigSchema`) uses the same names and types for `base`, `copy`, `postSetup` and `devServer` (it requires `health` and `expect` where the chain config defaults them to `/` and `200`), and has no `schemaVersion` or `verify` yet. They are still two files: merging them means changing the executor and the installer, which is future work.
 
 `chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` (#35, code unchanged apart from the tests' import line pointing at `test-kit.mjs`; #36 then made it read `worktree.config.json` through one parser and added the verify runner and station skills), plain `.mjs` with no build step and not covered by `tsc --noEmit`. It is deliberately separate from `factory/src/worktree.ts`: that is the executor's own worktree code, a different job, and the "bin/worktree drift" trigger in DESIGN.md still applies to the pair.
 

@@ -11,7 +11,11 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"factory/test/*.test.ts\" \"chain/worktree/*.test.mjs\" \"chain/skills/*.test.mjs\"",
     "verify": "node chain/verify.mjs",
-    "phase1:accept": "node factory/accept/phase1.ts"
+    "phase1:accept": "node factory/accept/phase1.ts",
+    "chain:sync": "node chain/sync.mjs",
+    "chain:check": "node chain/sync.mjs --check",
+    "skills:check": "node chain/skills-vendor.mjs check",
+    "skills:pull": "node chain/skills-vendor.mjs pull"
   },
   "dependencies": {
     "zod": "^4.6.7"

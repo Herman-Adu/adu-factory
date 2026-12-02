@@ -29,5 +29,6 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+      # The steps worktree.config.json lists (typecheck, test, chain:check, skills:check):
+      # CI and the verify station run the same thing, so they cannot diverge.
+      - run: npm run verify
