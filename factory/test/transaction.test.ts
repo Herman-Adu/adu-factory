@@ -71,4 +71,38 @@ describe("allOrNothing", () => {
     }), /boom/);
     assert.deepEqual(fs.readdirSync(dir).sort(), ["keep"]);
   });
+
+  it("does not let a failed backup cleanup replace the result or the original error", () => {
+    const real = fs.rmSync;
+    const warn = mock.method(console, "warn", () => {});
+    const rm = mock.method(fs, "rmSync", (...args: Parameters<typeof fs.rmSync>) => {
+      if (String(args[0]).includes(".install-backup-")) throw new Error("EBUSY");
+      return real(...args);
+    });
+    try {
+      assert.equal(allOrNothing(dir, [], () => 5), 5);
+      assert.throws(() => allOrNothing(dir, [], () => { throw new Error("original"); }), /original/);
+      assert.equal(warn.mock.callCount(), 2);
+    } finally {
+      rm.mock.restore();
+      warn.mock.restore();
+    }
+  });
+
+  it("never deletes or restores through a symlink", (t) => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "txn-out-"));
+    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(outside, "keep.txt"), "outside");
+    try {
+      fs.symlinkSync(outside, at("linked"), "junction");
+    } catch {
+      return t.skip("cannot create a symlink here");
+    }
+    assert.throws(() => allOrNothing(dir, ["linked/keep.txt"], () => {
+      fs.writeFileSync(path.join(outside, "keep.txt"), "changed");
+      throw new Error("boom");
+    }), /boom/);
+    // Not ours to undo: rollback would have rewritten it from a backup taken through the link.
+    assert.equal(fs.readFileSync(path.join(outside, "keep.txt"), "utf8"), "changed");
+  });
 });

@@ -14,7 +14,10 @@ import path from "node:path";
  */
 export function allOrNothing<T>(target: string, paths: string[], work: () => T): T {
   const backup = fs.mkdtempSync(path.join(target, ".install-backup-"));
-  const unique = [...new Set(paths)];
+  // A path that is, or sits behind, a symlink is never backed up or restored: rollback
+  // would delete and recreate whatever the link points at, outside the target. The
+  // install refuses or skips such paths itself, so it writes nothing there to undo.
+  const unique = [...new Set(paths)].filter((rel) => !behindSymlink(target, rel));
   const existed = new Set<string>();
   // Directories that are absent now, so only those are pruned on rollback.
   const absentDirs = new Set<string>();
@@ -67,8 +70,27 @@ export function allOrNothing<T>(target: string, paths: string[], work: () => T):
     }
     throw e;
   } finally {
-    if (!keepBackup) fs.rmSync(backup, { recursive: true, force: true });
+    // A cleanup failure must not replace the transaction's result (a successful install,
+    // or the error that caused the rollback): report the leftover directory instead.
+    if (!keepBackup) {
+      try {
+        fs.rmSync(backup, { recursive: true, force: true });
+      } catch (err) {
+        console.warn(`install: warning: could not remove the temporary backup ${backup} (${(err as Error).message}); delete it by hand`);
+      }
+    }
   }
+}
+
+function behindSymlink(root: string, rel: string): boolean {
+  let cur = root;
+  for (const part of rel.split("/")) {
+    cur = path.join(cur, part);
+    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+    if (st === undefined) return false;
+    if (st.isSymbolicLink()) return true;
+  }
+  return false;
 }
 
 class SnapshotError extends Error {
