@@ -67,7 +67,7 @@ export function allOrNothing<T>(target: string, paths: string[], work: () => T):
     if (failed.length > 0) {
       // Keep the backup: it is the only copy of what the project had.
       keepBackup = true;
-      throw new Error(`${(e as Error).message}; rolling back also failed for ${failed.join(", ")}, the originals are in ${backup}`, { cause: e });
+      throw new RollbackFailed(`${(e as Error).message}; rolling back also failed for ${failed.join(", ")}, the originals are in ${backup}`, e);
     }
     throw e;
   } finally {
@@ -92,6 +92,13 @@ function behindSymlink(root: string, rel: string): boolean {
     if (st.isSymbolicLink()) return true;
   }
   return false;
+}
+
+/** The install failed and so did the undo: the project may be half updated, and the backup holds the originals. */
+export class RollbackFailed extends Error {
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+  }
 }
 
 class SnapshotError extends Error {

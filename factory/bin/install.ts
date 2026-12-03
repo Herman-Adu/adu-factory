@@ -19,7 +19,7 @@ import { installChain, repoOfRemote } from "../src/chain.ts";
 import { MIN_CLAUDE_VERSION, checkClaudeVersion } from "../src/claude-version.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
 import { configVersionProblem } from "../src/store.ts";
-import { allOrNothing } from "../src/transaction.ts";
+import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
 import { chainFiles } from "../src/chain-manifest.mjs";
 
 const CONVENTIONS = ".github/workflows/conventions.yml";
@@ -84,7 +84,7 @@ assertRegularPath(template, CONVENTIONS, { required: true });
 
 // A symlink at a path the install replaces would carry the delete-and-recreate (and any
 // rollback) out of the target, so refuse it here, before anything is touched.
-for (const rel of [...refreshed, ...keepIfPresent, "factory/agents"]) {
+for (const rel of [...refreshed, ...keepIfPresent, "factory/agents", LOCK]) {
   let cur = target;
   for (const part of rel.split("/")) {
     cur = path.join(cur, part);
@@ -158,7 +158,7 @@ try {
     console.log(`install: pinned ${sha.slice(0, 12)} in factory.lock.json`);
   });
 } catch (e) {
-  fail(`${(e as Error).message}. Nothing was changed, fix the cause and re-run.`);
+  fail(e instanceof RollbackFailed ? e.message : `${(e as Error).message}. Nothing was changed, fix the cause and re-run.`);
 }
 console.log("install: next, add `zod` to the target's dependencies, `factory/jobs/` to its .gitignore, and run its Node on the .nvmrc major.");
 console.log('install: the chain also needs these package.json scripts: "verify": "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull"; list the verify steps in worktree.config.json.');

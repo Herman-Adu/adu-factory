@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
-import { allOrNothing } from "../src/transaction.ts";
+import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
 
 let dir: string;
 const at = (...p: string[]) => path.join(dir, ...p);
@@ -104,5 +104,22 @@ describe("allOrNothing", () => {
     }), /boom/);
     // Not ours to undo: rollback would have rewritten it from a backup taken through the link.
     assert.equal(fs.readFileSync(path.join(outside, "keep.txt"), "utf8"), "changed");
+  });
+
+  it("reports a failed rollback as such, keeping the backup", () => {
+    fs.writeFileSync(at("a.txt"), "old");
+    const real = fs.cpSync;
+    // Let the snapshot copy through, then fail the restore.
+    let calls = 0;
+    const spy = mock.method(fs, "cpSync", (...args: Parameters<typeof fs.cpSync>) => {
+      if (++calls === 2) throw new Error("locked");
+      return real(...args);
+    });
+    try {
+      assert.throws(() => allOrNothing(dir, ["a.txt"], () => { throw new Error("boom"); }), (e: unknown) => e instanceof RollbackFailed && /boom.*rolling back also failed for a.txt/.test(e.message));
+    } finally {
+      spy.mock.restore();
+    }
+    assert.ok(fs.readdirSync(dir).some((f) => f.startsWith(".install-backup-")));
   });
 });
