@@ -46,5 +46,7 @@ No replacement control is needed for either cap. Two limits are known: the budge
 one call, and neither flag bounds wall-clock time (a hung tool or a slow call is not a turn or a cost).
 If the launcher needs a time bound, add a timeout there; this probe did not test one.
 
-The spine pins the two result shapes as rejected runs: `factory/test/caps.test.ts`, fixtures in
-`factory/test/fixtures/`.
+The spine pins the two result shapes as rejected runs: `factory/test/caps.test.ts`. The fixtures in
+`factory/test/fixtures/` are the observed results trimmed to the fields in the table (exact values,
+including cost, live there); the max-turns one came from an earlier run of the same flag with a
+different long task, and the probe above reproduced the same subtype and reason.

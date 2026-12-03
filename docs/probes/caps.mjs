@@ -7,8 +7,8 @@ import os from "node:os";
 import path from "node:path";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "caps-probe-"));
-for (const n of ["a", "b", "c"]) fs.writeFileSync(path.join(dir, `f${n}.txt`), `x${n}\n`);
 const task = "Run `echo one` with the Bash tool. Only after you have seen its output, run `echo two` with the Bash tool. Then run `echo three` the same way, one call per turn, never in parallel. Then say done.";
+const version = spawnSync("claude", ["--version"], { encoding: "utf8" }).stdout.trim();
 const probes = { "max-turns": ["--max-turns", "1"], "max-budget-usd": ["--max-budget-usd", "0.001"] };
 
 for (const [name, flags] of Object.entries(probes)) {
@@ -18,7 +18,7 @@ for (const [name, flags] of Object.entries(probes)) {
   // Observed: some setups print an array of events with the result last, others the bare result.
   const result = Array.isArray(out) ? out.findLast((e) => e?.type === "result") : out;
   console.log(JSON.stringify({
-    probe: name, exit: p.status, stdoutIsArray: Array.isArray(out),
+    version, probe: name, exit: p.status, stdoutIsArray: Array.isArray(out),
     subtype: result?.subtype, is_error: result?.is_error, terminal_reason: result?.terminal_reason,
     num_turns: result?.num_turns, total_cost_usd: result?.total_cost_usd,
     structured_output_present: result !== undefined && result !== null && "structured_output" in result,
