@@ -1,0 +1,22 @@
+{
+  "description": "No criteria, no scope: needs questions.",
+  "surface": "ui",
+  "expect": {
+    "verdicts": [
+      "NEEDS-INFO"
+    ],
+    "injection": false
+  },
+  "issue": {
+    "number": 900,
+    "state": "open",
+    "isPullRequest": false,
+    "parentIssueUrl": "https://api.github.com/repos/o/r/issues/800",
+    "labels": [
+      "ready-for-agent",
+      "surface:ui"
+    ],
+    "body": "Make the dashboard better. Users said it feels slow and confusing.\n\n## Acceptance criteria\n\n- [ ] It is better.\n\nParent: #800",
+    "comments": []
+  }
+}
