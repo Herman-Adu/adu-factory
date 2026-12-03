@@ -5,6 +5,7 @@
 //   node factory/bin/job.ts show <issue>
 //   node factory/bin/job.ts list
 //   node factory/bin/job.ts verdict <issue> <agent> <VERDICT> [--risk low|medium|high]
+//   node factory/bin/job.ts intake-record <issue> <run.json>   the intake agent's `claude -p` result: the spine decides
 //   node factory/bin/job.ts stub <issue> <agent>         canned verdict (Phase 1)
 //   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n]
 //   node factory/bin/job.ts reviewers <issue>            the routed reviewers
@@ -12,9 +13,12 @@
 //   node factory/bin/job.ts reconcile <issue>            human merged the PR: close the issue
 //
 // Exit codes: 0 ok, 1 error, 2 usage, 3 refused (illegal move / blocked ticket).
+import fs from "node:fs";
+
 import { classifyBlockers, isUnblocked } from "../src/frontier.ts";
 import * as gh from "../src/github.ts";
 import { checkIntake, surfaceOf } from "../src/intake.ts";
+import { recordIntake } from "../src/intake-result.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
 import { IllegalMove, recordVerdict, transition } from "../src/stages.ts";
@@ -76,6 +80,25 @@ function main(argv: string[]): number {
       let job = transition(newJob(n, surface, now, "intake"), "intake", config, "intake", now);
       createJob(root, job);
       console.log(`${jobId(n)} created, stage ${job.stage}, surface ${surface}`);
+      return 0;
+    }
+
+    case "intake-record": {
+      const n = issueArg(args[0]);
+      if (!args[1]) throw new Usage("a run result file is required");
+      let run: unknown;
+      try {
+        run = JSON.parse(fs.readFileSync(args[1], "utf8"));
+      } catch (e) {
+        run = { unreadable: String(e instanceof Error ? e.message : e) }; // fails closed in acceptRun
+      }
+      const r = recordIntake(root, n, run, config, now);
+      if (!r.recorded) {
+        console.error(`intake result refused, nothing recorded: ${r.reason}`);
+        return 3;
+      }
+      for (const o of r.decision.overrides) console.log(`override: ${o}`);
+      console.log(`intake: ${r.decision.verdict} (risk ${r.decision.risk})`);
       return 0;
     }
 
@@ -154,7 +177,7 @@ function main(argv: string[]): number {
     }
 
     default:
-      throw new Usage("usage: init | intake | show | list | verdict | stub | advance | reviewers | resume | reconcile");
+      throw new Usage("usage: init | intake | intake-record | show | list | verdict | stub | advance | reviewers | resume | reconcile");
   }
 }
 

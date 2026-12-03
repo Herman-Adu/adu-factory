@@ -1,11 +1,12 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "queueLabel": "ready-for-agent",
   "concurrency": 2,
   "maxRounds": 2,
   "autoMerge": false,
   "surfaces": ["contract", "ui", "strapi-schema", "strapi-content", "security", "content", "infra", "docs"],
   "exclusiveSurfaces": ["strapi-schema"],
+  "riskFloor": { "security": "high", "strapi-schema": "high", "infra": "high", "contract": "medium" },
   "protectedPaths": ["factory/**", ".github/**", ".claude/**"],
   "models": {
     "intake": "strong",

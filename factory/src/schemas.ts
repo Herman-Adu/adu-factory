@@ -71,14 +71,19 @@ export const ChecksSchema = z.object({
 });
 export type Checks = z.infer<typeof ChecksSchema>;
 
+export const CONFIG_SCHEMA_VERSION = 2;
+
 export const ConfigSchema = z.object({
-  schemaVersion: z.literal(1),
+  // 2: adds riskFloor.
+  schemaVersion: z.literal(CONFIG_SCHEMA_VERSION),
   queueLabel: z.string().min(1),
   concurrency: z.number().int().min(1),
   maxRounds: z.number().int().min(1),
   autoMerge: z.boolean(),
   surfaces: z.array(z.string()).min(1),
   exclusiveSurfaces: z.array(z.string()),
+  /** The least risk a surface can have: intake records max(agent risk, floor[job surface]). */
+  riskFloor: z.record(z.string(), Risk),
   protectedPaths: z.array(z.string()),
   models: z.object({
     intake: z.string(), builder: z.string(), reviewer: z.string(), approver: z.string(),
@@ -90,6 +95,12 @@ export const ConfigSchema = z.object({
     bySurface: z.record(z.string(), z.array(z.string())),
     byRisk: z.record(z.string(), z.array(z.string())),
   }),
+}).superRefine((c, ctx) => {
+  for (const s of Object.keys(c.riskFloor)) {
+    if (!c.surfaces.includes(s)) {
+      ctx.addIssue({ code: "custom", path: ["riskFloor", s], message: `riskFloor names "${s}", which is not one of config.surfaces` });
+    }
+  }
 });
 export type Config = z.infer<typeof ConfigSchema>;
 

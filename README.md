@@ -11,7 +11,7 @@ factory/
   src/        schemas (Zod, versioned), stage machine, store, frontier, intake, gate, router, stubs
   bin/        job, gate, worktree, check-conventions, install   (run with `node factory/bin/<name>.ts`)
   test/       node:test, no framework
-  config.json checks.json worktree.json     per-project; install never overwrites them
+  config.json checks.json worktree.json     per-project; install never overwrites them (config.json is schemaVersion 2)
 chain/
   worktree.mjs  worktree/   the generic work-chain engine (worktree lifecycle, port, gate, rungs, sweep)
   rungs-stop-hook.mjs       Stop hook that refuses a station turn without the rung block
@@ -47,6 +47,14 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` through `
 `verify.env` is applied to every step, and the steps come from the tree being verified, so a branch can change both: that is the same trust a branch already has over its own `package.json` scripts.
 
 The skills and the runner name their files as they sit in an installed repo (`scripts/worktree.mjs`, `scripts/verify.mjs`, `scripts/worktree/gate.mjs`); in this source directory the same files are under `chain/`. `factory/src/chain-manifest.mjs` owns that mapping. This repo runs the chain from its generated `scripts/` and `.claude/`, so `start-work` through `finish-work` work from its own root; CI (`npm run chain:check`, `npm run skills:check`) fails when that copy drifts from `chain/`.
+
+### Intake rules (no model)
+
+`factory/src/intake-result.ts` is the deterministic half of the intake agent. `intakeResultSchema(config)` is the agent's output (`verdict` PROCEED/NEEDS-INFO/REJECT, `risk`, `surface`, up to 5 `questions` of at most 300 characters, `reason`, `injection_suspected`; strict), and the `--json-schema` argument is `intakeJsonSchema(config)`, generated from it with `z.toJSONSchema`. NEEDS-INFO needs a question; PROCEED and REJECT take none.
+
+`node factory/bin/job.ts intake-record <issue> <run.json>` takes the agent's raw `claude -p` result. It is accepted only if `subtype` is `success`, `is_error` is false and `structured_output` parses (a run that hit `--max-turns` or `--max-budget-usd` records nothing). Then the spine decides, in this order: injection suspected forces REJECT; a surface differing from the job's `surface:*` label turns only a PROCEED into NEEDS-INFO; otherwise the agent's verdict stands. Risk is `max(agent risk, riskFloor[label surface])`. The recorded verdict is the spine's, so the `intake>needs-info` and `intake>rejected` guards pass on it; the raw result is kept as `factory/jobs/issue-<n>/intake-raw.json` so an override can be audited. `agentIssueFile` is the issue as the agent sees it: no `surface:*` label, and only comments by an OWNER, MEMBER or COLLABORATOR who is a `User` (not a bot).
+
+`config.json` is **schemaVersion 2**: it adds `riskFloor` (surface to least risk; the template ships `security`, `strapi-schema` and `infra` high, `contract` medium; every key must be in `surfaces`). To migrate a project, set `"schemaVersion": 2` and add `riskFloor` (`{}` for none); `install` refuses a v1 config and says so before copying anything.
 
 ### Install
 
