@@ -16,7 +16,7 @@ import path from "node:path";
 
 import { assertRegularPath, installAgents, lstatOrNull } from "../src/agents.ts";
 import { installChain, repoOfRemote } from "../src/chain.ts";
-import { MIN_CLAUDE_VERSION, checkClaudeVersion } from "../src/claude-version.ts";
+import { installClaudeVerdict } from "../src/claude-version.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
 import { configVersionProblem } from "../src/store.ts";
 import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
@@ -52,12 +52,13 @@ try {
     encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32",
   });
 } catch {
-  console.warn(`install: warning: \`claude\` was not found on PATH. The factory cannot launch an agent without Claude Code ${MIN_CLAUDE_VERSION} or newer.`);
+  claudeOutput = null;
 }
-if (claudeOutput !== null) {
-  const check = checkClaudeVersion(claudeOutput);
-  if (!check.ok) fail(check.message);
-  console.log(`install: claude ${check.version} (needs ${MIN_CLAUDE_VERSION} or newer)`);
+{
+  const verdict = installClaudeVerdict(claudeOutput);
+  if (verdict.fail) fail(verdict.fail);
+  if (verdict.warn) console.warn(`install: warning: ${verdict.warn}`);
+  if (verdict.info) console.log(`install: ${verdict.info}`);
 }
 
 const sha = git(template, "rev-parse", "HEAD");

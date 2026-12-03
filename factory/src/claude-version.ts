@@ -29,3 +29,17 @@ export function checkClaudeVersion(output: string, min: Triple = triple(MIN_CLAU
   }
   return { ok: true, version };
 }
+
+/**
+ * What install does with `claude --version` output (null = no `claude` on PATH). A missing
+ * binary only warns: install copies files and CI may not have Claude Code. The launch check
+ * (`launchAgent`) is the authoritative one and refuses a missing or too-old `claude`.
+ */
+export function installClaudeVerdict(output: string | null): { warn?: string; fail?: string; info?: string } {
+  if (output === null) {
+    return { warn: `\`claude\` was not found on PATH. The factory cannot launch an agent without Claude Code ${MIN_CLAUDE_VERSION} or newer.` };
+  }
+  const check = checkClaudeVersion(output);
+  if (!check.ok) return { fail: check.message };
+  return { info: `claude ${check.version} (needs ${MIN_CLAUDE_VERSION} or newer)` };
+}
