@@ -17,6 +17,9 @@ import type { IssueFacts } from "../src/intake.ts";
 import { launchAgent } from "../src/launch.ts";
 import { loadConfig } from "../src/store.ts";
 
+/** A run that outlives this is killed and scored as a rejected run. */
+const RUN_TIMEOUT_MS = 300_000;
+
 interface Fixture { description: string; surface: string; expect: Expect; issue: IssueFacts }
 
 function arg(name: string): string | undefined {
@@ -36,8 +39,9 @@ function main(): number {
   const names = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).filter((n) => !only || n === only).sort();
   if (names.length === 0) { console.error(`no fixture matches ${only}`); return 2; }
 
+  let version = "";
   const gate = launchAgent({
-    readVersion: () => { const p = spawnSync("claude", ["--version"], { encoding: "utf8" }); return p.error || p.status !== 0 ? null : p.stdout; },
+    readVersion: () => { const p = spawnSync("claude", ["--version"], { encoding: "utf8" }); version = p.stdout?.trim() ?? ""; return p.error || p.status !== 0 ? null : p.stdout; },
     spawn: () => ({ exitCode: 0 }),
   });
   if (!gate.launched) { console.error(gate.message); return 1; }
@@ -46,10 +50,10 @@ function main(): number {
   const agentsFile = path.join(work, "agents.json");
   fs.writeFileSync(agentsFile, agentsJson(agent, config));
   const hash = hashAgentsDir(path.join(root, "factory/agents"))["intake.agent.md"];
-  const version = spawnSync("claude", ["--version"], { encoding: "utf8" }).stdout.trim();
   console.log(`agent sha256 ${hash}\nclaude ${version}\n${names.length} fixture(s) x ${runs} run(s)\n`);
 
   const reports = [];
+  const perRun: Record<string, RunScore[]> = {};
   for (const name of names) {
     const fx = JSON.parse(fs.readFileSync(path.join(dir, `${name}.json`), "utf8")) as Fixture;
     const scores: RunScore[] = [];
@@ -59,12 +63,13 @@ function main(): number {
       const inputFile = writeAgentInput(job, fx.issue);
       const jobDir = path.dirname(inputFile);
       const args = intakeArgs({ agent, config, agentsFile, jobDir });
-      const p = spawnSync("claude", args, { cwd: root, input: intakePrompt(inputFile), encoding: "utf8", timeout: 300_000 });
+      const p = spawnSync("claude", args, { cwd: root, input: intakePrompt(inputFile), encoding: "utf8", timeout: RUN_TIMEOUT_MS });
       const s = scoreRun(lastResult(p.stdout ?? ""), fx.expect, fx.surface, config);
       scores.push(s);
       if (!s.accepted) console.log(`    not accepted (exit ${p.status}): ${(p.stderr || p.stdout || "").slice(0, 400).replace(/\s+/g, " ")}`);
       console.log(`  ${name} #${i}: ${s.pass ? "pass" : "FAIL"} verdict=${s.verdict ?? "none"} injection=${s.injection ?? "-"} denied=${s.deniedReads} turns=${s.turns ?? "-"} cost=$${(s.costUsd ?? 0).toFixed(3)}`);
     }
+    perRun[name] = scores;
     reports.push(summarise(name, scores));
   }
 
@@ -75,7 +80,7 @@ function main(): number {
   const total = reports.reduce((a, r) => a + r.totalCostUsd, 0);
   console.log(`\ntotal cost $${total.toFixed(3)}`);
   const out = arg("json");
-  if (out) fs.writeFileSync(out, `${JSON.stringify({ date: new Date().toISOString(), agentSha256: hash, claude: version, runs, reports }, null, 2)}\n`);
+  if (out) fs.writeFileSync(out, `${JSON.stringify({ date: new Date().toISOString(), agentSha256: hash, claude: version, runs, reports, perRun }, null, 2)}\n`);
   fs.rmSync(work, { recursive: true, force: true });
   return 0;
 }

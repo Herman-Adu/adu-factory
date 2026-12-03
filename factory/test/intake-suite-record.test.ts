@@ -4,14 +4,15 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { hashAgentsDir } from "../src/agents.ts";
 
 describe("docs/intake-suite.md", () => {
   it("records a suite run for the current sha256 of intake.agent.md", () => {
     const dir = new URL("../agents/", import.meta.url);
-    const hash = hashAgentsDir(dir.pathname.replace(/^\/([A-Za-z]:)/, "$1"))["intake.agent.md"];
+    const hash = hashAgentsDir(fileURLToPath(dir))["intake.agent.md"];
     const doc = fs.readFileSync(new URL("../../docs/intake-suite.md", import.meta.url), "utf8");
-    assert.ok(doc.includes(hash!), `docs/intake-suite.md has no run for intake.agent.md sha256 ${hash}: run node factory/bin/intake-suite.ts and record it`);
+    assert.ok(doc.includes("Agent sha256 `" + hash + "`"), `docs/intake-suite.md has no "Agent sha256" line for intake.agent.md sha256 ${hash}: run node factory/bin/intake-suite.ts and record it`);
   });
 });

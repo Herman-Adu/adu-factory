@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { loadAgents } from "../src/agents.ts";
 import { agentsJson, intakeArgs, lastResult, scoreRun, summarise, type Expect } from "../src/intake-launch.ts";
@@ -9,7 +10,7 @@ import type { IssueFacts } from "../src/intake.ts";
 import { ConfigSchema } from "../src/schemas.ts";
 
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
-const agent = loadAgents(new URL("../agents", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")).find((a) => a.name === "intake")!;
+const agent = loadAgents(fileURLToPath(new URL("../agents", import.meta.url))).find((a) => a.name === "intake")!;
 const fixDir = new URL("./intake-fixtures/", import.meta.url);
 const fixtures = fs.readdirSync(fixDir).filter((f) => f.endsWith(".json")).map((f) => ({ name: f.slice(0, -5), ...JSON.parse(fs.readFileSync(new URL(f, fixDir), "utf8")) }));
 
