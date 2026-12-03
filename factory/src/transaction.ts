@@ -13,11 +13,12 @@ import path from "node:path";
  * @param paths everything `work` may create, replace or delete (a directory covers what is under it)
  */
 export function allOrNothing<T>(target: string, paths: string[], work: () => T): T {
-  const backup = fs.mkdtempSync(path.join(target, ".install-backup-"));
   // A path that is, or sits behind, a symlink is never backed up or restored: rollback
   // would delete and recreate whatever the link points at, outside the target. The
   // install refuses or skips such paths itself, so it writes nothing there to undo.
+  // Filtered before the backup directory exists: an lstat error here leaves nothing behind.
   const unique = [...new Set(paths)].filter((rel) => !behindSymlink(target, rel));
+  const backup = fs.mkdtempSync(path.join(target, ".install-backup-"));
   const existed = new Set<string>();
   // Directories that are absent now, so only those are pruned on rollback.
   const absentDirs = new Set<string>();

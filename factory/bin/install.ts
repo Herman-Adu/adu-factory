@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { assertRegularPath, installAgents } from "../src/agents.ts";
+import { assertRegularPath, installAgents, lstatOrNull } from "../src/agents.ts";
 import { installChain, repoOfRemote } from "../src/chain.ts";
 import { MIN_CLAUDE_VERSION, checkClaudeVersion } from "../src/claude-version.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
@@ -81,6 +81,18 @@ for (const rel of refreshed) assertRegularPath(template, rel, { required: true }
 for (const rel of [...keepIfPresent, "factory/agents"]) assertRegularPath(template, rel);
 // A starter is only copied when absent, but a missing template one is still a broken template.
 assertRegularPath(template, CONVENTIONS, { required: true });
+
+// A symlink at a path the install replaces would carry the delete-and-recreate (and any
+// rollback) out of the target, so refuse it here, before anything is touched.
+for (const rel of [...refreshed, ...keepIfPresent, "factory/agents"]) {
+  let cur = target;
+  for (const part of rel.split("/")) {
+    cur = path.join(cur, part);
+    const st = lstatOrNull(cur);
+    if (st === null) break;
+    if (st.isSymbolicLink()) fail(`${cur} is a symlink; the install writes real files inside the target only. Replace it with a real directory or file and re-run`);
+  }
+}
 
 // The previous lock says which files an earlier install shipped, so a skill the template
 // dropped is removed rather than left behind.
