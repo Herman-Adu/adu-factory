@@ -16,7 +16,8 @@ import path from "node:path";
 import { assertRegularPath, installAgents } from "../src/agents.ts";
 import { installChain, repoOfRemote } from "../src/chain.ts";
 import { MIN_CLAUDE_VERSION, checkClaudeVersion } from "../src/claude-version.ts";
-import { CONFIG_SCHEMA_VERSION, FactoryLockSchema } from "../src/schemas.ts";
+import { FactoryLockSchema } from "../src/schemas.ts";
+import { configVersionProblem } from "../src/store.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
 const target = process.argv[2] ? path.resolve(process.argv[2]) : null;
@@ -55,23 +56,10 @@ if (claudeOutput !== null) {
 const sha = git(template, "rev-parse", "HEAD");
 
 // config.json is the project's own and never overwritten, but the spine being copied needs
-// schemaVersion 2 (riskFloor). Refuse before copying anything rather than leave a project
-// whose spine cannot read its own config.
-const ownConfig = path.join(target, "factory/config.json");
-if (fs.existsSync(ownConfig)) {
-  let version: unknown;
-  try {
-    version = (JSON.parse(fs.readFileSync(ownConfig, "utf8")) as { schemaVersion?: unknown }).schemaVersion;
-  } catch {
-    fail("factory/config.json in the target is not valid JSON");
-  }
-  if (version !== CONFIG_SCHEMA_VERSION) {
-    fail(
-      `factory/config.json is schemaVersion ${JSON.stringify(version)}; this template needs ${CONFIG_SCHEMA_VERSION}. ` +
-        'Set "schemaVersion": 2 and add "riskFloor" (surface to least risk, for example {"security": "high", "contract": "medium"}; {} for none), then re-run.',
-    );
-  }
-}
+// the current schemaVersion. Refuse before copying anything, so a project is never left
+// with a spine that cannot read its own config.
+const configProblem = configVersionProblem(path.join(target, "factory/config.json"));
+if (configProblem !== null) fail(configProblem);
 
 const refreshed = ["factory/src", "factory/bin", ".github/workflows/conventions.yml"];
 const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/worktree.json"];

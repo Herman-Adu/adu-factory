@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
-  ChecksSchema, ConfigSchema, JobSchema, WorktreeConfigSchema,
+  CONFIG_SCHEMA_VERSION, ChecksSchema, ConfigSchema, JobSchema, WorktreeConfigSchema,
   type Checks, type Config, type Job, type WorktreeConfig,
 } from "./schemas.ts";
 
@@ -26,6 +26,28 @@ export const loadConfig = (root: string): Config => ConfigSchema.parse(readJson(
 export const loadChecks = (root: string): Checks => ChecksSchema.parse(readJson(path.join(root, "factory/checks.json")));
 export const loadWorktreeConfig = (root: string): WorktreeConfig =>
   WorktreeConfigSchema.parse(readJson(path.join(root, "factory/worktree.json")));
+
+/**
+ * What is wrong with a project's existing config.json's version, or null. The file is the
+ * project's own and never overwritten, so install must refuse an old one up front: the
+ * refreshed spine cannot read it, and an unknown field would otherwise be silently dropped.
+ * A missing file is fine (install writes the starter).
+ */
+export function configVersionProblem(file: string): string | null {
+  if (!fs.existsSync(file)) return null;
+  let version: unknown;
+  try {
+    version = (JSON.parse(fs.readFileSync(file, "utf8")) as { schemaVersion?: unknown } | null)?.schemaVersion;
+  } catch {
+    return `${file} is not valid JSON`;
+  }
+  if (version === CONFIG_SCHEMA_VERSION) return null;
+  return (
+    `${file} is schemaVersion ${JSON.stringify(version)}, but this template needs ${CONFIG_SCHEMA_VERSION}. ` +
+    `Set "schemaVersion": ${CONFIG_SCHEMA_VERSION} and add "riskFloor" (surface to least risk, for example ` +
+    `{"security": "high", "contract": "medium"}; {} for none), then re-run.`
+  );
+}
 
 export const jobId = (issue: number) => `issue-${issue}`;
 const jobDir = (root: string, id: string) => path.join(root, "factory/jobs", id);

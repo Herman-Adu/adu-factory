@@ -98,17 +98,49 @@ export function recordIntake(
   return { recorded: true, decision };
 }
 
-/** Comments from these associations are the project's own voice; the rest are untrusted input. */
+/**
+ * Comments are kept only when `author_association` is OWNER, MEMBER or COLLABORATOR and the
+ * user is not a bot (docs/factory/DESIGN.md in adu-dev, "Intake input"). Everything else on
+ * a public issue is untrusted text aimed at the agent.
+ */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
+/** The ticket as the agent reads it: labelled sections, and no `surface:*` label anywhere. */
+export interface AgentInput {
+  issue: number;
+  labels: string[];
+  /** The issue body: context. */
+  body: string;
+  /** The agent brief is the contract; only trusted human comments get here. */
+  comments: { author: string; createdAt: string; body: string }[];
+  /** From `parent_issue_url`; `body` is null when the caller could not or did not fetch it. */
+  parent: { url: string; body: string | null } | null;
+}
+
 /**
- * The issue as the agent sees it: no `surface:*` label, so its surface reading is
- * independent of the human's, and only trusted human comments.
+ * The surface label is withheld, so the surface the agent returns is an independent read
+ * to compare with the label. `parentBody` is fetched by the caller (this stays pure).
  */
-export function agentIssueFile(issue: IssueFacts): IssueFacts {
+export function agentInput(issue: IssueFacts, parentBody: string | null = null): AgentInput {
   return {
-    ...issue,
+    issue: issue.number,
     labels: issue.labels.filter((l) => !l.startsWith("surface:")),
-    comments: issue.comments.filter((c) => TRUSTED.has(c.association) && c.userType === "User"),
+    body: issue.body,
+    comments: issue.comments
+      .filter((c) => TRUSTED.has(c.association) && c.userType === "User")
+      .map(({ author, createdAt, body }) => ({ author, createdAt, body })),
+    parent: issue.parentIssueUrl === null ? null : { url: issue.parentIssueUrl, body: parentBody },
   };
+}
+
+/** The file in the job folder whose path, and only its path, goes in the prompt. */
+export const INPUT_FILE = "intake-input.json";
+
+/** Writes the agent's input into the job folder and returns its path. */
+export function writeAgentInput(root: string, issue: IssueFacts, parentBody: string | null = null): string {
+  const dir = path.join(root, "factory/jobs", jobId(issue.number));
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, INPUT_FILE);
+  fs.writeFileSync(file, `${JSON.stringify(agentInput(issue, parentBody), null, 2)}\n`);
+  return file;
 }
