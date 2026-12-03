@@ -1,11 +1,12 @@
 // bin/install <target-repo>: copy the spine into a project and pin the template SHA.
 //
-// Always refreshed: factory/src, factory/bin, .github/workflows/conventions.yml, and the
-// work chain (scripts/, the station skills and Matt's pinned set in .claude/skills,
+// Always refreshed: factory/src, factory/bin, and the work chain (scripts/, the station skills and Matt's pinned set in .claude/skills,
 // the Stop hook in .claude/settings.json), each chain file hashed in the lock.
 // Never overwritten if present: factory/config.json, checks.json, worktree.json,
-// worktree.config.json, CLAUDE.md, docs/agents/* (they are the project's own).
-// Writes factory.lock.json with the template's commit.
+// .github/workflows/conventions.yml (a project often has its own; the template's is
+// written only when there is none), worktree.config.json, CLAUDE.md, docs/agents/* (they are the project's own).
+// Writes factory.lock.json with the template's commit. The copy is all-or-nothing: if it
+// fails partway, every path it touched is restored and the old lock stays.
 //
 // The target needs `zod` as a dependency and a clean template checkout is
 // required, so the pinned SHA describes exactly what was copied.
@@ -18,6 +19,12 @@ import { installChain, repoOfRemote } from "../src/chain.ts";
 import { MIN_CLAUDE_VERSION, checkClaudeVersion } from "../src/claude-version.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
 import { configVersionProblem } from "../src/store.ts";
+import { allOrNothing } from "../src/transaction.ts";
+import { chainFiles } from "../src/chain-manifest.mjs";
+
+const CONVENTIONS = ".github/workflows/conventions.yml";
+const LOCK = "factory.lock.json";
+const SETTINGS = ".claude/settings.json";
 
 const template = path.resolve(import.meta.dirname, "../..");
 const target = process.argv[2] ? path.resolve(process.argv[2]) : null;
@@ -61,8 +68,8 @@ const sha = git(template, "rev-parse", "HEAD");
 const configProblem = configVersionProblem(path.join(target, "factory/config.json"));
 if (configProblem !== null) fail(configProblem);
 
-const refreshed = ["factory/src", "factory/bin", ".github/workflows/conventions.yml"];
-const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/worktree.json"];
+const refreshed = ["factory/src", "factory/bin"];
+const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/worktree.json", CONVENTIONS];
 
 // Everything copied must be real files in the pinned commit: a symlink would be copied
 // as a link (or followed) and bring in content the SHA below does not describe. That
@@ -72,35 +79,14 @@ const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/wo
 // replaced); the starters and the agents directory are optional.
 for (const rel of refreshed) assertRegularPath(template, rel, { required: true });
 for (const rel of [...keepIfPresent, "factory/agents"]) assertRegularPath(template, rel);
+// A starter is only copied when absent, but a missing template one is still a broken template.
+assertRegularPath(template, CONVENTIONS, { required: true });
 
-for (const rel of refreshed) {
-  const from = path.join(template, rel);
-  const to = path.join(target, rel);
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  fs.cpSync(from, to, { recursive: true, force: true });
-  console.log(`install: wrote ${rel}`);
-}
-for (const rel of keepIfPresent) {
-  const to = path.join(target, rel);
-  if (fs.existsSync(to)) {
-    console.log(`install: kept ${rel} (the project's own)`);
-    continue;
-  }
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  fs.copyFileSync(path.join(template, rel), to);
-  console.log(`install: wrote ${rel} (starter, edit it for this project)`);
-}
-
-// Agents are template-owned data: replace the directory (so a deleted agent cannot
-// linger) and record a hash per file in the lock, so a local edit shows as drift.
-const agents = installAgents(path.join(template, "factory/agents"), path.join(target, "factory/agents"));
-console.log(`install: wrote factory/agents (${Object.keys(agents).length} file(s), hashed in the lock)`);
-
-// The work chain. The previous lock says which files an earlier install shipped, so a
-// skill the template dropped is removed rather than left behind.
+// The previous lock says which files an earlier install shipped, so a skill the template
+// dropped is removed rather than left behind.
 let previousChain: Record<string, string> | undefined;
 try {
-  previousChain = FactoryLockSchema.parse(JSON.parse(fs.readFileSync(path.join(target, "factory.lock.json"), "utf8"))).chain;
+  previousChain = FactoryLockSchema.parse(JSON.parse(fs.readFileSync(path.join(target, LOCK), "utf8"))).chain;
 } catch (e) {
   // No lock, or one from before the chain existed, is normal. A lock that is there but
   // unreadable means orphaned files cannot be found, so say so instead of hiding it.
@@ -112,21 +98,55 @@ try {
 } catch {
   // No origin: starters keep an <owner>/<repo> placeholder.
 }
-let chain: ReturnType<typeof installChain>;
-try {
-  chain = installChain(template, target, previousChain, remote);
-} catch (e) {
-  fail((e as Error).message);
-}
-console.log(`install: wrote the work chain (${Object.keys(chain.files).length} file(s), hashed in the lock)`);
-for (const rel of chain.starters.written) console.log(`install: wrote ${rel} (starter, edit it for this project)`);
-for (const rel of chain.starters.kept) console.log(`install: kept ${rel} (the project's own)`);
-for (const rel of chain.removed) console.log(`install: removed ${rel} (no longer shipped)`);
-for (const w of chain.warnings) console.warn(`install: warning: ${w}`);
-if (chain.settings !== "unchanged") console.log(`install: ${chain.settings} the Stop hook in .claude/settings.json`);
 
-const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, chain: chain.files };
-fs.writeFileSync(path.join(target, "factory.lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
-console.log(`install: pinned ${sha.slice(0, 12)} in factory.lock.json`);
+// Everything the copy below may create, replace or delete. A path the lock names that
+// leaves the target is ignored here, as installChain ignores it.
+const inside = (rel: string) => !path.isAbsolute(rel) && !path.relative(target, path.resolve(target, rel)).split(path.sep).includes("..");
+const touched = [
+  ...refreshed, ...keepIfPresent, "factory/agents", SETTINGS, LOCK,
+  ...chainFiles(template).map((f) => f.to),
+  ...Object.keys(previousChain ?? {}).filter(inside),
+];
+
+try {
+  allOrNothing(target, touched, () => {
+    for (const rel of refreshed) {
+      const from = path.join(template, rel);
+      const to = path.join(target, rel);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.cpSync(from, to, { recursive: true, force: true });
+      console.log(`install: wrote ${rel}`);
+    }
+    for (const rel of keepIfPresent) {
+      const to = path.join(target, rel);
+      if (fs.existsSync(to)) {
+        console.log(`install: kept ${rel} (the project's own)`);
+        continue;
+      }
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(path.join(template, rel), to);
+      console.log(`install: wrote ${rel} (starter, edit it for this project)`);
+    }
+
+    // Agents are template-owned data: replace the directory (so a deleted agent cannot
+    // linger) and record a hash per file in the lock, so a local edit shows as drift.
+    const agents = installAgents(path.join(template, "factory/agents"), path.join(target, "factory/agents"));
+    console.log(`install: wrote factory/agents (${Object.keys(agents).length} file(s), hashed in the lock)`);
+
+    const chain = installChain(template, target, previousChain, remote);
+    console.log(`install: wrote the work chain (${Object.keys(chain.files).length} file(s), hashed in the lock)`);
+    for (const rel of chain.starters.written) console.log(`install: wrote ${rel} (starter, edit it for this project)`);
+    for (const rel of chain.starters.kept) console.log(`install: kept ${rel} (the project's own)`);
+    for (const rel of chain.removed) console.log(`install: removed ${rel} (no longer shipped)`);
+    for (const w of chain.warnings) console.warn(`install: warning: ${w}`);
+    if (chain.settings !== "unchanged") console.log(`install: ${chain.settings} the Stop hook in .claude/settings.json`);
+
+    const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, chain: chain.files };
+    fs.writeFileSync(path.join(target, LOCK), `${JSON.stringify(lock, null, 2)}\n`);
+    console.log(`install: pinned ${sha.slice(0, 12)} in factory.lock.json`);
+  });
+} catch (e) {
+  fail(`${(e as Error).message}. Nothing was changed, fix the cause and re-run.`);
+}
 console.log("install: next, add `zod` to the target's dependencies, `factory/jobs/` to its .gitignore, and run its Node on the .nvmrc major.");
 console.log('install: the chain also needs these package.json scripts: "verify": "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull"; list the verify steps in worktree.config.json.');
