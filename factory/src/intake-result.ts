@@ -89,6 +89,7 @@ export function recordIntake(
   root: string, issue: number, run: unknown, config: Config, now: Date,
 ): { recorded: true; decision: Decision } | { recorded: false; reason: string } {
   const job = readJob(root, jobId(issue));
+  if (job.stage !== "intake") return { recorded: false, reason: `the job is in ${job.stage}, not intake` };
   fs.writeFileSync(path.join(root, "factory/jobs", jobId(issue), RAW_RESULT_FILE), `${JSON.stringify(run, null, 2)}\n`);
   const accepted = acceptRun(run, config);
   if (!accepted.ok) return { recorded: false, reason: accepted.reason };
@@ -104,7 +105,7 @@ const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
  * The issue as the agent sees it: no `surface:*` label, so its surface reading is
  * independent of the human's, and only trusted human comments.
  */
-export function agentIssueFile(issue: IssueFacts): Omit<IssueFacts, "state" | "isPullRequest"> & { state: string; isPullRequest: boolean } {
+export function agentIssueFile(issue: IssueFacts): IssueFacts {
   return {
     ...issue,
     labels: issue.labels.filter((l) => !l.startsWith("surface:")),

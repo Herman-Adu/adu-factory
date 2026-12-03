@@ -138,6 +138,15 @@ describe("recordIntake", () => {
     assert.equal(refusal(readJob(root, "issue-31"), "needs-info", config), null);
   });
 
+  it("refuses a job that is not in intake", () => {
+    const { root, job } = setup();
+    createJob(root, newJob(32, "docs", now, "t"));
+    const r = recordIntake(root, 32, run(good()), config, now);
+    assert.equal(r.recorded, false);
+    assert.equal(readJob(root, "issue-32").verdicts.length, 0);
+    assert.equal(readJob(root, "issue-31").stage, job.stage);
+  });
+
   it("records nothing on a bad run, but still saves the raw result", () => {
     const { root, job } = setup();
     const r = recordIntake(root, 31, run(good(), { is_error: true }), config, now);
