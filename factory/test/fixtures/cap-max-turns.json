@@ -1,0 +1,12 @@
+{
+  "type": "result",
+  "subtype": "error_max_turns",
+  "is_error": true,
+  "terminal_reason": "max_turns",
+  "num_turns": 2,
+  "total_cost_usd": 0.066691,
+  "errors": [
+    "Reached maximum number of turns (1)"
+  ],
+  "stop_reason": "tool_use"
+}
