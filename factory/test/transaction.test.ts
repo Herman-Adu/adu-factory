@@ -120,6 +120,11 @@ describe("allOrNothing", () => {
     } finally {
       spy.mock.restore();
     }
-    assert.ok(fs.readdirSync(dir).some((f) => f.startsWith(".install-backup-")));
+    const kept = fs.readdirSync(dir).find((f) => f.startsWith(".install-backup-"));
+    assert.ok(kept);
+    // The numbered copies are mapped back to their paths, so recovery needs nothing else.
+    const manifest = JSON.parse(fs.readFileSync(at(kept, "manifest.json"), "utf8")) as Record<string, string>;
+    assert.deepEqual(manifest, { "0": "a.txt" });
+    assert.equal(fs.readFileSync(at(kept, "0"), "utf8"), "old");
   });
 });

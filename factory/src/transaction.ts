@@ -36,6 +36,12 @@ export function allOrNothing<T>(target: string, paths: string[], work: () => T):
         fs.cpSync(from, path.join(backup, String(i)), { recursive: true, verbatimSymlinks: true });
         existed.add(rel);
       });
+      // Which numbered copy is which path, so a kept backup can be restored by hand.
+      const manifest: Record<string, string> = {};
+      unique.forEach((rel, i) => {
+        if (existed.has(rel)) manifest[String(i)] = rel;
+      });
+      fs.writeFileSync(path.join(backup, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     } catch (e) {
       throw new SnapshotError(e);
     }
