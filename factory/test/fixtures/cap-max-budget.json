@@ -1,0 +1,44 @@
+{
+  "duration_api_ms": 0,
+  "stop_reason": "tool_use",
+  "total_cost_usd": 0.0555012,
+  "permission_denials": [],
+  "terminal_reason": "budget_exhausted",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": true,
+  "num_turns": 1,
+  "subtype": "error_max_budget_usd",
+  "errors": [
+    "Reached maximum budget ($0.001)"
+  ],
+  "type": "result",
+  "duration_ms": 2556,
+  "queued_turn_count": 0,
+  "result_index": 0
+}
