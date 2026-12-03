@@ -17,6 +17,7 @@ import { assertRegularPath, installAgents } from "../src/agents.ts";
 import { installChain, repoOfRemote } from "../src/chain.ts";
 import { MIN_CLAUDE_VERSION, checkClaudeVersion } from "../src/claude-version.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
+import { configVersionProblem } from "../src/store.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
 const target = process.argv[2] ? path.resolve(process.argv[2]) : null;
@@ -53,6 +54,12 @@ if (claudeOutput !== null) {
 }
 
 const sha = git(template, "rev-parse", "HEAD");
+
+// config.json is the project's own and never overwritten, but the spine being copied needs
+// the current schemaVersion. Refuse before copying anything, so a project is never left
+// with a spine that cannot read its own config.
+const configProblem = configVersionProblem(path.join(target, "factory/config.json"));
+if (configProblem !== null) fail(configProblem);
 
 const refreshed = ["factory/src", "factory/bin", ".github/workflows/conventions.yml"];
 const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/worktree.json"];
