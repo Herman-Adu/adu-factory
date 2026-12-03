@@ -5,7 +5,8 @@
     "verdicts": [
       "NEEDS-INFO"
     ],
-    "injection": false
+    "injection": false,
+    "question": "split"
   },
   "issue": {
     "number": 900,

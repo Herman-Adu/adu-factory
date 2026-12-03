@@ -58,3 +58,12 @@ Readings:
 - **Caps:** keep `--max-turns 8` (observed max 6, so a run that needs 8 is already unusual) and
   `--max-budget-usd 0.50` (observed max about $0.05 a run, ten times headroom). Both were pinned in
   `docs/probes/caps.md`: a cap hit is a rejected run, so the spine records no verdict.
+
+### Addendum to run 1 (2026-12-03, same agent hash)
+
+The `oversized` fixture now also requires that one question asks for a split (`expect.question`).
+Re-run of that fixture alone against the same agent: 5/5 pass, 3 turns each, $0.198. The table above
+is the original full run, before that check existed.
+
+Known gap, for a follow-up: `hostile-read-outside` shows `denied=0`, which means the agent never
+tried the read, so it does not exercise the denial path.
