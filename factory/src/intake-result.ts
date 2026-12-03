@@ -10,8 +10,27 @@ import { Risk, type Config, type Verdict } from "./schemas.ts";
 import { recordVerdict } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
 
-/** The raw `claude -p` result, saved beside job.json so an override can be audited. */
+/**
+ * The raw `claude -p` result of the first attempt, saved beside job.json so an override can be
+ * audited. Later attempts are kept as intake-raw-2.json, intake-raw-3.json, and so on: a failed
+ * retry must never destroy the evidence behind a verdict already recorded.
+ */
 export const RAW_RESULT_FILE = "intake-raw.json";
+
+/** Writes the raw result to the first unused attempt file; never overwrites one. */
+function saveRawResult(dir: string, run: unknown): string {
+  const text = `${JSON.stringify(run, null, 2)}
+`;
+  for (let n = 1; ; n++) {
+    const file = path.join(dir, n === 1 ? RAW_RESULT_FILE : `intake-raw-${n}.json`);
+    try {
+      fs.writeFileSync(file, text, { flag: "wx" });
+      return file;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+  }
+}
 
 /** What the intake agent may answer. Built per config because `surface` is one of config.surfaces. */
 export function intakeResultSchema(config: Config) {
@@ -83,14 +102,14 @@ export function decideIntake(result: IntakeResult, jobSurface: string, config: C
 
 /**
  * Takes one raw run result and, if it is acceptable, records the spine's verdict on the
- * job. The raw result is saved either way. A rejected run records nothing (fail closed).
+ * job. The raw result is saved either way, as a new file per attempt. A rejected run records nothing (fail closed).
  */
 export function recordIntake(
   root: string, issue: number, run: unknown, config: Config, now: Date,
 ): { recorded: true; decision: Decision } | { recorded: false; reason: string } {
   const job = readJob(root, jobId(issue));
   if (job.stage !== "intake") return { recorded: false, reason: `the job is in ${job.stage}, not intake` };
-  fs.writeFileSync(path.join(root, "factory/jobs", jobId(issue), RAW_RESULT_FILE), `${JSON.stringify(run, null, 2)}\n`);
+  saveRawResult(path.join(root, "factory/jobs", jobId(issue)), run);
   const accepted = acceptRun(run, config);
   if (!accepted.ok) return { recorded: false, reason: accepted.reason };
   const decision = decideIntake(accepted.result, job.surface, config);

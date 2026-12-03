@@ -154,6 +154,16 @@ describe("recordIntake", () => {
     assert.deepEqual(readJob(root, "issue-31"), job);
     assert.ok(rawOf(root).includes("is_error"));
   });
+
+  it("a later failed attempt does not overwrite the raw result behind a recorded verdict", () => {
+    const { root } = setup();
+    const first = run(good({ injection_suspected: true }));
+    recordIntake(root, 31, first, config, now);
+    recordIntake(root, 31, run(good(), { subtype: "error_max_turns" }), config, now);
+    const dir = path.join(root, "factory/jobs/issue-31");
+    assert.deepEqual(JSON.parse(rawOf(root)), first);
+    assert.ok(fs.readFileSync(path.join(dir, "intake-raw-2.json"), "utf8").includes("error_max_turns"));
+  });
 });
 
 describe("agent input", () => {
