@@ -16,16 +16,28 @@ export function allOrNothing<T>(target: string, paths: string[], work: () => T):
   const backup = fs.mkdtempSync(path.join(target, ".install-backup-"));
   const unique = [...new Set(paths)];
   const existed = new Set<string>();
+  // Directories that are absent now, so only those are pruned on rollback.
+  const absentDirs = new Set<string>();
   let keepBackup = false;
   try {
-    unique.forEach((rel, i) => {
-      const from = path.join(target, rel);
-      if (fs.lstatSync(from, { throwIfNoEntry: false }) === undefined) return;
-      fs.cpSync(from, path.join(backup, String(i)), { recursive: true, verbatimSymlinks: true });
-      existed.add(rel);
-    });
+    // Snapshot first. A failure here has changed nothing in the target, so it must not
+    // roll back: originals whose backup is incomplete would be deleted without a copy.
+    try {
+      unique.forEach((rel, i) => {
+        const from = path.join(target, rel);
+        if (fs.lstatSync(from, { throwIfNoEntry: false }) === undefined) {
+          for (let up = path.dirname(from); up !== target && fs.lstatSync(up, { throwIfNoEntry: false }) === undefined; up = path.dirname(up)) absentDirs.add(up);
+          return;
+        }
+        fs.cpSync(from, path.join(backup, String(i)), { recursive: true, verbatimSymlinks: true });
+        existed.add(rel);
+      });
+    } catch (e) {
+      throw new SnapshotError(e);
+    }
     return work();
   } catch (e) {
+    if (e instanceof SnapshotError) throw e.cause;
     const failed: string[] = [];
     unique.forEach((rel, i) => {
       const at = path.join(target, rel);
@@ -34,14 +46,20 @@ export function allOrNothing<T>(target: string, paths: string[], work: () => T):
         if (existed.has(rel)) {
           fs.mkdirSync(path.dirname(at), { recursive: true });
           fs.cpSync(path.join(backup, String(i)), at, { recursive: true, verbatimSymlinks: true });
-        } else {
-          // Directories the install created for it go too, once empty.
-          for (let up = path.dirname(at); up !== target && fs.readdirSync(up).length === 0; up = path.dirname(up)) fs.rmdirSync(up);
         }
       } catch {
         failed.push(rel);
       }
     });
+    // Directories the install created go too, deepest first, once empty. Ones that
+    // existed before, or are already gone, are not touched.
+    for (const dir of [...absentDirs].sort((x, y) => y.length - x.length)) {
+      try {
+        if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") failed.push(path.relative(target, dir));
+      }
+    }
     if (failed.length > 0) {
       // Keep the backup: it is the only copy of what the project had.
       keepBackup = true;
@@ -50,5 +68,13 @@ export function allOrNothing<T>(target: string, paths: string[], work: () => T):
     throw e;
   } finally {
     if (!keepBackup) fs.rmSync(backup, { recursive: true, force: true });
+  }
+}
+
+class SnapshotError extends Error {
+  override cause: unknown;
+  constructor(cause: unknown) {
+    super("snapshot failed");
+    this.cause = cause;
   }
 }

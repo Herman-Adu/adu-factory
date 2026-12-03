@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import { allOrNothing } from "../src/transaction.ts";
 
@@ -39,5 +39,36 @@ describe("allOrNothing", () => {
     assert.ok(!fs.existsSync(at("fresh/new.txt")));
     assert.equal(fs.readFileSync(at("factory.lock.json"), "utf8"), "old lock");
     assert.deepEqual(fs.readdirSync(dir).sort(), ["factory.lock.json", "src"]);
+  });
+
+  it("leaves the target alone when the snapshot itself fails", () => {
+    fs.writeFileSync(at("a.txt"), "old");
+    fs.writeFileSync(at("lock.json"), "old lock");
+    // The second backup copy fails, as a locked file or a full disk would.
+    const real = fs.cpSync;
+    let calls = 0;
+    const spy = mock.method(fs, "cpSync", (...args: Parameters<typeof fs.cpSync>) => {
+      if (++calls === 2) throw new Error("locked");
+      return real(...args);
+    });
+    try {
+      assert.throws(() => allOrNothing(dir, ["a.txt", "lock.json"], () => assert.fail("work must not run")), /locked/);
+    } finally {
+      spy.mock.restore();
+    }
+    assert.equal(fs.readFileSync(at("a.txt"), "utf8"), "old");
+    assert.equal(fs.readFileSync(at("lock.json"), "utf8"), "old lock");
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["a.txt", "lock.json"]);
+  });
+
+  it("keeps a directory that was already there, and prunes only the ones it created", () => {
+    fs.mkdirSync(at("keep"));
+    assert.throws(() => allOrNothing(dir, ["keep/a.txt", "keep/b.txt", "made/x/y.txt", "made/x/z.txt"], () => {
+      fs.mkdirSync(at("made/x"), { recursive: true });
+      fs.writeFileSync(at("keep/a.txt"), "1");
+      fs.writeFileSync(at("made/x/y.txt"), "1");
+      throw new Error("boom");
+    }), /boom/);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["keep"]);
   });
 });
