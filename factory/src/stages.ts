@@ -167,3 +167,24 @@ export function recordGate(job: Job, gate: GateResult, now: Date): Job {
   }
   return { ...job, gate, timings: { ...job.timings, updatedAt: now.toISOString() } };
 }
+
+/**
+ * The human-only way back from `rejected`. Deliberately not an edge in EDGES:
+ * `rejected` stays terminal for the stage machine, and only bin/job's `reopen`
+ * calls this. History and every earlier verdict are kept; the next intake
+ * verdict supersedes the old one (`verdictOf` returns the latest).
+ */
+export function reopen(job: Job, reason: string, by: string, now: Date): Job {
+  if (job.stage !== "rejected") {
+    throw new IllegalMove(job.stage, "intake", `only a rejected job can be reopened, this one is ${job.stage}`);
+  }
+  if (reason.trim() === "") throw new IllegalMove(job.stage, "intake", "a reason is required");
+  if (by.trim() === "") throw new IllegalMove(job.stage, "intake", "who is reopening it (by) is required");
+  const at = now.toISOString();
+  return {
+    ...job,
+    stage: "intake",
+    history: [...job.history, { stage: "intake", at, by, reason }],
+    timings: { ...job.timings, updatedAt: at, finishedAt: null },
+  };
+}

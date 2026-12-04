@@ -47,7 +47,7 @@ export const JobSchema = z.object({
   // Allowed values are the project's, set in config.json, so this stays a slug here.
   surface: z.string().regex(/^[a-z][a-z-]*$/),
   risk: Risk.nullable(),
-  history: z.array(z.object({ stage: Stage, at: Iso, by: z.string() })).min(1),
+  history: z.array(z.object({ stage: Stage, at: Iso, by: z.string(), reason: z.string().optional() })).min(1),
   gate: GateResult.nullable(),
   verdicts: z.array(
     z.object({ agent: z.string(), round: z.number().int().min(1), verdict: Verdict, at: Iso }),
