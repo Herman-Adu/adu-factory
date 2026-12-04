@@ -27,6 +27,10 @@ export const REVIEW_RUN = "Running Copilot Code Review";
 const watchesReview = (turn) =>
   turn.some((e) => blocks(e).some((b) => b.type === "tool_use" && b.name === "Monitor" && JSON.stringify(b.input ?? {}).includes(REVIEW_RUN)));
 
+// A Bash call that pushes. make-pr aborts before this (on main, a rejected push), so no PR exists to watch.
+const pushed = (turn) =>
+  turn.some((e) => blocks(e).some((b) => b.type === "tool_use" && b.name === "Bash" && /\bgit\b[^\n]*\bpush\b/.test(String(b.input?.command ?? ""))));
+
 const stationOf = (s) => STATIONS.find((n) => s === n || s.endsWith(`:${n}`));
 
 /**
@@ -57,7 +61,8 @@ export function decide(transcript, { stopHookActive = false } = {}) {
   if (ran.size === 0) return { block: false };
 
   // make-pr opens the PR and must leave the Copilot review being watched (SKILL.md step 5).
-  if (ran.has("make-pr") && !watchesReview(turn)) {
+  // A turn that aborted before pushing has no review to watch; it still owes the rung block below.
+  if (ran.has("make-pr") && pushed(turn) && !watchesReview(turn)) {
     return {
       block: true,
       reason: `make-pr ran this turn but no review watch was started. Start the Monitor tool on the "${REVIEW_RUN}" run for the pushed head SHA (SKILL.md step 5), then write the report.`,

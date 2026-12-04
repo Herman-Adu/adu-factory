@@ -9,6 +9,7 @@ const skill = (name) => line({ type: "assistant", message: { role: "assistant", 
 const toolResult = () => line({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } });
 const monitor = (command) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Monitor", input: { command } }] } });
 const watch = () => monitor("gh api -X GET repos/o/r/actions/runs # Running Copilot Code Review");
+const push = () => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "git push -u origin HEAD" } }] } });
 const cmd = (n) => user(`<command-message>${n}</command-message>\n<command-name>/${n}</command-name>`);
 const t = (...ls) => ls.join("\n");
 
@@ -23,14 +24,21 @@ describe("decide", () => {
     expect(decide(t(cmd("make-pr"), watch(), asst("done\n\nRungs for Issue 84   ← next: verify"))).block).toBe(false);
   });
 
-  it("blocks a make-pr turn that never started the review watch", () => {
-    const v = decide(t(cmd("make-pr"), asst("done\n\nRungs for Issue 84   ← next: verify")));
+  it("blocks a make-pr turn that pushed but never started the review watch", () => {
+    const v = decide(t(cmd("make-pr"), push(), asst("done\n\nRungs for Issue 84   ← next: verify")));
     expect(v.block).toBe(true);
     expect(v.reason).toMatch(/review watch/);
   });
 
   it("does not count a Monitor on something else as the review watch", () => {
-    expect(decide(t(cmd("make-pr"), monitor("tail -f build.log"), asst("Rungs for Issue 84"))).block).toBe(true);
+    expect(decide(t(cmd("make-pr"), push(), monitor("tail -f build.log"), asst("Rungs for Issue 84"))).block).toBe(true);
+  });
+
+  it("exempts a make-pr turn that aborted before pushing, but still wants the rung block", () => {
+    expect(decide(t(cmd("make-pr"), asst("switch to a feature branch\n\nRungs for Issue 84"))).block).toBe(false);
+    const v = decide(t(cmd("make-pr"), asst("switch to a feature branch")));
+    expect(v.block).toBe(true);
+    expect(v.reason).toMatch(/rungs <issue>/);
   });
 
   it("does not require the watch from other stations", () => {

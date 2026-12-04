@@ -70,14 +70,23 @@ Start a background watch on the `Running Copilot Code Review` workflow run for
 the pushed head SHA, with the Monitor tool, before you write the report. Poll
 `gh api -X GET repos/{owner}/{repo}/actions/runs -f head_sha=<sha>` (`-X GET`
 matters: `-f` alone makes it a POST) until that run is `completed`, then count
-the unresolved review threads. The Stop hook refuses a `make-pr` turn with no
-such watch.
+the unresolved review threads. The Stop hook refuses a `make-pr` turn that
+pushed but started no such watch (an abort before the push, such as on `main`,
+has nothing to watch).
 
-When the watch reports, tell the user one of two things, and nothing else is
+A `completed` run is not a clean review: a failed or cancelled run is also
+`completed`. Check the run's `conclusion` is `success` and that
+`gh api repos/{owner}/{repo}/pulls/<pr>/reviews` holds a non-dismissed Copilot
+review whose `commit_id` is the pushed SHA.
+
+When the watch reports, tell the user one of three things, and nothing else is
 the end of this station:
 
 - `N unresolved threads: run /resolve-review-suggestions <pr> in <worktree path>`
-- `Review clean, no conversations to resolve: verify can run`
+- `Review clean, no conversations to resolve: verify can run`: only with a
+  `success` conclusion, a submitted review for the pushed SHA, and zero threads
+- `Review run failed (<conclusion>)` or `No Copilot review submitted for <sha>`:
+  never report these as clean
 
 ## 6. Report
 
