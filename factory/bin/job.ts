@@ -181,7 +181,7 @@ function main(argv: string[]): number {
       const n = issueArg(args[0]);
       const reason = flag(args, "reason");
       const by = flag(args, "by");
-      if (!reason || !by) throw new Usage('reopen needs --reason "<text>" and --by <name>');
+      if (!reason || !by || reason.startsWith("--") || by.startsWith("--")) throw new Usage('reopen needs --reason "<text>" and --by <name>');
       const job = reopen(readJob(root, jobId(n)), reason, by, now);
       writeJob(root, job);
       console.log(`${jobId(n)}: reopened to ${job.stage} by ${by}`);
