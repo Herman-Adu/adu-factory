@@ -74,6 +74,11 @@ export function closeIssue(repo: string, n: number, cwd?: string): void {
   api(["-X", "PATCH", `repos/${repo}/issues/${n}`, "-f", "state=closed", "-f", "state_reason=completed"], cwd);
 }
 
+/** Create-only: there is no edit and no delete here, so a posted comment is never rewritten. */
+export function postComment(repo: string, n: number, body: string, cwd?: string): void {
+  api(["-X", "POST", `repos/${repo}/issues/${n}/comments`, "-f", `body=${body}`], cwd);
+}
+
 export function repoOf(cwd?: string): string {
   const r = api(["repos/{owner}/{repo}"], cwd) as Raw;
   return String(r["full_name"]);
