@@ -52,7 +52,7 @@ export type Posted = { posted: true } | { posted: false; why: string };
 /**
  * Posts the comment for a verdict that is already on the job, at most once. The marker is
  * claimed (exclusive create) before the post and kept if the post fails: a retry never
- * double-posts, and a human deletes the marker named in the error to try again.
+ * double-posts, and a human deletes the marker named in the error, then runs `job intake-post`, to try again.
  */
 export function postIntakeComment(
   root: string, issue: number, verdictIndex: number, decision: Decision, result: IntakeResult,
@@ -70,7 +70,7 @@ export function postIntakeComment(
   try {
     post(body);
   } catch (e) {
-    throw new Error(`the intake comment was not confirmed posted; delete ${marker} to retry: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`the intake comment was not confirmed posted; delete ${marker}, then run "job intake-post ${issue}" to retry: ${e instanceof Error ? e.message : String(e)}`);
   }
   return { posted: true };
 }

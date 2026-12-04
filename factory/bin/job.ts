@@ -6,6 +6,7 @@
 //   node factory/bin/job.ts list
 //   node factory/bin/job.ts verdict <issue> <agent> <VERDICT> [--risk low|medium|high]
 //   node factory/bin/job.ts intake-record <issue> <run.json>   the intake agent's `claude -p` result: the spine decides
+//   node factory/bin/job.ts intake-post <issue>     post again the comment for the recorded verdict (no agent, no stage change)
 //   node factory/bin/job.ts intake-run <issue>      launch the intake agent, record its verdict, move the job, comment
 //   node factory/bin/job.ts stub <issue> <agent>         canned verdict (Phase 1)
 //   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n]
@@ -22,7 +23,7 @@ import { classifyBlockers, isUnblocked } from "../src/frontier.ts";
 import * as gh from "../src/github.ts";
 import { checkIntake, surfaceOf } from "../src/intake.ts";
 import { postIntakeComment } from "../src/intake-comment.ts";
-import { runIntake } from "../src/intake-run.ts";
+import { postRecordedIntake, runIntake } from "../src/intake-run.ts";
 import { recordIntake } from "../src/intake-result.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
@@ -136,6 +137,13 @@ function main(argv: string[]): number {
       return 0;
     }
 
+    case "intake-post": {
+      const n = issueArg(args[0]);
+      const c = postRecordedIntake(root, n, config, (body) => gh.postComment(gh.repoOf(root), n, body, root), now);
+      console.log(c.posted ? `commented on #${n}` : `no comment: ${c.why}`);
+      return c.posted ? 0 : 3;
+    }
+
     case "show":
       console.log(JSON.stringify(readJob(root, jobId(issueArg(args[0]))), null, 2));
       return 0;
@@ -222,7 +230,7 @@ function main(argv: string[]): number {
     }
 
     default:
-      throw new Usage("usage: init | intake | intake-record | intake-run | show | list | verdict | stub | advance | reviewers | resume | reopen | reconcile");
+      throw new Usage("usage: init | intake | intake-record | intake-run | intake-post | show | list | verdict | stub | advance | reviewers | resume | reopen | reconcile");
   }
 }
 

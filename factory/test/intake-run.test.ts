@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { runIntake, type IntakeRunDeps } from "../src/intake-run.ts";
+import { postRecordedIntake, runIntake, type IntakeRunDeps } from "../src/intake-run.ts";
 import type { IssueFacts } from "../src/intake.ts";
 import { ConfigSchema } from "../src/schemas.ts";
 import { reopen, transition } from "../src/stages.ts";
@@ -91,5 +91,56 @@ describe("runIntake", () => {
     assert.equal(readJob(root, "issue-7").stage, "rejected");
     writeJob(root, reopen(readJob(root, "issue-7"), "mistake", "herman", now));
     assert.equal(readJob(root, "issue-7").stage, "intake");
+  });
+  it("a second run while one holds the job is refused, and the lock is released afterwards", () => {
+    const root = setup(); const posts: string[] = [];
+    let inner: ReturnType<typeof runIntake> | undefined;
+    const d = deps(out(answer()), posts);
+    const run = d.runClaude;
+    d.runClaude = (a, p) => { inner = runIntake(root, issue, null, config, deps(out(answer({ verdict: "REJECT", reason: "no" })), posts), now); return run(a, p); };
+    assert.ok(runIntake(root, issue, null, config, d, now).ok);
+    assert.ok(inner && !inner.ok && /holds/.test(inner.reason));
+    assert.equal(readJob(root, "issue-7").stage, "build");
+    assert.ok(!fs.existsSync(path.join(root, "factory/jobs/issue-7/intake.lock")));
+  });
+  it("a result for an older round is not recorded when the job was rejected and reopened meanwhile", () => {
+    const root = setup(); const posts: string[] = [];
+    const d = deps(out(answer()), posts);
+    const run = d.runClaude;
+    d.runClaude = (a, p) => {
+      const j = readJob(root, "issue-7");
+      writeJob(root, reopen({ ...transition({ ...j, verdicts: [{ agent: "intake", round: j.round, verdict: "REJECT", at: now.toISOString() }] }, "rejected", config, "t", now) }, "mistake", "herman", now));
+      return run(a, p);
+    };
+    const r = runIntake(root, issue, null, config, d, now);
+    assert.equal(r.ok, false);
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "intake");
+    assert.equal(job.verdicts.length, 1);
+    assert.deepEqual(posts, []);
+  });
+  it("verdict and stage land in one write", () => {
+    const root = setup();
+    runIntake(root, issue, null, config, deps(out(answer({ verdict: "REJECT", reason: "Out of scope." }))), now);
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "rejected");
+    assert.equal(job.verdicts.length, 1);
+  });
+  it("a failed post can be retried post-only on a rejected job, without the agent or a stage change", () => {
+    const root = setup();
+    const d = deps(out(answer({ verdict: "REJECT", reason: "Out of scope." })));
+    d.postComment = () => { throw new Error("boom"); };
+    assert.throws(() => runIntake(root, issue, null, config, d, now), /intake-post/);
+    assert.equal(readJob(root, "issue-7").stage, "rejected");
+    const bodies: string[] = [];
+    assert.equal(postRecordedIntake(root, 7, config, (b) => bodies.push(b), now).posted, false); // marker still claimed
+    fs.rmSync(path.join(root, "factory/jobs/issue-7/intake-comment-1.json"));
+    assert.equal(postRecordedIntake(root, 7, config, (b) => bodies.push(b), now).posted, true);
+    assert.match(bodies[0] as string, /rejected/);
+    assert.equal(readJob(root, "issue-7").stage, "rejected");
+  });
+  it("post-only retry refuses a job with no recorded verdict", () => {
+    const root = setup();
+    assert.equal(postRecordedIntake(root, 7, config, () => assert.fail("posted"), now).posted, false);
   });
 });
