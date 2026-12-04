@@ -59,9 +59,10 @@ export function readJob(root: string, id: string): Job {
   return JobSchema.parse(migrateJob(readJson(file)));
 }
 
-/** Version 2 -> 3 only added an optional field, so lifting a v2 job is just the version number. */
+/** Versions 2 -> 3 -> 4 only added optional fields, so lifting an old job is just the version number. */
 export function migrateJob(raw: unknown): unknown {
-  if (raw !== null && typeof raw === "object" && (raw as { schemaVersion?: unknown }).schemaVersion === 2) {
+  const v = raw !== null && typeof raw === "object" ? (raw as { schemaVersion?: unknown }).schemaVersion : undefined;
+  if (raw !== null && typeof raw === "object" && (v === 2 || v === 3)) {
     return { ...raw, schemaVersion: JOB_SCHEMA_VERSION };
   }
   return raw;

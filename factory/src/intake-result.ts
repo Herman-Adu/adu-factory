@@ -6,7 +6,7 @@ import path from "node:path";
 import { z } from "zod";
 
 import type { IssueFacts } from "./intake.ts";
-import { Risk, type Config, type Verdict } from "./schemas.ts";
+import { Risk, type Config, type Job, type Verdict } from "./schemas.ts";
 import { recordVerdict } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
 
@@ -100,22 +100,73 @@ export function decideIntake(result: IntakeResult, jobSurface: string, config: C
   return { verdict: result.verdict, risk, overrides };
 }
 
+/** What a caller saw when it launched the agent. A result is only accepted for that same job state. */
+export interface LaunchState { round: number; verdicts: number }
+
+export const launchStateOf = (job: Job): LaunchState => ({ round: job.round, verdicts: job.verdicts.length });
+
+export interface RecordOptions {
+  /** Refuse the result unless the job is still in the state the agent was launched against. */
+  expect?: LaunchState;
+  /** Applied to the job with the verdict recorded, before the one write, so verdict and stage land together. */
+  move?: (recorded: Job, decision: Decision) => Job;
+}
+
 /**
  * Takes one raw run result and, if it is acceptable, records the spine's verdict on the
  * job. The raw result is saved either way, as a new file per attempt. A rejected run records nothing (fail closed).
  */
 export function recordIntake(
-  root: string, issue: number, run: unknown, config: Config, now: Date,
-): { recorded: true; decision: Decision; result: IntakeResult; verdictIndex: number } | { recorded: false; reason: string } {
+  root: string, issue: number, run: unknown, config: Config, now: Date, opts: RecordOptions = {},
+): { recorded: true; decision: Decision; result: IntakeResult; verdictIndex: number; job: Job } | { recorded: false; reason: string } {
   const job = readJob(root, jobId(issue));
   if (job.stage !== "intake") return { recorded: false, reason: `the job is in ${job.stage}, not intake` };
-  saveRawResult(path.join(root, "factory/jobs", jobId(issue)), run);
+  const rawFile = path.basename(saveRawResult(path.join(root, "factory/jobs", jobId(issue)), run));
+  if (opts.expect && (job.round !== opts.expect.round || job.verdicts.length !== opts.expect.verdicts)) {
+    return { recorded: false, reason: "the job changed while the agent ran (another intake run or a reopen); this result is for an older round and was not recorded" };
+  }
   const accepted = acceptRun(run, config);
   if (!accepted.ok) return { recorded: false, reason: accepted.reason };
   const decision = decideIntake(accepted.result, job.surface, config);
-  const recorded = recordVerdict(job, "intake", decision.verdict, now, decision.risk);
-  writeJob(root, recorded);
-  return { recorded: true, decision, result: accepted.result, verdictIndex: recorded.verdicts.length };
+  const cost = (run as Record<string, unknown>)["total_cost_usd"]; // an accepted run is an object
+  const costUsd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
+  const recorded = recordVerdict(job, "intake", decision.verdict, now, decision.risk, costUsd);
+  // The verdict points at the exact raw file it came from, so a retry never guesses by recency.
+  const withRaw: Job = { ...recorded, verdicts: recorded.verdicts.map((v, i, all) => (i === all.length - 1 ? { ...v, raw: rawFile } : v)) };
+  const final = opts.move ? opts.move(withRaw, decision) : withRaw;
+  writeJob(root, final);
+  return { recorded: true, decision, result: accepted.result, verdictIndex: recorded.verdicts.length, job: final };
+}
+
+/**
+ * The agent's result behind the job's latest recorded intake verdict, re-read from the saved raw
+ * files (newest first) so a comment can be posted again without running the agent. Null with a
+ * reason when there is nothing consistent to post.
+ */
+export function recordedIntake(
+  root: string, issue: number, config: Config,
+): { ok: true; decision: Decision; result: IntakeResult; verdictIndex: number } | { ok: false; reason: string } {
+  const job = readJob(root, jobId(issue));
+  const at = job.verdicts.map((v) => v.agent).lastIndexOf("intake");
+  if (at < 0) return { ok: false, reason: "the job has no recorded intake verdict" };
+  const dir = path.join(root, "factory/jobs", jobId(issue));
+  const pinned = job.verdicts[at]?.raw;
+  const attempts = pinned !== undefined ? [{ file: path.basename(pinned), n: 0 }] : fs.readdirSync(dir)
+    .map((f) => /^intake-raw(?:-(\d+))?\.json$/.exec(f))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => ({ file: m[0], n: m[1] === undefined ? 1 : Number(m[1]) }))
+    .sort((a, b) => b.n - a.n);
+  for (const { file } of attempts) {
+    let raw: unknown;
+    try { raw = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")); } catch { continue; }
+    const accepted = acceptRun(raw, config);
+    if (!accepted.ok) continue;
+    const decision = decideIntake(accepted.result, job.surface, config);
+    if (decision.verdict !== job.verdicts[at]?.verdict) return { ok: false, reason: `${file} gives ${decision.verdict}, but the job recorded ${job.verdicts[at]?.verdict}` };
+    return { ok: true, decision, result: accepted.result, verdictIndex: at + 1 };
+  }
+  if (pinned !== undefined) return { ok: false, reason: `the raw result ${pinned} behind the recorded verdict is missing or no longer valid` };
+  return { ok: false, reason: "no saved raw result for the recorded verdict is readable" };
 }
 
 /**

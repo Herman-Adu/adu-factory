@@ -151,12 +151,12 @@ export function transition(job: Job, to: Stage, config: Config, by: string, now:
   };
 }
 
-export function recordVerdict(job: Job, agent: string, verdict: Verdict, now: Date, risk?: Risk): Job {
+export function recordVerdict(job: Job, agent: string, verdict: Verdict, now: Date, risk?: Risk, costUsd?: number): Job {
   const at = now.toISOString();
   return {
     ...job,
     risk: risk ?? job.risk,
-    verdicts: [...job.verdicts, { agent, round: job.round, verdict, at }],
+    verdicts: [...job.verdicts, { agent, round: job.round, verdict, at, ...(costUsd === undefined ? {} : { costUsd }) }],
     timings: { ...job.timings, updatedAt: at },
   };
 }

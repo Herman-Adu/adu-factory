@@ -36,10 +36,11 @@ export const GateResult = z.object({
 });
 export type GateResult = z.infer<typeof GateResult>;
 
-export const JOB_SCHEMA_VERSION = 3;
+export const JOB_SCHEMA_VERSION = 4;
 
 export const JobSchema = z.object({
-  // 3: history entries may carry a `reason` (job reopen). readJob lifts version 2 files.
+  // 3: history entries may carry a `reason` (job reopen). 4: verdict entries may carry `costUsd`, and intake ones `raw` (the saved raw-result file behind them).
+  // readJob lifts version 2 and 3 files.
   schemaVersion: z.literal(JOB_SCHEMA_VERSION),
   issue: z.number().int().min(1),
   stage: Stage,
@@ -53,7 +54,7 @@ export const JobSchema = z.object({
   history: z.array(z.object({ stage: Stage, at: Iso, by: z.string(), reason: z.string().optional() })).min(1),
   gate: GateResult.nullable(),
   verdicts: z.array(
-    z.object({ agent: z.string(), round: z.number().int().min(1), verdict: Verdict, at: Iso }),
+    z.object({ agent: z.string(), round: z.number().int().min(1), verdict: Verdict, at: Iso, costUsd: z.number().min(0).optional(), raw: z.string().optional() }),
   ),
   pr: z.number().int().min(1).nullable(),
   timings: z.object({ startedAt: Iso, updatedAt: Iso, finishedAt: Iso.nullable() }),
