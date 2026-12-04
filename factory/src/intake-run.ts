@@ -35,9 +35,6 @@ export function runIntake(
   root: string, issue: IssueFacts, parentBody: string | null, config: Config, deps: IntakeRunDeps, now: Date,
 ): IntakeRunResult {
   const n = issue.number;
-  const job = readJob(root, jobId(n));
-  if (job.stage !== "intake") return { ok: false, reason: `the job is in ${job.stage}, not intake` };
-  const launched = launchStateOf(job);
   const agent = loadAgents(path.join(root, "factory/agents")).find((a) => a.name === "intake");
   if (!agent) return { ok: false, reason: "no intake agent in factory/agents" };
 
@@ -53,6 +50,11 @@ export function runIntake(
   }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "intake-run-"));
   try {
+    // Read the job only now, under the lock: another run may have finished while we waited, and a
+    // snapshot taken earlier would be written back over its verdict, cost and history.
+    const job = readJob(root, jobId(n));
+    if (job.stage !== "intake") return { ok: false, reason: `the job is in ${job.stage}, not intake` };
+    const launched = launchStateOf(job);
     // The label may have been corrected since the job was created (that is what a mismatch asks
     // for), so the comparison, risk floors and reviewer routing use the ticket's current surface.
     const labelled = issue.labels.filter((l) => l.startsWith("surface:"));
