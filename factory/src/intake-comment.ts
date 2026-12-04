@@ -9,6 +9,9 @@ import { jobId } from "./store.ts";
 /** Marks the comment as the factory's, so a human can tell it from the author's own text. */
 const HEADER = "**adu-factory intake**";
 
+/** Posted instead of the model's reason when the agent flagged the ticket as an injection attempt. */
+const INJECTION_REJECTION = "The ticket was rejected by an automated check. Please review it and open a new ticket if it still applies.";
+
 /**
  * One line of model text made inert: links dropped (GitHub autolinks bare URLs), `@` and `#N`
  * removed (mentions and cross-references notify and link), markdown punctuation escaped.
@@ -37,6 +40,9 @@ export function intakeComment(decision: Decision, result: IntakeResult): string 
     return `${HEADER}: this ticket needs more information before work can start.\n\n${body}\n\nReply on this issue, and intake will run again.`;
   }
   if (decision.verdict === "REJECT") {
+    // The reason is attacker-influenced prose when injection is suspected: constant text only
+    // (docs/factory/DESIGN.md); the model's reason stays in the saved raw result.
+    if (result.injection_suspected) return `${HEADER}: this ticket was rejected.\n\n> ${INJECTION_REJECTION}`;
     const reason = defang(result.reason) || "The ticket cannot be taken as written. Please review it and open a new one if it still applies.";
     return `${HEADER}: this ticket was rejected.\n\n> ${reason}`;
   }
