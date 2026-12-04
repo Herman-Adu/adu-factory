@@ -6,6 +6,7 @@
 //   node factory/bin/job.ts list
 //   node factory/bin/job.ts verdict <issue> <agent> <VERDICT> [--risk low|medium|high]
 //   node factory/bin/job.ts intake-record <issue> <run.json>   the intake agent's `claude -p` result: the spine decides
+//   node factory/bin/job.ts intake-run <issue>      launch the intake agent, record its verdict, move the job, comment
 //   node factory/bin/job.ts stub <issue> <agent>         canned verdict (Phase 1)
 //   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n]
 //   node factory/bin/job.ts reviewers <issue>            the routed reviewers
@@ -14,12 +15,14 @@
 //   node factory/bin/job.ts reconcile <issue>            human merged the PR: close the issue
 //
 // Exit codes: 0 ok, 1 error, 2 usage, 3 refused (illegal move / blocked ticket).
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 
 import { classifyBlockers, isUnblocked } from "../src/frontier.ts";
 import * as gh from "../src/github.ts";
 import { checkIntake, surfaceOf } from "../src/intake.ts";
 import { postIntakeComment } from "../src/intake-comment.ts";
+import { runIntake } from "../src/intake-run.ts";
 import { recordIntake } from "../src/intake-result.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
@@ -104,6 +107,32 @@ function main(argv: string[]): number {
       // After the verdict is on the job, never before: a failed post cannot lose the verdict.
       const c = postIntakeComment(root, n, r.verdictIndex, r.decision, r.result, (body) => gh.postComment(gh.repoOf(root), n, body, root), now);
       console.log(c.posted ? `commented on #${n}` : `no comment: ${c.why}`);
+      return 0;
+    }
+
+    case "intake-run": {
+      const n = issueArg(args[0]);
+      const repo = gh.repoOf(root);
+      const issue = gh.getIssue(repo, n, root);
+      const parentBody = issue.parentIssueUrl === null ? null : gh.getParentBody(issue.parentIssueUrl, root);
+      const r = runIntake(root, issue, parentBody, config, {
+        readVersion: () => {
+          const p = spawnSync("claude", ["--version"], { encoding: "utf8" });
+          return p.error || p.status !== 0 ? null : p.stdout;
+        },
+        runClaude: (cargs, prompt) => {
+          const p = spawnSync("claude", cargs, { cwd: root, input: prompt, encoding: "utf8", timeout: 300_000 });
+          return p.error ? null : p.stdout;
+        },
+        postComment: (body) => gh.postComment(repo, n, body, root),
+      }, now);
+      if (!r.ok) {
+        console.error(`intake run refused, nothing recorded: ${r.reason}`);
+        return 3;
+      }
+      for (const o of r.decision.overrides) console.log(`override: ${o}`);
+      console.log(`intake: ${r.decision.verdict} (risk ${r.decision.risk}), ${jobId(n)} is now ${r.stage}`);
+      console.log(r.commented ? `commented on #${n}` : `no comment: ${r.why}`);
       return 0;
     }
 
@@ -193,7 +222,7 @@ function main(argv: string[]): number {
     }
 
     default:
-      throw new Usage("usage: init | intake | intake-record | show | list | verdict | stub | advance | reviewers | resume | reopen | reconcile");
+      throw new Usage("usage: init | intake | intake-record | intake-run | show | list | verdict | stub | advance | reviewers | resume | reopen | reconcile");
   }
 }
 

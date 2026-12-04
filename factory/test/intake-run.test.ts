@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+import { runIntake, type IntakeRunDeps } from "../src/intake-run.ts";
+import type { IssueFacts } from "../src/intake.ts";
+import { ConfigSchema } from "../src/schemas.ts";
+import { reopen, transition } from "../src/stages.ts";
+import { createJob, newJob, readJob, writeJob } from "../src/store.ts";
+
+const factoryDir = path.resolve(import.meta.dirname, "..");
+const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
+const now = new Date("2026-12-04T00:00:00Z");
+const issue: IssueFacts = { number: 7, state: "open", isPullRequest: false, labels: [], body: "do a thing", parentIssueUrl: null, comments: [] };
+const surface = config.surfaces[0] as string;
+
+function setup(): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "intake-run-test-"));
+  fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
+  createJob(root, transition(newJob(7, surface, now, "t"), "intake", config, "t", now));
+  return root;
+}
+
+const out = (so: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.0123, structured_output: so, ...extra });
+const answer = (over: Record<string, unknown> = {}) => ({ verdict: "PROCEED", risk: "low", surface, questions: [], reason: "", injection_suspected: false, ...over });
+
+function deps(stdout: string | null, posts: string[] = [], version: string | null = "2.1.400 (Claude Code)"): IntakeRunDeps & { calls: string[][] } {
+  const calls: string[][] = [];
+  return { calls, readVersion: () => version, runClaude: (a) => { calls.push(a); return stdout; }, postComment: (b) => { posts.push(b); } };
+}
+
+describe("runIntake", () => {
+  it("launch to recorded verdict with cost to posted comment, in one run", () => {
+    const root = setup(); const posts: string[] = [];
+    const r = runIntake(root, issue, null, config, deps(out(answer({ verdict: "NEEDS-INFO", questions: ["Which page?"] })), posts), now);
+    assert.ok(r.ok);
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "needs-info");
+    assert.equal(job.verdicts.at(-1)?.verdict, "NEEDS-INFO");
+    assert.equal(job.verdicts.at(-1)?.costUsd, 0.0123);
+    assert.equal(posts.length, 1);
+    assert.match(posts[0] as string, /Which page/);
+  });
+  it("PROCEED moves to build and posts nothing", () => {
+    const root = setup(); const posts: string[] = [];
+    const r = runIntake(root, issue, null, config, deps(out(answer()), posts), now);
+    assert.ok(r.ok && r.stage === "build");
+    assert.deepEqual(posts, []);
+  });
+  it("success with no valid structured_output is refused and records nothing", () => {
+    for (const so of [undefined, { verdict: "PROCEED" }, "PROCEED"]) {
+      const root = setup(); const posts: string[] = [];
+      const r = runIntake(root, issue, null, config, deps(out(so), posts), now);
+      assert.equal(r.ok, false);
+      const job = readJob(root, "issue-7");
+      assert.equal(job.stage, "intake");
+      assert.deepEqual(job.verdicts, []);
+      assert.deepEqual(posts, []);
+    }
+  });
+  it("an error run, an unreadable run and a spawn failure are refused", () => {
+    for (const stdout of [out(answer(), { is_error: true }), out(answer(), { subtype: "error_max_turns" }), "not json", null]) {
+      const root = setup();
+      assert.equal(runIntake(root, issue, null, config, deps(stdout), now).ok, false);
+      assert.equal(readJob(root, "issue-7").stage, "intake");
+    }
+  });
+  it("a too-old or missing claude launches nothing", () => {
+    for (const v of ["2.0.1 (Claude Code)", null]) {
+      const root = setup(); const d = deps(out(answer()), [], v);
+      const r = runIntake(root, issue, null, config, d, now);
+      assert.equal(r.ok, false);
+      assert.deepEqual(d.calls, []);
+      assert.equal(readJob(root, "issue-7").stage, "intake");
+    }
+  });
+  it("the launch is read-only and never --bare", () => {
+    const root = setup(); const d = deps(out(answer()));
+    runIntake(root, issue, null, config, d, now);
+    assert.ok(d.calls[0]?.includes("--restricted"));
+    assert.ok(!d.calls[0]?.includes("--bare"));
+  });
+  it("a rejected job stays rejected, and only reopen sends it back to intake", () => {
+    const root = setup();
+    runIntake(root, issue, null, config, deps(out(answer({ verdict: "REJECT", reason: "Out of scope." }))), now);
+    assert.equal(readJob(root, "issue-7").stage, "rejected");
+    const again = runIntake(root, issue, null, config, deps(out(answer())), now);
+    assert.equal(again.ok, false);
+    assert.equal(readJob(root, "issue-7").stage, "rejected");
+    writeJob(root, reopen(readJob(root, "issue-7"), "mistake", "herman", now));
+    assert.equal(readJob(root, "issue-7").stage, "intake");
+  });
+});

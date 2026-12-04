@@ -33,13 +33,13 @@ describe("createJob", () => {
     assert.equal(readJob(root, "issue-7").stage, "queued");
   });
 
-  it("reads a version 2 job file as version 3", () => {
+  it("reads a version 2 job file as the current version", () => {
     const root = sandbox();
     createJob(root, newJob(7, "contract", now, "init"));
     const file = path.join(root, "factory/jobs/issue-7/job.json");
     const v2 = { ...JSON.parse(fs.readFileSync(file, "utf8")), schemaVersion: 2 };
     fs.writeFileSync(file, JSON.stringify(v2));
-    assert.equal(readJob(root, "issue-7").schemaVersion, 3);
+    assert.equal(readJob(root, "issue-7").schemaVersion, 4);
   });
 
   it("refuses when a job exists, leaves it byte for byte, and points at resume", () => {
@@ -139,5 +139,12 @@ describe("job init", () => {
     assert.match(again.stderr, /resume 7/);
     assert.equal(fs.readFileSync(file, "utf8"), before);
     assert.equal(readJob(root, "issue-7").stage, "intake");
+  });
+});
+
+describe("job schema lift", () => {
+  it("lifts a version 3 job to 4 untouched", async () => {
+    const { migrateJob } = await import("../src/store.ts");
+    assert.deepEqual(migrateJob({ schemaVersion: 3, a: 1 }), { schemaVersion: 4, a: 1 });
   });
 });

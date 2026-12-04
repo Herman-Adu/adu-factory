@@ -51,6 +51,18 @@ export function getIssue(repo: string, n: number, cwd?: string): IssueFacts {
   return toIssueFacts(n, i, paged(`repos/${repo}/issues/${n}/comments?per_page=100`, cwd) as Raw[]);
 }
 
+/** The parent issue's body for the agent's context, or null when it cannot be read. Only a GitHub API URL is fetched. */
+export function getParentBody(url: string, cwd?: string): string | null {
+  const m = /^https:\/\/api\.github\.com\/(repos\/[^/]+\/[^/]+\/issues\/\d+)$/.exec(url);
+  if (!m) return null;
+  try {
+    const body = (api([m[1] as string], cwd) as Raw).body;
+    return typeof body === "string" ? body : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Reads the dependencies list, never issue_dependencies_summary: the summary lags. */
 export function getBlockers(repo: string, n: number, cwd?: string): Blocker[] {
   return (paged(`repos/${repo}/issues/${n}/dependencies/blocked_by?per_page=100`, cwd) as Raw[]).map((b) => ({

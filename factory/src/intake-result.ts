@@ -113,7 +113,9 @@ export function recordIntake(
   const accepted = acceptRun(run, config);
   if (!accepted.ok) return { recorded: false, reason: accepted.reason };
   const decision = decideIntake(accepted.result, job.surface, config);
-  const recorded = recordVerdict(job, "intake", decision.verdict, now, decision.risk);
+  const cost = (run as Record<string, unknown>)["total_cost_usd"]; // an accepted run is an object
+  const costUsd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
+  const recorded = recordVerdict(job, "intake", decision.verdict, now, decision.risk, costUsd);
   writeJob(root, recorded);
   return { recorded: true, decision, result: accepted.result, verdictIndex: recorded.verdicts.length };
 }
