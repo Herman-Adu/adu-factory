@@ -106,15 +106,16 @@ export function decideIntake(result: IntakeResult, jobSurface: string, config: C
  */
 export function recordIntake(
   root: string, issue: number, run: unknown, config: Config, now: Date,
-): { recorded: true; decision: Decision } | { recorded: false; reason: string } {
+): { recorded: true; decision: Decision; result: IntakeResult; verdictIndex: number } | { recorded: false; reason: string } {
   const job = readJob(root, jobId(issue));
   if (job.stage !== "intake") return { recorded: false, reason: `the job is in ${job.stage}, not intake` };
   saveRawResult(path.join(root, "factory/jobs", jobId(issue)), run);
   const accepted = acceptRun(run, config);
   if (!accepted.ok) return { recorded: false, reason: accepted.reason };
   const decision = decideIntake(accepted.result, job.surface, config);
-  writeJob(root, recordVerdict(job, "intake", decision.verdict, now, decision.risk));
-  return { recorded: true, decision };
+  const recorded = recordVerdict(job, "intake", decision.verdict, now, decision.risk);
+  writeJob(root, recorded);
+  return { recorded: true, decision, result: accepted.result, verdictIndex: recorded.verdicts.length };
 }
 
 /**

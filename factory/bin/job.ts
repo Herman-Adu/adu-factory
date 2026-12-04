@@ -18,6 +18,7 @@ import fs from "node:fs";
 import { classifyBlockers, isUnblocked } from "../src/frontier.ts";
 import * as gh from "../src/github.ts";
 import { checkIntake, surfaceOf } from "../src/intake.ts";
+import { postIntakeComment } from "../src/intake-comment.ts";
 import { recordIntake } from "../src/intake-result.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
@@ -99,6 +100,9 @@ function main(argv: string[]): number {
       }
       for (const o of r.decision.overrides) console.log(`override: ${o}`);
       console.log(`intake: ${r.decision.verdict} (risk ${r.decision.risk})`);
+      // After the verdict is on the job, never before: a failed post cannot lose the verdict.
+      const c = postIntakeComment(root, n, r.verdictIndex, r.decision, r.result, (body) => gh.postComment(gh.repoOf(root), n, body, root), now);
+      console.log(c.posted ? `commented on #${n}` : `no comment: ${c.why}`);
       return 0;
     }
 
