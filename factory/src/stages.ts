@@ -188,6 +188,8 @@ export function reopen(job: Job, reason: string, by: string, now: Date): Job {
     // `intake>rejected` again before intake has actually run. Verdicts stay in the list.
     round: job.round + 1,
     budgetStart: job.round + 1,
+    // The rejected round's risk is not the new intake's: clear it so intake PROCEED must classify.
+    risk: null,
     history: [...job.history, { stage: "intake", at, by, reason }],
     timings: { ...job.timings, updatedAt: at, finishedAt: null },
   };

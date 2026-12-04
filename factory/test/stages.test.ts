@@ -208,6 +208,15 @@ describe("reopen: the human-only way back from rejected", () => {
     assert.deepEqual(j.verdicts, before.verdicts);
   });
 
+  it("clears the rejected round's risk, so intake PROCEED must classify again", () => {
+    let j = go(newJob(1, "contract", t0, "test"), "intake");
+    j = go(recordVerdict(j, "intake", "REJECT", t0, "high"), "rejected");
+    assert.equal(j.risk, "high");
+    const re = reopen(j, "fp", "herman", t1);
+    assert.equal(re.risk, null);
+    assert.throws(() => go(recordVerdict(re, "intake", "PROCEED", t1), "build"), /must set a risk/);
+  });
+
   it("the next intake verdict supersedes the old one", () => {
     const j = recordVerdict(reopen(rejected(), "fp", "herman", t1), "intake", "PROCEED", t1, "low");
     assert.equal(verdictOf(j, "intake"), "PROCEED");

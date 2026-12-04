@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
-  CONFIG_SCHEMA_VERSION, ChecksSchema, ConfigSchema, JobSchema, WorktreeConfigSchema,
+  CONFIG_SCHEMA_VERSION, JOB_SCHEMA_VERSION, ChecksSchema, ConfigSchema, JobSchema, WorktreeConfigSchema,
   type Checks, type Config, type Job, type WorktreeConfig,
 } from "./schemas.ts";
 
@@ -56,7 +56,15 @@ const jobFile = (root: string, id: string) => path.join(jobDir(root, id), "job.j
 export function readJob(root: string, id: string): Job {
   const file = jobFile(root, id);
   if (!fs.existsSync(file)) throw new Error(`no job ${id} (looked for ${file})`);
-  return JobSchema.parse(readJson(file));
+  return JobSchema.parse(migrateJob(readJson(file)));
+}
+
+/** Version 2 -> 3 only added an optional field, so lifting a v2 job is just the version number. */
+export function migrateJob(raw: unknown): unknown {
+  if (raw !== null && typeof raw === "object" && (raw as { schemaVersion?: unknown }).schemaVersion === 2) {
+    return { ...raw, schemaVersion: JOB_SCHEMA_VERSION };
+  }
+  return raw;
 }
 
 export function listJobs(root: string): Job[] {
@@ -152,7 +160,7 @@ function maybeCrash(stage: string): void {
 export function newJob(issue: number, surface: string, now: Date, by: string): Job {
   const at = now.toISOString();
   return JobSchema.parse({
-    schemaVersion: 2, issue, stage: "queued", round: 1, budgetStart: 1, surface, risk: null,
+    schemaVersion: JOB_SCHEMA_VERSION, issue, stage: "queued", round: 1, budgetStart: 1, surface, risk: null,
     history: [{ stage: "queued", at, by }], gate: null, verdicts: [], pr: null,
     timings: { startedAt: at, updatedAt: at, finishedAt: null },
   });
