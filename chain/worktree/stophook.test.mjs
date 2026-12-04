@@ -7,18 +7,34 @@ const user = (text) => line({ type: "user", message: { role: "user", content: te
 const asst = (text) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
 const skill = (name) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Skill", input: { skill: name } }] } });
 const toolResult = () => line({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } });
+const monitor = (command) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Monitor", input: { command } }] } });
+const watch = () => monitor("gh api -X GET repos/o/r/actions/runs # Running Copilot Code Review");
 const cmd = (n) => user(`<command-message>${n}</command-message>\n<command-name>/${n}</command-name>`);
 const t = (...ls) => ls.join("\n");
 
 describe("decide", () => {
   it("blocks a station turn whose final message lacks the header", () => {
-    const v = decide(t(cmd("make-pr"), toolResult(), asst("PR opened.")));
+    const v = decide(t(cmd("make-pr"), watch(), toolResult(), asst("PR opened.")));
     expect(v.block).toBe(true);
     expect(v.reason).toMatch(/rungs <issue>/);
   });
 
   it("allows a station turn that ends with the header", () => {
-    expect(decide(t(cmd("make-pr"), asst("done\n\nRungs for Issue 84   ← next: verify"))).block).toBe(false);
+    expect(decide(t(cmd("make-pr"), watch(), asst("done\n\nRungs for Issue 84   ← next: verify"))).block).toBe(false);
+  });
+
+  it("blocks a make-pr turn that never started the review watch", () => {
+    const v = decide(t(cmd("make-pr"), asst("done\n\nRungs for Issue 84   ← next: verify")));
+    expect(v.block).toBe(true);
+    expect(v.reason).toMatch(/review watch/);
+  });
+
+  it("does not count a Monitor on something else as the review watch", () => {
+    expect(decide(t(cmd("make-pr"), monitor("tail -f build.log"), asst("Rungs for Issue 84"))).block).toBe(true);
+  });
+
+  it("does not require the watch from other stations", () => {
+    expect(decide(t(cmd("verify"), asst("Rungs for Issue 84"))).block).toBe(false);
   });
 
   it("catches a station run through the Skill tool", () => {
