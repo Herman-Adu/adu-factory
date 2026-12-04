@@ -50,6 +50,7 @@ describe("no links, no mentions, no live markdown", () => {
   it("escapes markdown so [x](y), code, html and headings are inert", () => {
     const out = defang("[click](javascript:alert) `code` <img src=x> # head **b**");
     assert.ok(!/(^|[^\\])[[\]()`<>*#]/.test(out), out);
+    assert.equal(defang("a (b) *c*"), "a \\(b\\) \\*c\\*");
   });
   it("flattens newlines so a line cannot escape the quote", () => {
     const body = intakeComment(decision("REJECT"), result({ verdict: "REJECT", questions: [], reason: "a\n\n# Heading\n- item" })) as string;

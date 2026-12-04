@@ -20,10 +20,8 @@ export function defang(text: string): string {
     .replace(/#(?=\d)/g, "No. ")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/[\`*_~|[\]()<>!#&]/g, (c) => `\${c}`);
+    .replace(/[\`*_~|[\]()<>!#&]/g, (c) => "\\" + c);
 }
-
-const quote = (text: string): string => `> ${defang(text)}`;
 
 /**
  * The fixed template. Null when nothing is posted: PROCEED, or an empty body.
@@ -40,7 +38,7 @@ export function intakeComment(decision: Decision, result: IntakeResult): string 
   if (decision.verdict === "REJECT") {
     const reason = defang(result.reason);
     if (reason === "") return null;
-    return `${HEADER}: this ticket was rejected.\n\n${quote(result.reason)}`;
+    return `${HEADER}: this ticket was rejected.\n\n> ${reason}`;
   }
   return null;
 }
