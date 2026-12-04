@@ -34,8 +34,8 @@ describe("intakeComment template", () => {
   it("an overridden NEEDS-INFO with no questions still explains itself", () => {
     assert.match(intakeComment(decision("NEEDS-INFO"), result({ verdict: "PROCEED", questions: [] })) as string, /surface label/);
   });
-  it("a blank reason posts nothing", () => {
-    assert.equal(intakeComment(decision("REJECT"), result({ verdict: "REJECT", questions: [], reason: "  " })), null);
+  it("a blank reason still posts a fixed rejection notice", () => {
+    assert.match(intakeComment(decision("REJECT"), result({ verdict: "REJECT", questions: [], reason: "  " })) as string, /was rejected[\s\S]*> The ticket cannot be taken as written/);
   });
 });
 
@@ -51,6 +51,15 @@ describe("no links, no mentions, no live markdown", () => {
     const out = defang("[click](javascript:alert) `code` <img src=x> # head **b**");
     assert.ok(!/(^|[^\\])[[\]()`<>*#]/.test(out), out);
     assert.equal(defang("a (b) *c*"), "a \\(b\\) \\*c\\*");
+  });
+  it("removes @ before scanning for URLs, so it cannot rebuild a link", () => {
+    assert.doesNotMatch(defang("h@ttps://evil.example/x"), /evil|https/);
+  });
+  it("escapes backslashes and block markers", () => {
+    assert.equal(defang("\\*bold\\*"), "\\\\\\*bold\\\\\\*");
+    assert.equal(defang("- item"), "\\- item");
+    assert.equal(defang("1. item"), "1\\. item");
+    assert.equal(defang("---"), "\\-\\-\\-");
   });
   it("flattens newlines so a line cannot escape the quote", () => {
     const body = intakeComment(decision("REJECT"), result({ verdict: "REJECT", questions: [], reason: "a\n\n# Heading\n- item" })) as string;

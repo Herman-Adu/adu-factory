@@ -15,16 +15,17 @@ const HEADER = "**adu-factory intake**";
  */
 export function defang(text: string): string {
   return text
+    .replace(/@/g, "") // first: removing it later could rejoin `h@ttps://` into a live link
     .replace(/\b(?:https?|ftp):\/\/\S*|\bwww\.\S*/gi, "(link removed)")
-    .replace(/@/g, "")
     .replace(/#(?=\d)/g, "No. ")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/[\`*_~|[\]()<>!#&]/g, (c) => "\\" + c);
+    .replace(/[\\`*_~|[\]()<>!#&+=-]/g, (c) => "\\" + c) // backslash too, so `\*` cannot unescape; `-+=` are list and rule markers
+    .replace(/^(\d+)\./, "$1\\."); // last, so its backslash is not escaped again: a leading `1.` would start a list
 }
 
 /**
- * The fixed template. Null when nothing is posted: PROCEED, or an empty body.
+ * The fixed template. Null when nothing is posted: PROCEED.
  * `decision.verdict` is the spine's, so an override to NEEDS-INFO still gets an explanation.
  */
 export function intakeComment(decision: Decision, result: IntakeResult): string | null {
@@ -36,8 +37,7 @@ export function intakeComment(decision: Decision, result: IntakeResult): string 
     return `${HEADER}: this ticket needs more information before work can start.\n\n${body}\n\nReply on this issue, and intake will run again.`;
   }
   if (decision.verdict === "REJECT") {
-    const reason = defang(result.reason);
-    if (reason === "") return null;
+    const reason = defang(result.reason) || "The ticket cannot be taken as written. Please review it and open a new one if it still applies.";
     return `${HEADER}: this ticket was rejected.\n\n> ${reason}`;
   }
   return null;
