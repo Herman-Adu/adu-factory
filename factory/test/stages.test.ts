@@ -215,15 +215,22 @@ describe("reopen: the human-only way back from rejected", () => {
     assert.equal(go(j, "build").stage, "build");
   });
 
+  it("the old REJECT cannot be reused: rejecting again needs a new intake verdict", () => {
+    const j = reopen(rejected(), "fp", "herman", t1);
+    assert.equal(verdictOf(j, "intake"), null);
+    assert.throws(() => go(j, "rejected"), /intake has not given REJECT/);
+    assert.throws(() => go(j, "build"), /PROCEED/);
+  });
+
   it("refuses every other stage, naming it", () => {
     let j = go(newJob(1, "contract", t0, "test"), "intake");
-    assert.throws(() => reopen(j, "x", "h", t1), /intake/);
+    assert.throws(() => reopen(j, "x", "h", t1), /this one is intake/);
     j = recordVerdict(j, "intake", "PROCEED", t0, "low");
-    assert.throws(() => reopen(go(j, "build"), "x", "h", t1), /build/);
+    assert.throws(() => reopen(go(j, "build"), "x", "h", t1), /this one is build/);
     const merged = { ...j, stage: "merged" as const };
-    assert.throws(() => reopen(merged, "x", "h", t1), /merged/);
+    assert.throws(() => reopen(merged, "x", "h", t1), /this one is merged/);
     const nh = { ...j, stage: "needs-human" as const };
-    assert.throws(() => reopen(nh, "x", "h", t1), /needs-human/);
+    assert.throws(() => reopen(nh, "x", "h", t1), /this one is needs-human/);
   });
 
   it("requires a reason and who", () => {

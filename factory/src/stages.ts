@@ -172,7 +172,7 @@ export function recordGate(job: Job, gate: GateResult, now: Date): Job {
  * The human-only way back from `rejected`. Deliberately not an edge in EDGES:
  * `rejected` stays terminal for the stage machine, and only bin/job's `reopen`
  * calls this. History and every earlier verdict are kept; the next intake
- * verdict supersedes the old one (`verdictOf` returns the latest).
+ * verdict supersedes the old one (it is recorded in a new round).
  */
 export function reopen(job: Job, reason: string, by: string, now: Date): Job {
   if (job.stage !== "rejected") {
@@ -184,6 +184,10 @@ export function reopen(job: Job, reason: string, by: string, now: Date): Job {
   return {
     ...job,
     stage: "intake",
+    // A new round: the old REJECT belongs to the last one, so it cannot rubber-stamp
+    // `intake>rejected` again before intake has actually run. Verdicts stay in the list.
+    round: job.round + 1,
+    budgetStart: job.round + 1,
     history: [...job.history, { stage: "intake", at, by, reason }],
     timings: { ...job.timings, updatedAt: at, finishedAt: null },
   };
