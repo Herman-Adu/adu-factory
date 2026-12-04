@@ -33,6 +33,15 @@ describe("createJob", () => {
     assert.equal(readJob(root, "issue-7").stage, "queued");
   });
 
+  it("reads a version 2 job file as version 3", () => {
+    const root = sandbox();
+    createJob(root, newJob(7, "contract", now, "init"));
+    const file = path.join(root, "factory/jobs/issue-7/job.json");
+    const v2 = { ...JSON.parse(fs.readFileSync(file, "utf8")), schemaVersion: 2 };
+    fs.writeFileSync(file, JSON.stringify(v2));
+    assert.equal(readJob(root, "issue-7").schemaVersion, 3);
+  });
+
   it("refuses when a job exists, leaves it byte for byte, and points at resume", () => {
     const root = sandbox();
     createJob(root, newJob(7, "contract", now, "init"));

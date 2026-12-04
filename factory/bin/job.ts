@@ -10,6 +10,7 @@
 //   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n]
 //   node factory/bin/job.ts reviewers <issue>            the routed reviewers
 //   node factory/bin/job.ts resume <issue>               what to do next, from files
+//   node factory/bin/job.ts reopen <issue> --reason "<text>" --by <name>   human only: rejected -> intake
 //   node factory/bin/job.ts reconcile <issue>            human merged the PR: close the issue
 //
 // Exit codes: 0 ok, 1 error, 2 usage, 3 refused (illegal move / blocked ticket).
@@ -22,7 +23,7 @@ import { postIntakeComment } from "../src/intake-comment.ts";
 import { recordIntake } from "../src/intake-result.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
-import { IllegalMove, recordVerdict, transition } from "../src/stages.ts";
+import { IllegalMove, recordVerdict, reopen, transition } from "../src/stages.ts";
 import { JobExists, createJob, jobExists, jobId, listJobs, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 import { stubVerdict } from "../src/stubs.ts";
 
@@ -180,8 +181,19 @@ function main(argv: string[]): number {
       return 0;
     }
 
+    case "reopen": {
+      const n = issueArg(args[0]);
+      const reason = flag(args, "reason");
+      const by = flag(args, "by");
+      if (!reason || !by || reason.startsWith("--") || by.startsWith("--")) throw new Usage('reopen needs --reason "<text>" and --by <name>');
+      const job = reopen(readJob(root, jobId(n)), reason, by, now);
+      writeJob(root, job);
+      console.log(`${jobId(n)}: reopened to ${job.stage} by ${by}`);
+      return 0;
+    }
+
     default:
-      throw new Usage("usage: init | intake | intake-record | show | list | verdict | stub | advance | reviewers | resume | reconcile");
+      throw new Usage("usage: init | intake | intake-record | show | list | verdict | stub | advance | reviewers | resume | reopen | reconcile");
   }
 }
 

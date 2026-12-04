@@ -36,8 +36,11 @@ export const GateResult = z.object({
 });
 export type GateResult = z.infer<typeof GateResult>;
 
+export const JOB_SCHEMA_VERSION = 3;
+
 export const JobSchema = z.object({
-  schemaVersion: z.literal(2),
+  // 3: history entries may carry a `reason` (job reopen). readJob lifts version 2 files.
+  schemaVersion: z.literal(JOB_SCHEMA_VERSION),
   issue: z.number().int().min(1),
   stage: Stage,
   round: z.number().int().min(1),
@@ -47,7 +50,7 @@ export const JobSchema = z.object({
   // Allowed values are the project's, set in config.json, so this stays a slug here.
   surface: z.string().regex(/^[a-z][a-z-]*$/),
   risk: Risk.nullable(),
-  history: z.array(z.object({ stage: Stage, at: Iso, by: z.string() })).min(1),
+  history: z.array(z.object({ stage: Stage, at: Iso, by: z.string(), reason: z.string().optional() })).min(1),
   gate: GateResult.nullable(),
   verdicts: z.array(
     z.object({ agent: z.string(), round: z.number().int().min(1), verdict: Verdict, at: Iso }),

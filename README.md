@@ -74,6 +74,7 @@ npm test
 node factory/bin/job.ts init <issue> <surface>
 node factory/bin/job.ts advance <issue> <stage>
 node factory/bin/job.ts resume <issue>
+node factory/bin/job.ts reopen <issue> --reason "<text>" --by <name>
 node factory/bin/install.ts <target-repo>
 ```
 
@@ -81,6 +82,7 @@ node factory/bin/install.ts <target-repo>
 
 ## Rules the code enforces
 
+- `rejected` is terminal. `job.ts reopen` is the only way back (to `intake`), and it is for a human to run, never an agent (a convention: `--by` is free text). It needs `--reason` and `--by`, refuses any other stage, and keeps all history and verdicts (the next intake verdict supersedes the old one).
 - Only `store.ts` writes `job.json`, by write-then-rename.
 - No review without a passing gate for the current round; no approve without an explicit APPROVE from every routed reviewer; no merge without the approver's APPROVE and autoMerge, and no `merged` until the host confirms it; no jump from `queued` to `build`.
 - A blocker counts as merged only when a PR merged into the base branch has a head branch of `<type>/<blocker>-<slug>`. A closed blocker with no such PR is reported, not guessed.

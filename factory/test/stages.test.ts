@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
-import { IllegalMove, recordGate, recordVerdict, transition } from "../src/stages.ts";
+import { IllegalMove, isTerminal, recordGate, recordVerdict, reopen, transition, verdictOf } from "../src/stages.ts";
 import { newJob } from "../src/store.ts";
 import { route } from "../src/route.ts";
 import fs from "node:fs";
@@ -181,5 +181,79 @@ describe("routing", () => {
     assert.deepEqual(route("contract", "low", config).reviewers, ["reviewer-spec", "reviewer-standards"]);
     assert.deepEqual(route("ui", "low", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-ui"]);
     assert.deepEqual(route("security", "high", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-security"]);
+  });
+});
+
+describe("reopen: the human-only way back from rejected", () => {
+  const rejected = (): Job => {
+    let j = go(newJob(1, "contract", t0, "test"), "intake");
+    j = recordVerdict(j, "intake", "REJECT", t0);
+    return go(j, "rejected");
+  };
+  const t1 = new Date("2026-12-02T10:00:00Z");
+
+  it("moves a rejected job to intake, and rejected stays terminal", () => {
+    const j = reopen(rejected(), "false positive", "herman", t1);
+    assert.equal(j.stage, "intake");
+    assert.equal(j.timings.finishedAt, null);
+    assert.equal(isTerminal("rejected"), true);
+    assert.throws(() => go(rejected(), "intake"), /terminal/);
+  });
+
+  it("keeps history and verdicts, and records the reason and who", () => {
+    const before = rejected();
+    const j = reopen(before, "false positive", "herman", t1);
+    assert.deepEqual(j.history.slice(0, -1), before.history);
+    assert.deepEqual(j.history.at(-1), { stage: "intake", at: t1.toISOString(), by: "herman", reason: "false positive" });
+    assert.deepEqual(j.verdicts, before.verdicts);
+  });
+
+  it("clears the rejected round's risk, so intake PROCEED must classify again", () => {
+    let j = go(newJob(1, "contract", t0, "test"), "intake");
+    j = go(recordVerdict(j, "intake", "REJECT", t0, "high"), "rejected");
+    assert.equal(j.risk, "high");
+    const re = reopen(j, "fp", "herman", t1);
+    assert.equal(re.risk, null);
+    assert.throws(() => go(recordVerdict(re, "intake", "PROCEED", t1), "build"), /must set a risk/);
+  });
+
+  it("the next intake verdict supersedes the old one", () => {
+    const j = recordVerdict(reopen(rejected(), "fp", "herman", t1), "intake", "PROCEED", t1, "low");
+    assert.equal(verdictOf(j, "intake"), "PROCEED");
+    assert.equal(j.verdicts.length, 2);
+    assert.equal(go(j, "build").stage, "build");
+  });
+
+  it("the old REJECT cannot be reused: rejecting again needs a new intake verdict", () => {
+    const j = reopen(rejected(), "fp", "herman", t1);
+    assert.equal(verdictOf(j, "intake"), null);
+    assert.throws(() => go(j, "rejected"), /intake has not given REJECT/);
+    assert.throws(() => go(j, "build"), /PROCEED/);
+  });
+
+  it("refuses every other stage, naming it", () => {
+    let j = go(newJob(1, "contract", t0, "test"), "intake");
+    assert.throws(() => reopen(j, "x", "h", t1), /this one is intake/);
+    j = recordVerdict(j, "intake", "PROCEED", t0, "low");
+    assert.throws(() => reopen(go(j, "build"), "x", "h", t1), /this one is build/);
+    const merged = { ...j, stage: "merged" as const };
+    assert.throws(() => reopen(merged, "x", "h", t1), /this one is merged/);
+    const nh = { ...j, stage: "needs-human" as const };
+    assert.throws(() => reopen(nh, "x", "h", t1), /this one is needs-human/);
+  });
+
+  it("requires a reason and who", () => {
+    assert.throws(() => reopen(rejected(), "", "h", t1), /reason/);
+    assert.throws(() => reopen(rejected(), "  ", "h", t1), /reason/);
+    assert.throws(() => reopen(rejected(), "r", "", t1), /by/);
+  });
+
+  it("a second intake REJECT can be reopened again", () => {
+    let j = reopen(rejected(), "first", "herman", t1);
+    j = recordVerdict(j, "intake", "REJECT", t1);
+    j = go(j, "rejected");
+    j = reopen(j, "second", "herman", t1);
+    assert.equal(j.stage, "intake");
+    assert.equal(j.history.filter((h) => h.reason).length, 2);
   });
 });
