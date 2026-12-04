@@ -139,6 +139,20 @@ describe("runIntake", () => {
     assert.match(bodies[0] as string, /rejected/);
     assert.equal(readJob(root, "issue-7").stage, "rejected");
   });
+  it("a refused stale run's raw file is never what a retry posts", () => {
+    const root = setup();
+    const d = deps(out(answer({ verdict: "REJECT", reason: "Real reason." })));
+    d.postComment = () => { throw new Error("boom"); };
+    assert.throws(() => runIntake(root, issue, null, config, d, now), /intake-post/);
+    // a later, refused run saves a newer, schema-valid raw file
+    const dir = path.join(root, "factory/jobs/issue-7");
+    fs.writeFileSync(path.join(dir, "intake-raw-2.json"), out(answer({ verdict: "REJECT", reason: "Stale reason." })));
+    fs.rmSync(path.join(dir, "intake-comment-1.json"));
+    const bodies: string[] = [];
+    assert.ok(postRecordedIntake(root, 7, config, (b) => bodies.push(b), now).posted);
+    assert.match(bodies[0] as string, /Real reason/);
+    assert.equal(readJob(root, "issue-7").verdicts[0]?.raw, "intake-raw.json");
+  });
   it("post-only retry refuses a job with no recorded verdict", () => {
     const root = setup();
     assert.equal(postRecordedIntake(root, 7, config, () => assert.fail("posted"), now).posted, false);

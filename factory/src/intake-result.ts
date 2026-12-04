@@ -121,7 +121,7 @@ export function recordIntake(
 ): { recorded: true; decision: Decision; result: IntakeResult; verdictIndex: number; job: Job } | { recorded: false; reason: string } {
   const job = readJob(root, jobId(issue));
   if (job.stage !== "intake") return { recorded: false, reason: `the job is in ${job.stage}, not intake` };
-  saveRawResult(path.join(root, "factory/jobs", jobId(issue)), run);
+  const rawFile = path.basename(saveRawResult(path.join(root, "factory/jobs", jobId(issue)), run));
   if (opts.expect && (job.round !== opts.expect.round || job.verdicts.length !== opts.expect.verdicts)) {
     return { recorded: false, reason: "the job changed while the agent ran (another intake run or a reopen); this result is for an older round and was not recorded" };
   }
@@ -131,7 +131,9 @@ export function recordIntake(
   const cost = (run as Record<string, unknown>)["total_cost_usd"]; // an accepted run is an object
   const costUsd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
   const recorded = recordVerdict(job, "intake", decision.verdict, now, decision.risk, costUsd);
-  const final = opts.move ? opts.move(recorded, decision) : recorded;
+  // The verdict points at the exact raw file it came from, so a retry never guesses by recency.
+  const withRaw: Job = { ...recorded, verdicts: recorded.verdicts.map((v, i, all) => (i === all.length - 1 ? { ...v, raw: rawFile } : v)) };
+  const final = opts.move ? opts.move(withRaw, decision) : withRaw;
   writeJob(root, final);
   return { recorded: true, decision, result: accepted.result, verdictIndex: recorded.verdicts.length, job: final };
 }
@@ -148,7 +150,8 @@ export function recordedIntake(
   const at = job.verdicts.map((v) => v.agent).lastIndexOf("intake");
   if (at < 0) return { ok: false, reason: "the job has no recorded intake verdict" };
   const dir = path.join(root, "factory/jobs", jobId(issue));
-  const attempts = fs.readdirSync(dir)
+  const pinned = job.verdicts[at]?.raw;
+  const attempts = pinned !== undefined ? [{ file: path.basename(pinned), n: 0 }] : fs.readdirSync(dir)
     .map((f) => /^intake-raw(?:-(\d+))?\.json$/.exec(f))
     .filter((m): m is RegExpExecArray => m !== null)
     .map((m) => ({ file: m[0], n: m[1] === undefined ? 1 : Number(m[1]) }))
@@ -162,6 +165,7 @@ export function recordedIntake(
     if (decision.verdict !== job.verdicts[at]?.verdict) return { ok: false, reason: `${file} gives ${decision.verdict}, but the job recorded ${job.verdicts[at]?.verdict}` };
     return { ok: true, decision, result: accepted.result, verdictIndex: at + 1 };
   }
+  if (pinned !== undefined) return { ok: false, reason: `the raw result ${pinned} behind the recorded verdict is missing or no longer valid` };
   return { ok: false, reason: "no saved raw result for the recorded verdict is readable" };
 }
 
