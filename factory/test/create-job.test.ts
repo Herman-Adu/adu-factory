@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { JobExists, createJob, jobExists, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
+import { JobExists, createJob, migrateJob, jobExists, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 
 const bin = path.resolve(import.meta.dirname, "../bin/job.ts");
 const config = path.resolve(import.meta.dirname, "../config.json");
@@ -143,8 +143,7 @@ describe("job init", () => {
 });
 
 describe("job schema lift", () => {
-  it("lifts a version 3 job to 4 untouched", async () => {
-    const { migrateJob } = await import("../src/store.ts");
+  it("lifts a version 3 job to 4 untouched", () => {
     assert.deepEqual(migrateJob({ schemaVersion: 3, a: 1 }), { schemaVersion: 4, a: 1 });
   });
 });

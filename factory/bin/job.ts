@@ -122,7 +122,7 @@ function main(argv: string[]): number {
         },
         runClaude: (cargs, prompt) => {
           const p = spawnSync("claude", cargs, { cwd: root, input: prompt, encoding: "utf8", timeout: 300_000 });
-          return p.error ? null : p.stdout;
+          return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit
         },
         postComment: (body) => gh.postComment(repo, n, body, root),
       }, now);

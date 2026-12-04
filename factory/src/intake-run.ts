@@ -12,7 +12,7 @@ import { agentsJson, intakeArgs, intakePrompt, lastResult } from "./intake-launc
 import { recordIntake, writeAgentInput, type Decision, type IntakeResult } from "./intake-result.ts";
 import type { IssueFacts } from "./intake.ts";
 import { launchAgent } from "./launch.ts";
-import type { Config, Stage } from "./schemas.ts";
+import type { Config, Stage, Verdict } from "./schemas.ts";
 import { transition } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
 
@@ -29,7 +29,7 @@ export type IntakeRunResult =
   | { ok: true; decision: Decision; result: IntakeResult; stage: Stage; commented: boolean; why: string | null }
   | { ok: false; reason: string };
 
-const NEXT: Record<string, Stage> = { PROCEED: "build", "NEEDS-INFO": "needs-info", REJECT: "rejected" };
+const NEXT: Partial<Record<Verdict, Stage>> = { PROCEED: "build", "NEEDS-INFO": "needs-info", REJECT: "rejected" };
 
 export function runIntake(
   root: string, issue: IssueFacts, parentBody: string | null, config: Config, deps: IntakeRunDeps, now: Date,
@@ -55,7 +55,7 @@ export function runIntake(
     if (!r.recorded) return { ok: false, reason: r.reason };
 
     // The verdict is on the job; move the stage with it, then post. A failed post cannot lose either.
-    const moved = transition(readJob(root, jobId(n)), NEXT[r.decision.verdict] as Stage, config, "intake", now);
+    const moved = transition(readJob(root, jobId(n)), NEXT[r.decision.verdict] ?? "intake", config, "intake", now);
     writeJob(root, moved);
     const c = postIntakeComment(root, n, r.verdictIndex, r.decision, r.result, deps.postComment, now);
     return { ok: true, decision: r.decision, result: r.result, stage: moved.stage, commented: c.posted, why: c.posted ? null : c.why };
