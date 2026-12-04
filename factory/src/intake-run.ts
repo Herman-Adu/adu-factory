@@ -10,11 +10,11 @@ import { loadAgents } from "./agents.ts";
 import { postIntakeComment, type Posted } from "./intake-comment.ts";
 import { agentsJson, intakeArgs, intakePrompt, lastResult } from "./intake-launch.ts";
 import { launchStateOf, recordedIntake, recordIntake, writeAgentInput, type Decision, type IntakeResult } from "./intake-result.ts";
-import type { IssueFacts } from "./intake.ts";
+import { surfaceOf, type IssueFacts } from "./intake.ts";
 import { launchAgent } from "./launch.ts";
 import type { Config, Stage, Verdict } from "./schemas.ts";
 import { transition } from "./stages.ts";
-import { jobId, readJob } from "./store.ts";
+import { jobId, readJob, writeJob } from "./store.ts";
 
 export interface IntakeRunDeps {
   /** `claude --version` stdout, or null when it cannot run. */
@@ -53,6 +53,15 @@ export function runIntake(
   }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "intake-run-"));
   try {
+    // The label may have been corrected since the job was created (that is what a mismatch asks
+    // for), so the comparison, risk floors and reviewer routing use the ticket's current surface.
+    const labelled = issue.labels.filter((l) => l.startsWith("surface:"));
+    const current = labelled.length === 1 ? surfaceOf(labelled) : null;
+    if (current === null || !config.surfaces.includes(current)) {
+      return { ok: false, reason: `needs exactly one valid surface:* label (one of ${config.surfaces.join(", ")}), found ${labelled.length === 0 ? "none" : labelled.join(", ")}` };
+    }
+    if (current !== job.surface) writeJob(root, { ...job, surface: current });
+
     const agentsFile = path.join(work, "agents.json");
     fs.writeFileSync(agentsFile, agentsJson(agent, config));
     const inputFile = writeAgentInput(root, issue, parentBody);

@@ -13,8 +13,8 @@ import { createJob, newJob, readJob, writeJob } from "../src/store.ts";
 const factoryDir = path.resolve(import.meta.dirname, "..");
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
 const now = new Date("2026-12-04T00:00:00Z");
-const issue: IssueFacts = { number: 7, state: "open", isPullRequest: false, labels: [], body: "do a thing", parentIssueUrl: null, comments: [] };
 const surface = config.surfaces[0] as string;
+const issue: IssueFacts = { number: 7, state: "open", isPullRequest: false, labels: [`surface:${surface}`], body: "do a thing", parentIssueUrl: null, comments: [] };
 
 function setup(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "intake-run-test-"));
@@ -32,6 +32,23 @@ function deps(stdout: string | null, posts: string[] = [], version: string | nul
 }
 
 describe("runIntake", () => {
+  it("revalidates the current surface label and persists it before launching", () => {
+    const other = config.surfaces[1] as string;
+    const root = setup(); // the job was created with `surface`; the owner has since corrected the label
+    const r = runIntake(root, { ...issue, labels: [`surface:${other}`] }, null, config, deps(out(answer({ surface: other }))), now);
+    assert.ok(r.ok && r.stage === "build");
+    assert.equal(readJob(root, "issue-7").surface, other);
+  });
+  it("a missing, duplicate or unknown surface label launches nothing", () => {
+    for (const labels of [[], [`surface:${surface}`, `surface:${config.surfaces[1]}`], ["surface:nope"]]) {
+      const root = setup(); const d = deps(out(answer()));
+      const r = runIntake(root, { ...issue, labels }, null, config, d, now);
+      assert.equal(r.ok, false);
+      assert.deepEqual(d.calls, []);
+      assert.equal(readJob(root, "issue-7").stage, "intake");
+      assert.equal(fs.existsSync(path.join(root, "factory/jobs/issue-7/intake.lock")), false);
+    }
+  });
   it("launch to recorded verdict with cost to posted comment, in one run", () => {
     const root = setup(); const posts: string[] = [];
     const r = runIntake(root, issue, null, config, deps(out(answer({ verdict: "NEEDS-INFO", questions: ["Which page?"] })), posts), now);
