@@ -121,6 +121,19 @@ describe("copilotReviewVerdict", () => {
       expect(v.requested).toBe(false);
     });
 
+    it("says never requested when the head review was dismissed and no request follows it", () => {
+      const dismissed = { ...review(HEAD, COPILOT, "DISMISSED"), submitted_at: "2026-12-05T16:40:00Z" };
+      const v = copilotReviewVerdict({ reviews: [dismissed], head: HEAD, headDate, timeline: [ev("review_requested", "2026-12-05T16:23:00Z", copilotReq), ev("copilot_work_started", "2026-12-05T16:24:00Z")] });
+      expect(v.ok).toBe(false);
+      expect(v.requested).toBe(false);
+    });
+
+    it("reports still running when a re-request follows the dismissed head review", () => {
+      const dismissed = { ...review(HEAD, COPILOT, "DISMISSED"), submitted_at: "2026-12-05T16:40:00Z" };
+      const v = copilotReviewVerdict({ reviews: [dismissed], head: HEAD, headDate, timeline: [ev("review_requested", "2026-12-05T16:50:00Z", copilotReq)] });
+      expect(v.requested).toBe(true);
+    });
+
     it("counts copilot_work_started as a request", () => {
       const v = copilotReviewVerdict({ ...base, timeline: [ev("copilot_work_started", "2026-12-05T16:24:00Z")] });
       expect(v.requested).toBe(true);

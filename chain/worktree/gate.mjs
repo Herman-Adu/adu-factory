@@ -38,7 +38,13 @@ export function copilotReviewVerdict({ reviews, head, expectedHead, headParents 
 
   // A failed review is either queued or was never asked for; the timeline says which.
   if (timeline && headDate) {
-    const since = Date.parse(headDate);
+    // A Copilot review of this head, even a dismissed one, answered the requests before it;
+    // only a request after it is outstanding.
+    const answeredAt = (reviews ?? [])
+      .filter((r) => r?.user?.login === COPILOT && r.commit_id === head && r.state !== "PENDING")
+      .map((r) => Date.parse(r.submitted_at))
+      .filter(Number.isFinite);
+    const since = Math.max(Date.parse(headDate), ...answeredAt);
     // Only a request for Copilot counts: a human or team review_requested says nothing about it.
     const forCopilot = (e) => /^copilot/i.test(e?.requested_reviewer?.login ?? "") && !e?.requested_team;
     const requested = timeline.some(
