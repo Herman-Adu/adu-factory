@@ -39,8 +39,10 @@ export function copilotReviewVerdict({ reviews, head, expectedHead, headParents 
   // A failed review is either queued or was never asked for; the timeline says which.
   if (timeline && headDate) {
     const since = Date.parse(headDate);
+    // Only a request for Copilot counts: a human or team review_requested says nothing about it.
+    const forCopilot = (e) => /^copilot/i.test(e?.requested_reviewer?.login ?? "") && !e?.requested_team;
     const requested = timeline.some(
-      (e) => (e?.event === "review_requested" || e?.event === "copilot_work_started") && Date.parse(e.created_at) >= since,
+      (e) => ((e?.event === "review_requested" && forCopilot(e)) || e?.event === "copilot_work_started") && Date.parse(e.created_at) >= since,
     );
     if (!requested) {
       return { ok: false, requested, reason: `Copilot review never requested for head ${head}: no review_requested or copilot_work_started since its commit (${headDate}). Re-request once, then ask the owner; do not keep polling` };

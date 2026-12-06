@@ -88,10 +88,11 @@ describe("copilotReviewVerdict", () => {
   describe("never requested vs still running", () => {
     const headDate = "2026-12-05T16:22:49Z";
     const ev = (event, created_at, extra = {}) => ({ event, created_at, ...extra });
+    const copilotReq = { requested_reviewer: { login: "Copilot" } };
     const base = { reviews: [review("old1")], head: HEAD, headDate };
 
     it("says never requested when no request event follows the head commit", () => {
-      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:09:41Z")] });
+      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:09:41Z", copilotReq)] });
       expect(v.ok).toBe(false);
       expect(v.requested).toBe(false);
       expect(v.reason).toMatch(/never requested/i);
@@ -104,10 +105,20 @@ describe("copilotReviewVerdict", () => {
     });
 
     it("reports still running when a review was requested after the head commit", () => {
-      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:23:00Z")] });
+      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:23:00Z", copilotReq)] });
       expect(v.ok).toBe(false);
       expect(v.requested).toBe(true);
       expect(v.reason).toMatch(/requested.*not yet/i);
+    });
+
+    it("ignores a human reviewer request after the head commit", () => {
+      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:23:00Z", { requested_reviewer: { login: "octocat" } })] });
+      expect(v.requested).toBe(false);
+    });
+
+    it("ignores a team reviewer request after the head commit", () => {
+      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:23:00Z", { requested_team: { slug: "core" } })] });
+      expect(v.requested).toBe(false);
     });
 
     it("counts copilot_work_started as a request", () => {
