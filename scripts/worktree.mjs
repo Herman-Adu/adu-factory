@@ -304,7 +304,9 @@ function gate(pr, sha) {
     }
   };
   const mergesOnlyBase = headParents.length > 1 && headParents.slice(1).every(onBase) && isCleanMerge();
-  const v = copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase });
+  const timeline = gh(["--paginate", "--slurp", `repos/{owner}/{repo}/issues/${pr}/timeline?per_page=100`]).flat();
+  const headDate = gh([`repos/{owner}/{repo}/commits/${head}`]).commit.committer.date;
+  const v = copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, headDate });
   console.log(`${v.ok ? "ok" : "refuse"}${v.waived ? " (waived)" : ""}: ${v.reason}`);
   if (!v.ok) throw new Exit(3);
 }
