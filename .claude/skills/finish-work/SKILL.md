@@ -52,7 +52,12 @@ All three must hold on the **head SHA about to merge**:
    exit `0` (exit `3` refuses, and any other failure is a refusal too). The SHA
    pins the head, so the gate and step 4 clear the same commit. Reviews take a
    few minutes per push: re-run every ~30 s for at most 15 minutes, then stop and
-   ask the user, who decides whether to merge without it. The gate prints
+   ask the user, who decides whether to merge without it. If the gate says
+   `never requested`, stop polling: ask the owner to
+   re-request Copilot from the PR's Reviewers control (the `requested_reviewers`
+   API returns 200 and adds nobody), re-run the gate once they have, and if it
+   still says never requested ask the user. A waiver
+   applies to that head only, never as a standing rule. The gate prints
    `ok (waived)` for an `update-branch` merge commit; say so in the report.
    The rule and its waivers live in `scripts/worktree/gate.mjs`.
 3. No unresolved review thread, listed exactly as `resolve-review-suggestions`

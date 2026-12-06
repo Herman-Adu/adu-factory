@@ -85,4 +85,68 @@ describe("copilotReviewVerdict", () => {
       expect(copilotReviewVerdict({ reviews: [review("prev", COPILOT, "DISMISSED")], head: HEAD, ...merge }).ok).toBe(false);
     });
   });
+  describe("never requested vs still running", () => {
+    const headDate = "2026-12-05T16:22:49Z";
+    const ev = (event, created_at, extra = {}) => ({ event, created_at, ...extra });
+    const copilotReq = { requested_reviewer: { login: "Copilot" } };
+    const base = { reviews: [review("old1")], head: HEAD, headDate };
+
+    it("says never requested when no request event follows the head commit", () => {
+      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:09:41Z", copilotReq)] });
+      expect(v.ok).toBe(false);
+      expect(v.requested).toBe(false);
+      expect(v.reason).toMatch(/never requested/i);
+    });
+
+    it("says never requested with an empty timeline and no reviews", () => {
+      const v = copilotReviewVerdict({ reviews: [], head: HEAD, headDate, timeline: [] });
+      expect(v.requested).toBe(false);
+      expect(v.reason).toMatch(/never requested/i);
+    });
+
+    it("reports still running when a review was requested after the head commit", () => {
+      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:23:00Z", copilotReq)] });
+      expect(v.ok).toBe(false);
+      expect(v.requested).toBe(true);
+      expect(v.reason).toMatch(/requested.*not yet/i);
+    });
+
+    it("ignores a human reviewer request after the head commit", () => {
+      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:23:00Z", { requested_reviewer: { login: "octocat" } })] });
+      expect(v.requested).toBe(false);
+    });
+
+    it("ignores a team reviewer request after the head commit", () => {
+      const v = copilotReviewVerdict({ ...base, timeline: [ev("review_requested", "2026-12-05T16:23:00Z", { requested_team: { slug: "core" } })] });
+      expect(v.requested).toBe(false);
+    });
+
+    it("says never requested when the head review was dismissed and no request follows it", () => {
+      const dismissed = { ...review(HEAD, COPILOT, "DISMISSED"), submitted_at: "2026-12-05T16:40:00Z" };
+      const v = copilotReviewVerdict({ reviews: [dismissed], head: HEAD, headDate, timeline: [ev("review_requested", "2026-12-05T16:23:00Z", copilotReq), ev("copilot_work_started", "2026-12-05T16:24:00Z")] });
+      expect(v.ok).toBe(false);
+      expect(v.requested).toBe(false);
+    });
+
+    it("reports still running when a re-request follows the dismissed head review", () => {
+      const dismissed = { ...review(HEAD, COPILOT, "DISMISSED"), submitted_at: "2026-12-05T16:40:00Z" };
+      const v = copilotReviewVerdict({ reviews: [dismissed], head: HEAD, headDate, timeline: [ev("review_requested", "2026-12-05T16:50:00Z", copilotReq)] });
+      expect(v.requested).toBe(true);
+    });
+
+    it("counts copilot_work_started as a request", () => {
+      const v = copilotReviewVerdict({ ...base, timeline: [ev("copilot_work_started", "2026-12-05T16:24:00Z")] });
+      expect(v.requested).toBe(true);
+    });
+
+    it("falls back to the plain reason when the timeline is unknown", () => {
+      const v = copilotReviewVerdict(base);
+      expect(v.requested === undefined).toBe(true);
+      expect(v.reason).toMatch(/older/);
+    });
+
+    it("never overrides a pass", () => {
+      expect(copilotReviewVerdict({ reviews: [review(HEAD)], head: HEAD, headDate, timeline: [] }).ok).toBe(true);
+    });
+  });
 });
