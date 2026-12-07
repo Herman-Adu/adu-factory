@@ -276,6 +276,13 @@ describe("copilotReviewVerdict", () => {
       }
     });
 
+    it("cannot tell about a re-request made while the failed run was still queued", () => {
+      indeterminate(verdict({
+        runs: [copilotRun("10:25:00", { ...failed, run_started_at: at("10:25:40") })],
+        timeline: [request("10:25:30")],
+      }));
+    });
+
     it("sees a re-run, which keeps the original created_at", () => {
       stillRunning(verdict({
         reviews: [reviewedAt(HEAD, "10:40:00", "DISMISSED")],

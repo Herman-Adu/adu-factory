@@ -50,11 +50,11 @@ function outstandingRequest({ reviews, head, pr, timeline, runs, pushes }) {
   const arrivedAt = pushedAt.length ? Math.max(...pushedAt) : Infinity;
   // A review that landed strictly before this head arrived answered every request before it.
   const reviewSettledAt = Number.isFinite(arrivedAt) ? lastReviewAt(submitted.filter((r) => Date.parse(r.submitted_at) < arrivedAt)) : -Infinity;
-  // A Copilot run for this head that failed answered the requests before it started. A re-request
-  // made while it was still running may have a new run that is not listed yet.
+  // A Copilot run for this head that failed answered the requests before it was created. A re-request
+  // made while it was queued or running may have a new run that is not listed yet.
   const failed = own.filter(runFailed);
   const latest = (times) => Math.max(-Infinity, ...times.map((t) => Date.parse(t)).filter(Number.isFinite));
-  const failedStartedAt = latest(failed.map((r) => r.run_started_at ?? r.created_at));
+  const failedCreatedAt = latest(failed.map((r) => r.created_at));
   const failedEndedAt = latest(failed.map((r) => r.updated_at));
   // Only a request for Copilot counts: a human or team review_requested says nothing about it.
   const forCopilot = (e) => /^copilot/i.test(e?.requested_reviewer?.login ?? "") && !e?.requested_team;
@@ -62,7 +62,7 @@ function outstandingRequest({ reviews, head, pr, timeline, runs, pushes }) {
     .filter((e) => (e?.event === "review_requested" && forCopilot(e)) || e?.event === "copilot_work_started")
     .map((e) => ({ event: e.event, at: Date.parse(e.created_at) }))
     // copilot_work_started is the failed run's own echo, so only its end settles that.
-    .filter((e) => e.at >= headReviewedAt && e.at >= reviewSettledAt && e.at >= (e.event === "review_requested" ? failedStartedAt : failedEndedAt));
+    .filter((e) => e.at >= headReviewedAt && e.at >= reviewSettledAt && e.at >= (e.event === "review_requested" ? failedCreatedAt : failedEndedAt));
   // An unfinished run may still deliver, even if it started before a review of this head: runs can
   // overlap. A finished one starting in the same second as that review may or may not have written it.
   const maybeLive = (r) => !runFailed(r) && (r.status !== "completed" || Date.parse(r.run_started_at ?? r.created_at) >= headReviewedAt);
