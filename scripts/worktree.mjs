@@ -314,7 +314,7 @@ function gate(pr, sha) {
   };
   const timeline = tryPages(`repos/{owner}/{repo}/issues/${pr}/timeline?per_page=100`)?.flat();
   const runs = tryPages(`repos/{owner}/{repo}/actions/runs?head_sha=${head}&per_page=100`)?.flatMap((page) => page.workflow_runs);
-  const v = copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, headRef: prData.head.ref });
+  const v = copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, headRef: prData.head.ref, pr: prData.number });
   console.log(`${v.ok ? "ok" : "refuse"}${v.waived ? " (waived)" : ""}: ${v.reason}`);
   if (!v.ok) throw new Exit(3);
 }

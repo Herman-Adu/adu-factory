@@ -92,8 +92,8 @@ describe("copilotReviewVerdict", () => {
     const request = (time, extra = copilotReq) => ev("review_requested", time, extra);
     const reviewedAt = (commit_id, time, state) => ({ ...review(commit_id, COPILOT, state), submitted_at: at(time) });
     const run = (time, extra = {}) => ({ head_sha: HEAD, head_branch: "feat/x", event: "pull_request", path: ".github/workflows/ci.yml", created_at: at(time), ...extra });
-    const copilotRun = (time, extra = {}) => run(time, { event: "dynamic", path: "dynamic/agents/copilot-pull-request-reviewer", ...extra });
-    const verdict = (input) => copilotReviewVerdict({ reviews: [], head: HEAD, headRef: "feat/x", timeline: [], runs: [run("10:20:00")], ...input });
+    const copilotRun = (time, extra = {}) => run(time, { event: "dynamic", path: "dynamic/agents/copilot-pull-request-reviewer", pull_requests: [{ number: 7 }], ...extra });
+    const verdict = (input) => copilotReviewVerdict({ reviews: [], head: HEAD, headRef: "feat/x", pr: 7, timeline: [], runs: [run("10:20:00")], ...input });
 
     const neverRequested = (v) => {
       expect(v.ok).toBe(false);
@@ -198,6 +198,32 @@ describe("copilotReviewVerdict", () => {
 
     it("reports still running when a re-request follows a failed Copilot run", () => {
       stillRunning(verdict({ runs: [run("10:20:00"), copilotRun("10:25:00", failed)], timeline: [request("10:30:00")] }));
+    });
+
+    // Timestamps have one-second resolution, so a tie does not say which came first.
+    it("cannot tell when a request and the failed run share a second", () => {
+      indeterminate(verdict({ runs: [run("10:20:00"), copilotRun("10:25:00", failed)], timeline: [request("10:26:00")] }));
+    });
+
+    it("cannot tell when a request and the dismissed head review share a second", () => {
+      indeterminate(verdict({ reviews: [reviewedAt(HEAD, "10:40:00", "DISMISSED")], timeline: [request("10:40:00")] }));
+    });
+
+    // Two PRs can share a head sha, and the runs lookup is repository-wide.
+    const otherPr = { pull_requests: [{ number: 8 }] };
+
+    it("ignores a Copilot run of another PR on the same sha", () => {
+      neverRequested(verdict({ runs: [copilotRun("10:23:00", otherPr)] }));
+    });
+
+    it("does not let another PR's failed run answer this PR's request", () => {
+      stillRunning(verdict({ runs: [run("10:20:00"), copilotRun("10:25:00", { ...failed, ...otherPr })], timeline: [request("10:25:00")] }));
+    });
+
+    it("cannot tell from a live Copilot run that names no single PR", () => {
+      for (const pull_requests of [undefined, [], [{ number: 7 }, { number: 8 }]]) {
+        indeterminate(verdict({ runs: [copilotRun("10:23:00", { pull_requests })] }));
+      }
     });
 
     it("sees a re-run, which keeps the original created_at", () => {
