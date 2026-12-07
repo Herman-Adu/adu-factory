@@ -137,6 +137,10 @@ describe("copilotReviewVerdict", () => {
       indeterminate(verdict({ timeline: [request("10:20:00")] }));
     });
 
+    it("cannot tell when the previous head's review and the push share a second", () => {
+      indeterminate(verdict({ reviews: [reviewedAt("headA", "10:20:00")], timeline: [request("10:05:00")] }));
+    });
+
     it("dates a head pushed again by its latest push", () => {
       const pushes = [pushed("10:20:00"), pushed("10:00:00")];
       indeterminate(verdict({ pushes, timeline: [request("10:15:00")] }));

@@ -48,8 +48,8 @@ function outstandingRequest({ reviews, head, pr, timeline, runs, pushes }) {
   // When the branch was last pushed to this sha; Infinity if there is no record.
   const pushedAt = (pushes ?? []).filter((p) => p?.after === head).map((p) => Date.parse(p.timestamp)).filter(Number.isFinite);
   const arrivedAt = pushedAt.length ? Math.max(...pushedAt) : Infinity;
-  // A review that landed before this head arrived answered every request before it.
-  const reviewSettledAt = Number.isFinite(arrivedAt) ? lastReviewAt(submitted.filter((r) => Date.parse(r.submitted_at) <= arrivedAt)) : -Infinity;
+  // A review that landed strictly before this head arrived answered every request before it.
+  const reviewSettledAt = Number.isFinite(arrivedAt) ? lastReviewAt(submitted.filter((r) => Date.parse(r.submitted_at) < arrivedAt)) : -Infinity;
   // A Copilot run for this head that failed answered the requests before it started. A re-request
   // made while it was still running may have a new run that is not listed yet.
   const failed = own.filter(runFailed);
