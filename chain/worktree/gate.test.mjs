@@ -92,7 +92,7 @@ describe("copilotReviewVerdict", () => {
     const request = (time, extra = copilotReq) => ev("review_requested", time, extra);
     const reviewedAt = (commit_id, time, state) => ({ ...review(commit_id, COPILOT, state), submitted_at: at(time) });
     const pushed = (time, extra = {}) => ({ after: HEAD, timestamp: at(time), ...extra });
-    const copilotRun = (time, extra = {}) => ({ head_sha: HEAD, event: "dynamic", path: "dynamic/agents/copilot-pull-request-reviewer", pull_requests: [{ number: 7 }], created_at: at(time), ...extra });
+    const copilotRun = (time, extra = {}) => ({ head_sha: HEAD, event: "dynamic", path: "dynamic/agents/copilot-pull-request-reviewer", pull_requests: [{ number: 7 }], created_at: at(time), status: "completed", conclusion: "success", ...extra });
     const verdict = (input) => copilotReviewVerdict({ reviews: [], head: HEAD, pr: 7, timeline: [], runs: [], pushes: [pushed("10:20:00")], ...input });
 
     const neverRequested = (v) => {
@@ -261,6 +261,15 @@ describe("copilotReviewVerdict", () => {
         reviews: [reviewedAt(HEAD, "10:40:00", "DISMISSED")],
         runs: [copilotRun("10:40:00", { status: "in_progress" })],
       }));
+    });
+
+    it("cannot tell about a run still active when an overlapping run's review was dismissed", () => {
+      for (const status of ["queued", "in_progress"]) {
+        indeterminate(verdict({
+          reviews: [reviewedAt(HEAD, "10:40:00", "DISMISSED")],
+          runs: [copilotRun("10:35:00", { status, conclusion: null })],
+        }));
+      }
     });
 
     it("sees a re-run, which keeps the original created_at", () => {

@@ -63,8 +63,9 @@ function outstandingRequest({ reviews, head, pr, timeline, runs, pushes }) {
     .map((e) => ({ event: e.event, at: Date.parse(e.created_at) }))
     // copilot_work_started is the failed run's own echo, so only its end settles that.
     .filter((e) => e.at >= headReviewedAt && e.at >= reviewSettledAt && e.at >= (e.event === "review_requested" ? failedStartedAt : failedEndedAt));
-  // A run starting in the same second as a review of this head may or may not be the one that wrote it.
-  const maybeLive = (r) => !runFailed(r) && Date.parse(r.run_started_at ?? r.created_at) >= headReviewedAt;
+  // An unfinished run may still deliver, even if it started before a review of this head: runs can
+  // overlap. A finished one starting in the same second as that review may or may not have written it.
+  const maybeLive = (r) => !runFailed(r) && (r.status !== "completed" || Date.parse(r.run_started_at ?? r.created_at) >= headReviewedAt);
   if (openRequests.length === 0) return [...own, ...unclear].some(maybeLive) ? undefined : false;
 
   // Only a request made after the head arrived is surely for it; copilot_work_started can lag from
