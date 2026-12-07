@@ -48,6 +48,7 @@ describe("the shipped station skills", () => {
     const watch = read("make-pr").split("\n## 5.")[1].split("\n## 6.")[0].replace(/\s+/g, " ");
     expect(watch).toMatch(/20 minutes from the start of the watch/);
     expect(watch).toMatch(/`timeout_ms`/);
+    expect(watch).toContain("dynamic/agents/copilot-pull-request-reviewer");
     expect(watch).toContain("Review unavailable: no review run for <sha>");
     expect(watch).toContain("Review unavailable: run for <sha> not completed");
     expect(watch).toContain("Review unavailable: could not watch the run for <sha>");

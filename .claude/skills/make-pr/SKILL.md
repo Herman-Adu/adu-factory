@@ -74,6 +74,9 @@ the unresolved review threads. The Stop hook refuses a `make-pr` turn that
 pushed but started no such watch (an abort before the push, such as on `main`,
 has nothing to watch).
 
+Pick the run by its `path`, `dynamic/agents/copilot-pull-request-reviewer`: one
+that fails at startup is named `dynamic`, so a match on the name alone misses it.
+
 **Deadline: 20 minutes from the start of the watch**, which you start straight
 after the push. The watch command counts it down itself, treats a failed poll as
 "keep polling", and at the deadline prints what its last poll saw and exits. Set
