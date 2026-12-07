@@ -176,8 +176,9 @@ node scripts/worktree.mjs gate <pr> <sha>   # <sha>: the full `git rev-parse HEA
 ```
 
 Exit `0` means the review is in. `ok (waived)` is also exit `0`: the head only
-merges main onto a reviewed commit, so say that in the report. On a refusal, the
-gate's line says what to do:
+merges main onto a reviewed commit, so say that in the report. On anything else,
+act on the gate's line as follows. Where this differs from the advice the line
+prints, follow this:
 
 - `keep waiting` (pending, or `cannot tell`): poll every ~30 s.
 - `never requested`: in the first 5 minutes of the watch the run may not be
@@ -186,12 +187,12 @@ gate's line says what to do:
 - `head moved`: GitHub can lag a push, so keep polling for those 5 minutes. If
   the PR head is still another commit, someone else pushed: update the worktree
   and start a new watch on that head.
-- Any other failure (a lookup that errored): keep polling.
+- Any other refusal or error: keep polling.
 
-**Deadline: 20 minutes from the start of the watch**, which you start straight
-after the push (or on reaching this section, with nothing pushed). Run the poll
+**Deadline: 20 minutes from the start of the watch**, which you start on
+reaching this section. Run the poll
 as a background watch (the Monitor tool, `timeout_ms` `1500000`) whose command
-counts the deadline itself, and prints the gate's last line when it exits.
+counts the deadline itself, and prints the gate's last line (`2>&1`: errors go to stderr) when it exits.
 
 When you stop without a review, do not verify: report the head as unreviewed,
 quote the gate's line, and let the user decide. For `never requested` or
@@ -199,7 +200,7 @@ quote the gate's line, and let the user decide. For `never requested` or
 start one new watch. A head with no review is never clean.
 
 When the review is in, load the threads (Phase 3) and read the review's summary
-and any new plain comment (`pulls/<n>/reviews`, `issues/<n>/comments`):
+and any new plain comment (`pulls/<n>/reviews`, `issues/<n>/comments`, both with `--paginate`):
 
 - **New unresolved threads**: run Phases 3 to 7 again, then wait for the next
   head.
@@ -247,7 +248,8 @@ stdout verbatim as the last thing in the message (`docs/agents/rungs.md`). The
 script ticks `resolve-review-suggestions` only when no thread is left open and
 names the blocker otherwise; `finish-work` refuses unresolved threads. The tick
 counts any review on the PR, not the head's, so when you stop without verify, say
-why just above the block: its `next: verify` does not apply.
+why just above the block: any `next: verify` in it does
+not apply.
 
 A green verify on a matching head plus a clean PR means the PR is ready for the
 user to merge. `/finish-work` stays user-invoked.
