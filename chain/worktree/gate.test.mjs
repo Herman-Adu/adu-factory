@@ -207,7 +207,7 @@ describe("copilotReviewVerdict", () => {
     const failed = { status: "completed", conclusion: "startup_failure", updated_at: at("10:26:00") };
 
     it("stops waiting when Copilot's run for this head failed, naming the conclusion", () => {
-      const v = verdict({ runs: [copilotRun("10:25:00", failed)], timeline: [request("10:25:00")] });
+      const v = verdict({ runs: [copilotRun("10:25:00", failed)], timeline: [request("10:24:50")] });
       expect(v.requested).toBe(false);
       expect(v.reason).toMatch(/startup_failure/);
       expect(/never requested/i.test(v.reason)).toBe(false);
@@ -241,6 +241,26 @@ describe("copilotReviewVerdict", () => {
       for (const pull_requests of [undefined, [], [{ number: 7 }, { number: 8 }]]) {
         indeterminate(verdict({ runs: [copilotRun("10:23:00", { pull_requests })] }));
       }
+    });
+
+    it("stops waiting when the failed run logged that work had started", () => {
+      const v = verdict({ runs: [copilotRun("10:25:00", failed)], timeline: [request("10:24:50"), ev("copilot_work_started", "10:25:20")] });
+      expect(v.requested).toBe(false);
+      expect(v.reason).toMatch(/startup_failure/);
+    });
+
+    // The new run may not be listed yet, so the old one's failure does not answer the re-request.
+    it("cannot tell about a re-request made before the failed run finished", () => {
+      for (const time of ["10:25:00", "10:25:30"]) {
+        indeterminate(verdict({ runs: [copilotRun("10:25:00", failed)], timeline: [request(time)] }));
+      }
+    });
+
+    it("cannot tell when a Copilot run starts in the same second as the dismissed head review", () => {
+      indeterminate(verdict({
+        reviews: [reviewedAt(HEAD, "10:40:00", "DISMISSED")],
+        runs: [copilotRun("10:40:00", { status: "in_progress" })],
+      }));
     });
 
     it("sees a re-run, which keeps the original created_at", () => {

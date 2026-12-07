@@ -48,23 +48,28 @@ function outstandingRequest({ reviews, head, pr, timeline, runs, pushes }) {
   // When the branch was last pushed to this sha; Infinity if there is no record.
   const pushedAt = (pushes ?? []).filter((p) => p?.after === head).map((p) => Date.parse(p.timestamp)).filter(Number.isFinite);
   const arrivedAt = pushedAt.length ? Math.max(...pushedAt) : Infinity;
-  // A review that landed before this head arrived answered every request before it,
-  // and so did a Copilot run for this head that failed.
-  const settledAt = Math.max(
-    Number.isFinite(arrivedAt) ? lastReviewAt(submitted.filter((r) => Date.parse(r.submitted_at) <= arrivedAt)) : -Infinity,
-    ...own.filter(runFailed).map((r) => Date.parse(r.updated_at)).filter(Number.isFinite),
-  );
+  // A review that landed before this head arrived answered every request before it.
+  const reviewSettledAt = Number.isFinite(arrivedAt) ? lastReviewAt(submitted.filter((r) => Date.parse(r.submitted_at) <= arrivedAt)) : -Infinity;
+  // A Copilot run for this head that failed answered the requests before it started. A re-request
+  // made while it was still running may have a new run that is not listed yet.
+  const failed = own.filter(runFailed);
+  const latest = (times) => Math.max(-Infinity, ...times.map((t) => Date.parse(t)).filter(Number.isFinite));
+  const failedStartedAt = latest(failed.map((r) => r.run_started_at ?? r.created_at));
+  const failedEndedAt = latest(failed.map((r) => r.updated_at));
   // Only a request for Copilot counts: a human or team review_requested says nothing about it.
   const forCopilot = (e) => /^copilot/i.test(e?.requested_reviewer?.login ?? "") && !e?.requested_team;
   const openRequests = timeline
     .filter((e) => (e?.event === "review_requested" && forCopilot(e)) || e?.event === "copilot_work_started")
     .map((e) => ({ event: e.event, at: Date.parse(e.created_at) }))
-    .filter((e) => e.at >= headReviewedAt && e.at >= settledAt);
-  if (openRequests.length === 0) return unclear.some(live) ? undefined : false;
+    // copilot_work_started is the failed run's own echo, so only its end settles that.
+    .filter((e) => e.at >= headReviewedAt && e.at >= reviewSettledAt && e.at >= (e.event === "review_requested" ? failedStartedAt : failedEndedAt));
+  // A run starting in the same second as a review of this head may or may not be the one that wrote it.
+  const maybeLive = (r) => !runFailed(r) && Date.parse(r.run_started_at ?? r.created_at) >= headReviewedAt;
+  if (openRequests.length === 0) return [...own, ...unclear].some(maybeLive) ? undefined : false;
 
   // Only a request made after the head arrived is surely for it; copilot_work_started can lag from
   // the previous head. Timestamps are whole seconds, so a tie with the push or an answer proves nothing.
-  const pending = (e) => e.event === "review_requested" && e.at > arrivedAt && e.at > headReviewedAt && e.at > settledAt;
+  const pending = (e) => e.event === "review_requested" && e.at > arrivedAt && e.at > headReviewedAt && e.at > reviewSettledAt && e.at > failedEndedAt;
   return openRequests.some(pending) ? true : undefined;
 }
 
