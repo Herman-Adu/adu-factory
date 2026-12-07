@@ -44,6 +44,21 @@ describe("the shipped station skills", () => {
     expect(hits).toEqual([]);
   });
 
+  it("make-pr gives the review watch a deadline, and a missed review is unavailable, never clean", () => {
+    const text = read("make-pr");
+    const section = /\n## 5\.([\s\S]*?)\n## 6\./;
+    expect(text).toMatch(section); // fails here, naming the headings, if either is renumbered
+    const watch = text.match(section)[1].replace(/\s+/g, " ");
+    expect(watch).toMatch(/20 minutes from the start of the watch/);
+    expect(watch).toMatch(/`timeout_ms`/);
+    expect(watch).toContain("dynamic/agents/copilot-pull-request-reviewer");
+    expect(watch).toContain("Review unavailable: no review run for <sha>");
+    expect(watch).toContain("Review unavailable: run for <sha> not completed");
+    expect(watch).toContain("Review unavailable: could not watch the run for <sha>");
+    expect(watch).toMatch(/one watch per push/);
+    expect(watch).toContain("A failed, missing or unavailable review is never clean");
+  });
+
   it("the set is exactly the stations: a repo-specific skill does not ship by accident", () => {
     const dirs = fs.readdirSync(here, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
     expect(dirs.sort()).toEqual([...STATIONS].sort());

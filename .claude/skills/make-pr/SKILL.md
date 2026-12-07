@@ -74,19 +74,36 @@ the unresolved review threads. The Stop hook refuses a `make-pr` turn that
 pushed but started no such watch (an abort before the push, such as on `main`,
 has nothing to watch).
 
+Pick the run by its `path`, `dynamic/agents/copilot-pull-request-reviewer`: one
+that fails at startup is named `dynamic`, so a match on the name alone misses it.
+
+**Deadline: 20 minutes from the start of the watch**, which you start straight
+after the push. The watch command counts it down itself, treats a failed poll as
+"keep polling", and at the deadline prints what its last poll saw and exits. Set
+the Monitor's `timeout_ms` to `1500000` (25 minutes), past the 20-minute
+deadline, so the command speaks first. Once the watch has ended, report and finish the station: one watch
+per push.
+
 A `completed` run is not a clean review: a failed or cancelled run is also
 `completed`. Check the run's `conclusion` is `success` and that
 `gh api repos/{owner}/{repo}/pulls/<pr>/reviews` holds a non-dismissed Copilot
 review whose `commit_id` is the pushed SHA.
 
-When the watch reports, tell the user one of three things, and nothing else is
-the end of this station:
+When the watch ends, however it ends, tell the user one of these lines, and
+nothing else is the end of this station:
 
 - `N unresolved threads: run /resolve-review-suggestions <pr> in <worktree path>`
 - `Review clean, no conversations to resolve: verify can run`: only with a
   `success` conclusion, a submitted review for the pushed SHA, and zero threads
-- `Review run failed (<conclusion>)` or `No Copilot review submitted for <sha>`:
-  never report these as clean
+- `Review run failed (<conclusion>)`
+- `No Copilot review submitted for <sha>`
+- `Review unavailable: no review run for <sha>`: the last poll found no run
+- `Review unavailable: run for <sha> not completed`: the last poll found it
+  unfinished
+- `Review unavailable: could not watch the run for <sha>`: the last poll failed,
+  or the watch ended without printing a case
+
+A failed, missing or unavailable review is never clean.
 
 ## 6. Report
 
@@ -95,7 +112,7 @@ PR:      <url>
 Branch:  <branch> -> main
 Commits: <n>
 Issue:   #<n> <title>
-Review:  watching (Copilot review running on <sha>)
+Review:  watching for the Copilot review of <sha>
 ```
 
 Then run `node scripts/worktree.mjs rungs <n>` and paste its stdout verbatim as
