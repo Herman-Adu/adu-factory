@@ -78,25 +78,27 @@ has nothing to watch).
 itself, treats a failed poll as "keep polling", and at the deadline prints which
 case it hit and exits: no run for the SHA, or a run not `completed`. Set the
 Monitor's `timeout_ms` to `1500000`, past the deadline, so the command speaks
-first. At the deadline, or if the Monitor expires silently, the review is
-unavailable: report it and do not re-arm the watch.
+first. A watch that never polled successfully, or a Monitor that expires
+silently, saw neither case. Do not re-arm the watch after any of these.
 
 A `completed` run is not a clean review: a failed or cancelled run is also
 `completed`. Check the run's `conclusion` is `success` and that
 `gh api repos/{owner}/{repo}/pulls/<pr>/reviews` holds a non-dismissed Copilot
 review whose `commit_id` is the pushed SHA.
 
-When the watch reports, tell the user one of four things, and nothing else is
-the end of this station:
+When the watch reports, or expires, tell the user one of four things, and nothing
+else is the end of this station:
 
 - `N unresolved threads: run /resolve-review-suggestions <pr> in <worktree path>`
 - `Review clean, no conversations to resolve: verify can run`: only with a
   `success` conclusion, a submitted review for the pushed SHA, and zero threads
-- `Review run failed (<conclusion>)` or `No Copilot review submitted for <sha>`:
-  never report these as clean
-- `Review unavailable: no review run for <sha>` or
-  `Review unavailable: run for <sha> not completed`: the deadline passed; never
-  report these as clean
+- `Review run failed (<conclusion>)` or `No Copilot review submitted for <sha>`
+- `Review unavailable: no review run for <sha>`,
+  `Review unavailable: run for <sha> not completed` or
+  `Review unavailable: could not watch the run for <sha>` (no successful poll, or
+  a silent expiry)
+
+Never report the last two kinds as clean.
 
 ## 6. Report
 

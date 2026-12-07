@@ -50,6 +50,7 @@ describe("the shipped station skills", () => {
     expect(watch).toMatch(/`timeout_ms`/);
     expect(watch).toContain("Review unavailable: no review run for <sha>");
     expect(watch).toContain("Review unavailable: run for <sha> not completed");
+    expect(watch).toContain("Review unavailable: could not watch the run for <sha>");
     expect(watch).toMatch(/do not re-arm/i);
   });
 
