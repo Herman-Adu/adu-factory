@@ -63,8 +63,8 @@ function outstandingRequest({ reviews, head, pr, timeline, runs, pushes }) {
   if (openRequests.length === 0) return unclear.some(live) ? undefined : false;
 
   // Only a request made after the head arrived is surely for it; copilot_work_started can lag from
-  // the previous head. Timestamps are whole seconds, so a tie with an answer proves nothing.
-  const pending = (e) => e.event === "review_requested" && e.at >= arrivedAt && e.at > headReviewedAt && e.at > settledAt;
+  // the previous head. Timestamps are whole seconds, so a tie with the push or an answer proves nothing.
+  const pending = (e) => e.event === "review_requested" && e.at > arrivedAt && e.at > headReviewedAt && e.at > settledAt;
   return openRequests.some(pending) ? true : undefined;
 }
 
