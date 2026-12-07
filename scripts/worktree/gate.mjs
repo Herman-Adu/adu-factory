@@ -5,9 +5,77 @@
 
 export const COPILOT = "copilot-pull-request-reviewer[bot]";
 
+const COPILOT_RUN = "dynamic/agents/copilot-pull-request-reviewer";
+
+// When Copilot last submitted one of these reviews; -Infinity if never.
+const lastReviewAt = (reviews) =>
+  Math.max(-Infinity, ...reviews.map((r) => Date.parse(r.submitted_at)).filter(Number.isFinite));
+
+// A pending review was never submitted.
+const submittedByCopilot = (reviews) => (reviews ?? []).filter((r) => r?.user?.login === COPILOT && r.state !== "PENDING");
+
+// A completed run that did not succeed will deliver no review.
+const runFailed = (r) => r.status === "completed" && r.conclusion !== "success";
+
+// The runs lookup is repository-wide and PRs can share a head sha. `own` runs name this PR
+// alone; `unclear` ones name no PR, or this one among others.
+function copilotRunsFor(runs, head, pr) {
+  const own = [];
+  const unclear = [];
+  for (const r of runs ?? []) {
+    if (r?.head_sha !== head || r.path !== COPILOT_RUN) continue;
+    const prs = (r.pull_requests ?? []).map((p) => p.number);
+    if (prs.length === 1 && prs[0] === pr) own.push(r);
+    else if (prs.length === 0 || prs.includes(pr)) unclear.push(r);
+  }
+  return { own, unclear };
+}
+
+// Was a review asked for this head and not yet delivered? true, false, or undefined
+// when the evidence cannot say. A commit date does not say when a sha became the PR
+// head, and a workflow run only that it had by then, so the branch's push record dates it (adu-factory#59).
+function outstandingRequest({ reviews, head, pr, timeline, runs, pushes }) {
+  if (!runs) return undefined;
+  const submitted = submittedByCopilot(reviews);
+  const headReviewedAt = lastReviewAt(submitted.filter((r) => r.commit_id === head));
+
+  // Copilot's own run for this PR and sha is direct evidence, unless it failed or a review of it
+  // already landed after. A re-run keeps created_at and moves only run_started_at.
+  const { own, unclear } = copilotRunsFor(runs, head, pr);
+  const live = (r) => !runFailed(r) && Date.parse(r.run_started_at ?? r.created_at) > headReviewedAt;
+  if (own.some(live)) return true;
+
+  // When the branch was last pushed to this sha; Infinity if there is no record.
+  const pushedAt = (pushes ?? []).filter((p) => p?.after === head).map((p) => Date.parse(p.timestamp)).filter(Number.isFinite);
+  const arrivedAt = pushedAt.length ? Math.max(...pushedAt) : Infinity;
+  // A review that landed strictly before this head arrived answered every request before it.
+  const reviewSettledAt = Number.isFinite(arrivedAt) ? lastReviewAt(submitted.filter((r) => Date.parse(r.submitted_at) < arrivedAt)) : -Infinity;
+  // A Copilot run for this head that failed answered the requests before it was created. A re-request
+  // made while it was queued or running may have a new run that is not listed yet.
+  const failed = own.filter(runFailed);
+  const latest = (times) => Math.max(-Infinity, ...times.map((t) => Date.parse(t)).filter(Number.isFinite));
+  const failedCreatedAt = latest(failed.map((r) => r.created_at));
+  const failedEndedAt = latest(failed.map((r) => r.updated_at));
+  // Only a request for Copilot counts: a human or team review_requested says nothing about it.
+  const forCopilot = (e) => /^copilot/i.test(e?.requested_reviewer?.login ?? "") && !e?.requested_team;
+  const openRequests = timeline
+    .filter((e) => (e?.event === "review_requested" && forCopilot(e)) || e?.event === "copilot_work_started")
+    .map((e) => ({ event: e.event, at: Date.parse(e.created_at) }))
+    // copilot_work_started is the failed run's own echo, so only its end settles that.
+    .filter((e) => e.at >= headReviewedAt && e.at >= reviewSettledAt && e.at >= (e.event === "review_requested" ? failedCreatedAt : failedEndedAt));
+  // An unfinished run may still deliver, even if it started before a review of this head: runs can
+  // overlap. A finished one starting in the same second as that review may or may not have written it.
+  const maybeLive = (r) => !runFailed(r) && (r.status !== "completed" || Date.parse(r.run_started_at ?? r.created_at) >= headReviewedAt);
+  if (openRequests.length === 0) return [...own, ...unclear].some(maybeLive) ? undefined : false;
+
+  // Only a request made after the head arrived is surely for it; copilot_work_started can lag from
+  // the previous head. Timestamps are whole seconds, so a tie with the push or an answer proves nothing.
+  const pending = (e) => e.event === "review_requested" && e.at > arrivedAt && e.at > headReviewedAt && e.at > reviewSettledAt && e.at > failedEndedAt;
+  return openRequests.some(pending) ? true : undefined;
+}
+
 // A dismissed review no longer stands, a pending one was never submitted.
-const standing = (reviews) =>
-  (reviews ?? []).filter((r) => r?.user?.login === COPILOT && r.state !== "PENDING" && r.state !== "DISMISSED");
+const standing = (reviews) => submittedByCopilot(reviews).filter((r) => r.state !== "DISMISSED");
 
 /**
  * @param {object} input
@@ -16,11 +84,13 @@ const standing = (reviews) =>
  * @param {string} [input.expectedHead]   The sha the caller cleared; a different head is refused.
  * @param {string[]} [input.headParents]  Parents of the head commit.
  * @param {boolean} [input.mergesOnlyBase] Every parent after the first is already on the base branch.
- * @param {object[]} [input.timeline]    REST issue timeline; with headDate, tells "never requested" from "still running".
- * @param {string} [input.headDate]       Commit date of the head.
- * @returns {{ ok: boolean, waived?: boolean, requested?: boolean, reason: string }}
+ * @param {object[]} [input.timeline]     REST issue timeline; with runs and pushes, says whether a review is pending.
+ * @param {object[]} [input.runs]         REST `actions/runs` for the head sha.
+ * @param {object[]} [input.pushes]       REST `activity` for the PR's head branch.
+ * @param {number} [input.pr]             The PR's number.
+ * @returns {{ ok: boolean, waived?: boolean, requested?: boolean, reason: string }} `requested` is absent when unknown.
  */
-export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, headDate }) {
+export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr }) {
   if (!head) return { ok: false, reason: "no head sha to check" };
   if (expectedHead && expectedHead !== head) {
     return { ok: false, reason: `head moved: cleared ${expectedHead}, PR is now at ${head}` };
@@ -36,22 +106,18 @@ export function copilotReviewVerdict({ reviews, head, expectedHead, headParents 
     return { ok: true, waived: true, reason: `${head} only merges main; Copilot reviewed ${headParents[0]}` };
   }
 
-  // A failed review is either queued or was never asked for; the timeline says which.
-  if (timeline && headDate) {
-    // A Copilot review of this head, even a dismissed one, answered the requests before it;
-    // only a request after it is outstanding.
-    const answeredAt = (reviews ?? [])
-      .filter((r) => r?.user?.login === COPILOT && r.commit_id === head && r.state !== "PENDING")
-      .map((r) => Date.parse(r.submitted_at))
-      .filter(Number.isFinite);
-    const since = Math.max(Date.parse(headDate), ...answeredAt);
-    // Only a request for Copilot counts: a human or team review_requested says nothing about it.
-    const forCopilot = (e) => /^copilot/i.test(e?.requested_reviewer?.login ?? "") && !e?.requested_team;
-    const requested = timeline.some(
-      (e) => ((e?.event === "review_requested" && forCopilot(e)) || e?.event === "copilot_work_started") && Date.parse(e.created_at) >= since,
-    );
-    if (!requested) {
-      return { ok: false, requested, reason: `Copilot review never requested for head ${head}: no review_requested or copilot_work_started since its commit (${headDate}). Re-request once, then ask the owner; do not keep polling` };
+  // No review of this head: say whether one is pending, not coming, or unknown.
+  if (timeline) {
+    const requested = outstandingRequest({ reviews, head, pr, timeline, runs, pushes });
+    if (requested === false) {
+      const failedRun = copilotRunsFor(runs, head, pr).own.find(runFailed);
+      if (failedRun) {
+        return { ok: false, requested, reason: `Copilot's review run for head ${head} ended in ${failedRun.conclusion} and nothing newer is pending. Re-request once, then ask the owner; do not keep polling` };
+      }
+      return { ok: false, requested, reason: `Copilot review never requested for head ${head}: no Copilot run for it and no unanswered request. Re-request once, then ask the owner; do not keep polling` };
+    }
+    if (requested === undefined) {
+      return { ok: false, reason: `cannot tell whether a Copilot review was requested for head ${head}: the timeline, push record and workflow runs do not settle it; keep waiting, then ask the owner` };
     }
     return { ok: false, requested, reason: `Copilot review requested for head ${head} but not yet submitted; keep waiting` };
   }
