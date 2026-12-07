@@ -20,10 +20,12 @@ thread phases use the CCR routes. In local sessions the CCR routes return
 `gh api repos/{owner}/{repo}/...` — see `docs/agents/issue-tracker.md`.
 
 Threads only. Top-level PR comments have no resolve action; read them for
-context and summarise them in the report.
+context and summarise them in the report. Whether one is worth a code change is
+decided under "Wait for the review of the new head".
 
 **Be automated.** Ask only when no single PR can be identified, the
-worktree has unrelated dirty changes, or a thread needs a product decision.
+worktree has unrelated dirty changes, a thread needs a product decision, or no
+review arrives.
 
 ## Phase 0 — Where to work
 
@@ -163,6 +165,52 @@ Copilot as a reviewer returns 200 and silently adds nobody.
 Never resolve a thread because it is inconvenient or you disagree. If it was
 not fixed or verified as already fixed, it stays open.
 
+## Wait for the review of the new head
+
+A fix push gets a new review, which can open new threads. After the push, wait
+for the review of the new head before verifying. With nothing pushed, the same
+check runs on the current head.
+
+```bash
+node scripts/worktree.mjs gate <pr> <sha>   # <sha>: the full `git rev-parse HEAD`
+```
+
+Exit `0` means the review is in. `ok (waived)` is also exit `0`: the head only
+merges main onto a reviewed commit, so say that in the report. On anything else,
+act on the gate's line as follows. Where this differs from the advice the line
+prints, follow this:
+
+- `keep waiting` (pending, or `cannot tell`): poll every ~30 s.
+- `never requested`: in the first 5 minutes of the watch the run may not be
+  listed yet, so keep polling. After that, stop.
+- `ended in` (Copilot's run failed): stop.
+- `head moved`: GitHub can lag a push, so keep polling for those 5 minutes. If
+  the PR head is still another commit, someone else pushed: update the worktree
+  and start a new watch on that head.
+- Any other refusal or error: keep polling.
+
+**Deadline: 20 minutes from the start of the watch**, which you start on
+reaching this section. Run the poll
+as a background watch (the Monitor tool, `timeout_ms` `1500000`) whose command
+counts the deadline itself, and prints the gate's last line (`2>&1`: errors go to stderr) when it exits.
+
+When you stop without a review, do not verify: report the head as unreviewed,
+quote the gate's line, and let the user decide. For `never requested` or
+`ended in`, ask them to re-request Copilot from the PR's Reviewers control, then
+start one new watch. A head with no review is never clean.
+
+When the review is in, load the threads (Phase 3) and read the review's summary
+and any new plain comment (`pulls/<n>/reviews`, `issues/<n>/comments`, both with `--paginate`):
+
+- **New unresolved threads**: run Phases 3 to 7 again, then wait for the next
+  head.
+- **Only threads you already left open**: report them and stop without verify.
+- **No unresolved threads, only a summary note or plain comment**: don't change
+  code for it unless it could let a bad merge through, block a good one, or
+  happen in normal use. If it could, fix it through Phases 5 and 6 and wait for
+  the next head. If not, report what it said and why you left it, then verify.
+- **No unresolved threads and no note**: verify.
+
 ## Report
 
 ```text
@@ -176,6 +224,9 @@ Needs user:
 Validation:
 - <command>: pass | fail | not run (<reason>)
 Pushed: <commit or "no changes">
+Review of head: <sha> in | none (<gate line>)
+Notes left:
+- <what it said> — <why no change>
 ```
 
 Never merge the PR, mark a draft ready, or dismiss reviews: do not call `PUT .../pulls/<n>/merge`, `gh pr merge` or any merge route. Merging is the user's act.
@@ -183,18 +234,22 @@ Never merge the PR, mark a draft ready, or dismiss reviews: do not call `PUT ...
 ## Next station
 
 End the report by running `/verify <worktree path>` (it is agent-callable) on
-the **pushed** head. Verify only counts for what the PR contains:
+the **pushed** head, only once the review of the current head is in with no
+unresolved thread. Verify only counts for what the PR contains:
 
 - If verify needs a fix, the fix goes back through Phase 5 (validate), Phase 6
-  (commit, push), then verify runs again. Never report readiness from
-  uncommitted changes.
+  (commit, push, wait for the review), then verify runs again. Never report
+  readiness from uncommitted changes.
 - Before reporting, confirm the verified worktree's `HEAD` equals the PR head
   SHA and `git status --porcelain` is empty.
 
 Then run `node scripts/worktree.mjs rungs <n>` (the issue number) and paste its
 stdout verbatim as the last thing in the message (`docs/agents/rungs.md`). The
 script ticks `resolve-review-suggestions` only when no thread is left open and
-names the blocker otherwise; `finish-work` refuses unresolved threads.
+names the blocker otherwise; `finish-work` refuses unresolved threads. The tick
+counts any review on the PR, not the head's, so when you stop without verify, say
+why just above the block: any `next: verify` in it does
+not apply.
 
 A green verify on a matching head plus a clean PR means the PR is ready for the
 user to merge. `/finish-work` stays user-invoked.

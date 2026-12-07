@@ -29,7 +29,7 @@ station turn whose final message lacks the `Rungs for Issue` header.
 
 `← next:` marks the first unticked rung. Thread state needs GraphQL; where that is blocked (cloud sessions) the rung reads `(review threads unreadable)` and stays unticked, failing closed.
 
-The flow: `make-pr` ends with `← next: resolve-review-suggestions` (awaiting review); after the review the resolve station fixes threads and then **runs `verify` itself**, so the user's only manual rung after it is `finish-work`. `scripts/verify.mjs` writes the verify
+The flow: `make-pr` ends with `← next: resolve-review-suggestions` (awaiting review); after the review the resolve station fixes threads, waits for the review of the new head, and with no thread left open **runs `verify` itself**, so the user's only manual rung after it is `finish-work`. If it stops without verifying, it says why. `scripts/verify.mjs` writes the verify
 marker, and only after a complete pass.
 
 ## Rules
