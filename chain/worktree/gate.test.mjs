@@ -91,9 +91,9 @@ describe("copilotReviewVerdict", () => {
     const copilotReq = { requested_reviewer: { login: "Copilot" } };
     const request = (time, extra = copilotReq) => ev("review_requested", time, extra);
     const reviewedAt = (commit_id, time, state) => ({ ...review(commit_id, COPILOT, state), submitted_at: at(time) });
-    const run = (time, extra = {}) => ({ head_sha: HEAD, head_branch: "feat/x", event: "pull_request", path: ".github/workflows/ci.yml", created_at: at(time), ...extra });
-    const copilotRun = (time, extra = {}) => run(time, { event: "dynamic", path: "dynamic/agents/copilot-pull-request-reviewer", pull_requests: [{ number: 7 }], ...extra });
-    const verdict = (input) => copilotReviewVerdict({ reviews: [], head: HEAD, headRef: "feat/x", pr: 7, timeline: [], runs: [run("10:20:00")], ...input });
+    const pushed = (time, extra = {}) => ({ after: HEAD, timestamp: at(time), ...extra });
+    const copilotRun = (time, extra = {}) => ({ head_sha: HEAD, event: "dynamic", path: "dynamic/agents/copilot-pull-request-reviewer", pull_requests: [{ number: 7 }], created_at: at(time), ...extra });
+    const verdict = (input) => copilotReviewVerdict({ reviews: [], head: HEAD, pr: 7, timeline: [], runs: [], pushes: [pushed("10:20:00")], ...input });
 
     const neverRequested = (v) => {
       expect(v.ok).toBe(false);
@@ -117,29 +117,42 @@ describe("copilotReviewVerdict", () => {
       neverRequested(verdict({ reviews: [reviewedAt("headA", "10:10:00")], timeline: [request("10:05:00")] }));
     });
 
-    it("cannot tell when an unanswered request precedes the head's first workflow run", () => {
+    it("cannot tell when an unanswered request precedes the head's push", () => {
       indeterminate(verdict({ timeline: [request("10:05:00")] }));
     });
 
-    it("cannot tell when no workflow run dates the head", () => {
-      indeterminate(verdict({ runs: [], timeline: [request("10:25:00")] }));
+    it("cannot tell when no push record dates the head", () => {
+      for (const pushes of [undefined, [], [pushed("10:00:00", { after: "headA" })]]) {
+        indeterminate(verdict({ pushes, timeline: [request("10:25:00")] }));
+      }
     });
 
-    it("does not date the head by a run of another sha, branch or event", () => {
-      const runs = [run("10:00:00", { head_sha: "headA" }), run("10:00:00", { head_branch: "other" }), run("10:00:00", { event: "push" })];
-      indeterminate(verdict({ runs, timeline: [request("10:25:00")] }));
+    // A run shows the head had arrived by then, not when, and can belong to another PR.
+    it("does not date the head by a workflow run", () => {
+      const runs = [{ head_sha: HEAD, head_branch: "feat/x", event: "pull_request", created_at: at("10:00:00") }];
+      indeterminate(verdict({ pushes: [], runs, timeline: [request("10:05:00")] }));
+    });
+
+    it("dates a head pushed again by its latest push", () => {
+      const pushes = [pushed("10:20:00"), pushed("10:00:00")];
+      indeterminate(verdict({ pushes, timeline: [request("10:15:00")] }));
+      stillRunning(verdict({ pushes, timeline: [request("10:25:00")] }));
+    });
+
+    it("keeps a request made after the push open when the previous head's review lands next", () => {
+      stillRunning(verdict({ reviews: [reviewedAt("headA", "10:22:00")], timeline: [request("10:21:00")] }));
     });
 
     it("says never requested with an empty timeline and no reviews", () => {
       neverRequested(verdict({}));
     });
 
-    it("reports still running when a request follows the head's first workflow run", () => {
-      stillRunning(verdict({ runs: [run("10:30:00"), run("10:20:00")], timeline: [request("10:25:00")] }));
+    it("reports still running when a request follows the head's push", () => {
+      stillRunning(verdict({ timeline: [request("10:25:00")] }));
     });
 
-    it("reports still running when Copilot has a run for this head, though the request preceded the other runs", () => {
-      stillRunning(verdict({ runs: [run("10:20:04"), copilotRun("10:20:10")], timeline: [request("10:20:00")] }));
+    it("reports still running when Copilot has a run for this head, though nothing dates the head", () => {
+      stillRunning(verdict({ pushes: [], runs: [copilotRun("10:20:10")], timeline: [request("10:20:00")] }));
     });
 
     it("ignores a Copilot run for another sha", () => {
@@ -160,7 +173,7 @@ describe("copilotReviewVerdict", () => {
     });
 
     it("cannot tell whose request a review answered if nothing dates the head", () => {
-      indeterminate(verdict({ runs: [], reviews: [reviewedAt("headA", "10:10:00")], timeline: [request("10:05:00")] }));
+      indeterminate(verdict({ pushes: [], reviews: [reviewedAt("headA", "10:10:00")], timeline: [request("10:05:00")] }));
     });
 
     it("does not say never requested when the workflow runs are unknown", () => {
@@ -178,7 +191,7 @@ describe("copilotReviewVerdict", () => {
     it("says never requested when the head review was dismissed and nothing follows it", () => {
       neverRequested(verdict({
         reviews: [reviewedAt(HEAD, "10:40:00", "DISMISSED")],
-        runs: [run("10:20:00"), copilotRun("10:23:00")],
+        runs: [copilotRun("10:23:00")],
         timeline: [request("10:23:00"), ev("copilot_work_started", "10:24:00")],
       }));
     });
@@ -190,19 +203,19 @@ describe("copilotReviewVerdict", () => {
     const failed = { status: "completed", conclusion: "startup_failure", updated_at: at("10:26:00") };
 
     it("stops waiting when Copilot's run for this head failed, naming the conclusion", () => {
-      const v = verdict({ runs: [run("10:20:00"), copilotRun("10:25:00", failed)], timeline: [request("10:25:00")] });
+      const v = verdict({ runs: [copilotRun("10:25:00", failed)], timeline: [request("10:25:00")] });
       expect(v.requested).toBe(false);
       expect(v.reason).toMatch(/startup_failure/);
       expect(/never requested/i.test(v.reason)).toBe(false);
     });
 
     it("reports still running when a re-request follows a failed Copilot run", () => {
-      stillRunning(verdict({ runs: [run("10:20:00"), copilotRun("10:25:00", failed)], timeline: [request("10:30:00")] }));
+      stillRunning(verdict({ runs: [copilotRun("10:25:00", failed)], timeline: [request("10:30:00")] }));
     });
 
     // Timestamps have one-second resolution, so a tie does not say which came first.
     it("cannot tell when a request and the failed run share a second", () => {
-      indeterminate(verdict({ runs: [run("10:20:00"), copilotRun("10:25:00", failed)], timeline: [request("10:26:00")] }));
+      indeterminate(verdict({ runs: [copilotRun("10:25:00", failed)], timeline: [request("10:26:00")] }));
     });
 
     it("cannot tell when a request and the dismissed head review share a second", () => {
@@ -217,7 +230,7 @@ describe("copilotReviewVerdict", () => {
     });
 
     it("does not let another PR's failed run answer this PR's request", () => {
-      stillRunning(verdict({ runs: [run("10:20:00"), copilotRun("10:25:00", { ...failed, ...otherPr })], timeline: [request("10:25:00")] }));
+      stillRunning(verdict({ runs: [copilotRun("10:25:00", { ...failed, ...otherPr })], timeline: [request("10:25:00")] }));
     });
 
     it("cannot tell from a live Copilot run that names no single PR", () => {

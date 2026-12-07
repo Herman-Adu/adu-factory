@@ -33,11 +33,10 @@ function copilotRunsFor(runs, head, pr) {
 
 // Was a review asked for this head and not yet delivered? true, false, or undefined
 // when the evidence cannot say. A commit date does not say when a sha became the PR
-// head, so only the head's own workflow runs tie anything to it (adu-factory#59).
-function outstandingRequest({ reviews, head, headRef, pr, timeline, runs }) {
+// head, and a workflow run only that it had by then, so the branch's push record dates it (adu-factory#59).
+function outstandingRequest({ reviews, head, pr, timeline, runs, pushes }) {
   if (!runs) return undefined;
   const submitted = submittedByCopilot(reviews);
-  const headRuns = runs.filter((r) => r?.head_sha === head);
   const headReviewedAt = lastReviewAt(submitted.filter((r) => r.commit_id === head));
 
   // Copilot's own run for this PR and sha is direct evidence, unless it failed or a review of it
@@ -46,10 +45,9 @@ function outstandingRequest({ reviews, head, headRef, pr, timeline, runs }) {
   const live = (r) => !runFailed(r) && Date.parse(r.run_started_at ?? r.created_at) > headReviewedAt;
   if (own.some(live)) return true;
 
-  // The first run this head triggered on the PR; Infinity if none.
-  const arrivedAt = Math.min(
-    ...headRuns.filter((r) => r.event === "pull_request" && r.head_branch === headRef).map((r) => Date.parse(r.created_at)),
-  );
+  // When the branch was last pushed to this sha; Infinity if there is no record.
+  const pushedAt = (pushes ?? []).filter((p) => p?.after === head).map((p) => Date.parse(p.timestamp)).filter(Number.isFinite);
+  const arrivedAt = pushedAt.length ? Math.max(...pushedAt) : Infinity;
   // A review that landed before this head arrived answered every request before it,
   // and so did a Copilot run for this head that failed.
   const settledAt = Math.max(
@@ -80,13 +78,13 @@ const standing = (reviews) => submittedByCopilot(reviews).filter((r) => r.state 
  * @param {string} [input.expectedHead]   The sha the caller cleared; a different head is refused.
  * @param {string[]} [input.headParents]  Parents of the head commit.
  * @param {boolean} [input.mergesOnlyBase] Every parent after the first is already on the base branch.
- * @param {object[]} [input.timeline]     REST issue timeline; with runs, says whether a review is still pending.
+ * @param {object[]} [input.timeline]     REST issue timeline; with runs and pushes, says whether a review is pending.
  * @param {object[]} [input.runs]         REST `actions/runs` for the head sha.
- * @param {string} [input.headRef]        The PR's head branch.
+ * @param {object[]} [input.pushes]       REST `activity` for the PR's head branch.
  * @param {number} [input.pr]             The PR's number.
  * @returns {{ ok: boolean, waived?: boolean, requested?: boolean, reason: string }} `requested` is absent when unknown.
  */
-export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, headRef, pr }) {
+export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr }) {
   if (!head) return { ok: false, reason: "no head sha to check" };
   if (expectedHead && expectedHead !== head) {
     return { ok: false, reason: `head moved: cleared ${expectedHead}, PR is now at ${head}` };
@@ -104,7 +102,7 @@ export function copilotReviewVerdict({ reviews, head, expectedHead, headParents 
 
   // No review of this head: say whether one is pending, not coming, or unknown.
   if (timeline) {
-    const requested = outstandingRequest({ reviews, head, headRef, pr, timeline, runs });
+    const requested = outstandingRequest({ reviews, head, pr, timeline, runs, pushes });
     if (requested === false) {
       const failedRun = copilotRunsFor(runs, head, pr).own.find(runFailed);
       if (failedRun) {
@@ -113,7 +111,7 @@ export function copilotReviewVerdict({ reviews, head, expectedHead, headParents 
       return { ok: false, requested, reason: `Copilot review never requested for head ${head}: no Copilot run for it and no unanswered request. Re-request once, then ask the owner; do not keep polling` };
     }
     if (requested === undefined) {
-      return { ok: false, reason: `cannot tell whether a Copilot review was requested for head ${head}: the timeline and workflow runs do not settle it; keep waiting, then ask the owner` };
+      return { ok: false, reason: `cannot tell whether a Copilot review was requested for head ${head}: the timeline, push record and workflow runs do not settle it; keep waiting, then ask the owner` };
     }
     return { ok: false, requested, reason: `Copilot review requested for head ${head} but not yet submitted; keep waiting` };
   }
