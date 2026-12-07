@@ -74,12 +74,19 @@ the unresolved review threads. The Stop hook refuses a `make-pr` turn that
 pushed but started no such watch (an abort before the push, such as on `main`,
 has nothing to watch).
 
+**Deadline: 20 minutes after the push.** The watch command counts it down
+itself, treats a failed poll as "keep polling", and at the deadline prints which
+case it hit and exits: no run for the SHA, or a run not `completed`. Set the
+Monitor's `timeout_ms` to `1500000`, past the deadline, so the command speaks
+first. At the deadline, or if the Monitor expires silently, the review is
+unavailable: report it and do not re-arm the watch.
+
 A `completed` run is not a clean review: a failed or cancelled run is also
 `completed`. Check the run's `conclusion` is `success` and that
 `gh api repos/{owner}/{repo}/pulls/<pr>/reviews` holds a non-dismissed Copilot
 review whose `commit_id` is the pushed SHA.
 
-When the watch reports, tell the user one of three things, and nothing else is
+When the watch reports, tell the user one of four things, and nothing else is
 the end of this station:
 
 - `N unresolved threads: run /resolve-review-suggestions <pr> in <worktree path>`
@@ -87,6 +94,9 @@ the end of this station:
   `success` conclusion, a submitted review for the pushed SHA, and zero threads
 - `Review run failed (<conclusion>)` or `No Copilot review submitted for <sha>`:
   never report these as clean
+- `Review unavailable: no review run for <sha>` or
+  `Review unavailable: run for <sha> not completed`: the deadline passed; never
+  report these as clean
 
 ## 6. Report
 

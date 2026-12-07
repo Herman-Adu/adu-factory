@@ -44,6 +44,15 @@ describe("the shipped station skills", () => {
     expect(hits).toEqual([]);
   });
 
+  it("make-pr gives the review watch a deadline, and both ways of missing it are unavailable", () => {
+    const watch = read("make-pr").split("\n## 5.")[1].split("\n## 6.")[0].replace(/\s+/g, " ");
+    expect(watch).toMatch(/20 minutes after the push/);
+    expect(watch).toMatch(/`timeout_ms`/);
+    expect(watch).toContain("Review unavailable: no review run for <sha>");
+    expect(watch).toContain("Review unavailable: run for <sha> not completed");
+    expect(watch).toMatch(/do not re-arm/i);
+  });
+
   it("the set is exactly the stations: a repo-specific skill does not ship by accident", () => {
     const dirs = fs.readdirSync(here, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
     expect(dirs.sort()).toEqual([...STATIONS].sort());
