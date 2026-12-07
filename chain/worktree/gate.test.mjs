@@ -187,6 +187,26 @@ describe("copilotReviewVerdict", () => {
       stillRunning(verdict({ reviews: [reviewedAt(HEAD, "10:40:00", "DISMISSED")], timeline: [request("10:50:00")] }));
     });
 
+    const failed = { status: "completed", conclusion: "startup_failure", updated_at: at("10:26:00") };
+
+    it("stops waiting when Copilot's run for this head failed, naming the conclusion", () => {
+      const v = verdict({ runs: [run("10:20:00"), copilotRun("10:25:00", failed)], timeline: [request("10:25:00")] });
+      expect(v.requested).toBe(false);
+      expect(v.reason).toMatch(/startup_failure/);
+      expect(/never requested/i.test(v.reason)).toBe(false);
+    });
+
+    it("reports still running when a re-request follows a failed Copilot run", () => {
+      stillRunning(verdict({ runs: [run("10:20:00"), copilotRun("10:25:00", failed)], timeline: [request("10:30:00")] }));
+    });
+
+    it("sees a re-run, which keeps the original created_at", () => {
+      stillRunning(verdict({
+        reviews: [reviewedAt(HEAD, "10:40:00", "DISMISSED")],
+        runs: [copilotRun("10:23:00", { status: "in_progress", run_started_at: at("10:50:00") })],
+      }));
+    });
+
     it("falls back to the plain reason when the timeline is unknown", () => {
       const v = copilotReviewVerdict({ reviews: [review("old1")], head: HEAD });
       expect(v.requested === undefined).toBe(true);
