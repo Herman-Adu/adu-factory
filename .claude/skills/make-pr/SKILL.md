@@ -80,8 +80,8 @@ that fails at startup is named `dynamic`, so a match on the name alone misses it
 **Deadline: 20 minutes from the start of the watch**, which you start straight
 after the push. The watch command counts it down itself, treats a failed poll as
 "keep polling", and at the deadline prints what its last poll saw and exits. Set
-the Monitor's `timeout_ms` to `1500000`, past the deadline, so the command
-speaks first. Once the watch has ended, report and finish the station: one watch
+the Monitor's `timeout_ms` to `1500000` (25 minutes), past the 20-minute
+deadline, so the command speaks first. Once the watch has ended, report and finish the station: one watch
 per push.
 
 A `completed` run is not a clean review: a failed or cancelled run is also

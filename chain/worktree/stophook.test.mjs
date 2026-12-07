@@ -30,6 +30,11 @@ describe("decide", () => {
     expect(v.reason).toMatch(/review watch/);
   });
 
+  it("counts a watch that picks the review run by its path alone", () => {
+    const byPath = monitor('gh api ... --jq \'.workflow_runs[]|select(.path=="dynamic/agents/copilot-pull-request-reviewer")\'');
+    expect(decide(t(cmd("make-pr"), push(), byPath, asst("Rungs for Issue 84"))).block).toBe(false);
+  });
+
   it("does not count a Monitor on something else as the review watch", () => {
     expect(decide(t(cmd("make-pr"), push(), monitor("tail -f build.log"), asst("Rungs for Issue 84"))).block).toBe(true);
   });

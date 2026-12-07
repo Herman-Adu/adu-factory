@@ -23,9 +23,11 @@ const textOf = (e) => blocks(e).filter((b) => b.type === "text").map((b) => b.te
 const isPrompt = (e) => e.type === "user" && !blocks(e).some((b) => b.type === "tool_result") && !e.isMeta;
 
 export const REVIEW_RUN = "Running Copilot Code Review";
-// A Monitor call whose command names the review workflow.
+// A run that fails at startup is named `dynamic`, so a watch may pick it by path instead.
+export const REVIEW_PATH = "dynamic/agents/copilot-pull-request-reviewer";
+// A Monitor call whose command names the review workflow, by name or by path.
 const watchesReview = (turn) =>
-  turn.some((e) => blocks(e).some((b) => b.type === "tool_use" && b.name === "Monitor" && JSON.stringify(b.input ?? {}).includes(REVIEW_RUN)));
+  turn.some((e) => blocks(e).some((b) => b.type === "tool_use" && b.name === "Monitor" && [REVIEW_RUN, REVIEW_PATH].some((id) => JSON.stringify(b.input ?? {}).includes(id))));
 
 // A Bash call that pushes. make-pr aborts before this (on main, a rejected push), so no PR exists to watch.
 const pushed = (turn) =>

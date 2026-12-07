@@ -45,7 +45,10 @@ describe("the shipped station skills", () => {
   });
 
   it("make-pr gives the review watch a deadline, and a missed review is unavailable, never clean", () => {
-    const watch = read("make-pr").split("\n## 5.")[1].split("\n## 6.")[0].replace(/\s+/g, " ");
+    const text = read("make-pr");
+    const section = /\n## 5\.([\s\S]*?)\n## 6\./;
+    expect(text).toMatch(section); // fails here, naming the headings, if either is renumbered
+    const watch = text.match(section)[1].replace(/\s+/g, " ");
     expect(watch).toMatch(/20 minutes from the start of the watch/);
     expect(watch).toMatch(/`timeout_ms`/);
     expect(watch).toContain("dynamic/agents/copilot-pull-request-reviewer");
