@@ -21,11 +21,11 @@ describe("decide", () => {
   });
 
   it("allows a station turn that ends with the header", () => {
-    expect(decide(t(cmd("make-pr"), watch(), asst("done\n\nRungs for Issue 84   ← next: verify"))).block).toBe(false);
+    expect(decide(t(cmd("make-pr"), watch(), asst("done\n\nRungs for Issue 84   ← next: resolve-review-suggestions"))).block).toBe(false);
   });
 
   it("blocks a make-pr turn that pushed but never started the review watch", () => {
-    const v = decide(t(cmd("make-pr"), push(), asst("done\n\nRungs for Issue 84   ← next: verify")));
+    const v = decide(t(cmd("make-pr"), push(), asst("done\n\nRungs for Issue 84   ← next: resolve-review-suggestions")));
     expect(v.block).toBe(true);
     expect(v.reason).toMatch(/review watch/);
   });
@@ -47,11 +47,11 @@ describe("decide", () => {
   });
 
   it("does not require the watch from other stations", () => {
-    expect(decide(t(cmd("verify"), asst("Rungs for Issue 84"))).block).toBe(false);
+    expect(decide(t(cmd("resolve-review-suggestions"), asst("Rungs for Issue 84"))).block).toBe(false);
   });
 
   it("catches a station run through the Skill tool", () => {
-    expect(decide(t(user("please"), skill("verify"), toolResult(), asst("passed"))).block).toBe(true);
+    expect(decide(t(user("please"), skill("resolve-review-suggestions"), toolResult(), asst("passed"))).block).toBe(true);
   });
 
   it("allows ordinary chat", () => {
@@ -59,11 +59,16 @@ describe("decide", () => {
   });
 
   it("ignores a command tag quoted in assistant prose", () => {
-    expect(decide(t(user("explain the hook"), asst("It looks for <command-name>/verify</command-name> in the user record."))).block).toBe(false);
+    expect(decide(t(user("explain the hook"), asst("It looks for <command-name>/make-pr</command-name> in the user record."))).block).toBe(false);
   });
 
-  it("allows finish-work, which prints no block", () => {
-    expect(decide(t(cmd("finish-work"), asst("merged"))).block).toBe(false);
+  it("wants the block from finish-work too", () => {
+    expect(decide(t(cmd("finish-work"), asst("merged"))).block).toBe(true);
+    expect(decide(t(cmd("finish-work"), asst("merged\n\nRungs for Issue 84   ← next: none"))).block).toBe(false);
+  });
+
+  it("verify is no longer a station", () => {
+    expect(decide(t(user("check it"), skill("verify"), toolResult(), asst("passed"))).block).toBe(false);
   });
 
   it("only looks at the current turn", () => {

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "../test-kit.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const STATIONS = ["start-work", "make-pr", "resolve-review-suggestions", "verify", "finish-work"];
+const STATIONS = ["start-work", "make-pr", "resolve-review-suggestions", "finish-work"];
 
 // What a repo that is not adu-dev would trip over: its verify steps, its routes, its hosts,
 // its ports, its repo-specific skills. A station says "the repo's verify steps" instead.
@@ -81,10 +81,44 @@ describe("the shipped station skills", () => {
     expect(wait).toMatch(/report what it said and why you left it/);
   });
 
-  it("resolve-review-suggestions verifies only a reviewed head with no unresolved thread", () => {
+  it("make-pr opens the PR as a draft", () => {
+    expect(read("make-pr")).toMatch(/title, head, base=main, body, draft=true/);
+  });
+
+  it("resolve-review-suggestions hands to finish-work only from a reviewed head with no unresolved thread", () => {
     const next = sectionText(read("resolve-review-suggestions"), /\n## Next station([\s\S]*)$/);
-    expect(next).toContain("only once the review of the current head is in with no unresolved thread");
-    expect(next).toMatch(/push, wait for the review/);
+    expect(next).toContain("`finish-work` is next only once the review of the current head is in with no unresolved thread");
+    expect(next).toContain("Leave the PR a draft");
+  });
+
+  it.each(STATIONS)("%s names no verify station", (name) => {
+    expect(read(name)).not.toContain("/verify");
+    expect(read(name)).not.toContain("verify` station");
+  });
+
+  it("finish-work marks the PR ready, then waits for the checks that start, and runs no verify locally", () => {
+    const text = read("finish-work");
+    const ready = text.indexOf("markPullRequestReadyForReview");
+    const checks = text.indexOf("node scripts/worktree.mjs checks");
+    const merge = text.indexOf("pulls/<n>/merge");
+    expect(ready > 0 && checks > ready && merge > checks).toBe(true);
+    expect(text).not.toContain("npm run verify");
+    expect(text).toContain("Ready for review"); // what a cloud session asks the owner to press
+    expect(text).toContain("node scripts/worktree.mjs rungs <n>");
+  });
+
+  it("finish-work updates a behind branch while still a draft, and brings the worktree with it", () => {
+    const text = read("finish-work");
+    const update = text.indexOf("/update-branch");
+    expect(update > 0 && update < text.indexOf("markPullRequestReadyForReview")).toBe(true);
+    expect(text).toContain("behind_by");
+    expect(text.slice(update)).toContain("pull --ff-only");
+  });
+
+  it("finish-work waits for the skipped row only on a draft: updating a ready PR runs verify", () => {
+    const text = read("finish-work");
+    expect(text).toMatch(/On a draft only, before marking\s+ready, wait/);
+    expect(text).toMatch(/already ready \(a retry\) goes straight to polling the checks/);
   });
 
   it("the set is exactly the stations: a repo-specific skill does not ship by accident", () => {

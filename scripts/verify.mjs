@@ -13,15 +13,9 @@ import { runVerify } from "./worktree/verify.mjs";
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 
 let root;
-let marker;
 let cfg;
 try {
   root = git("rev-parse", "--show-toplevel");
-  // Lives in the worktree's git dir, never committed. A new commit changes HEAD, so the tick
-  // goes stale by itself. Cleared before the config is read: a rerun that cannot even start
-  // (unreadable or invalid config) must not leave an earlier success standing.
-  marker = path.join(git("rev-parse", "--absolute-git-dir"), "verify.json");
-  fs.rmSync(marker, { force: true });
   // The tree being verified supplies the steps: a branch that changes them is verified by them.
   cfg = parseConfig(JSON.parse(fs.readFileSync(path.join(root, "worktree.config.json"), "utf8")));
 } catch (e) {
@@ -41,5 +35,5 @@ const runStep = (name, env) => {
   return res.status;
 };
 
-const res = runVerify({ steps: cfg.verify.steps, env: cfg.verify.env, runStep, marker, head: git("rev-parse", "HEAD"), log: console.log, logError: console.error });
+const res = runVerify({ steps: cfg.verify.steps, env: cfg.verify.env, runStep, log: console.log, logError: console.error });
 process.exit(res.status);

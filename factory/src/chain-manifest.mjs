@@ -21,7 +21,7 @@ import path from "node:path";
 export const TEMPLATE_REPO = "Herman-Adu/adu-factory";
 
 /** Skills the template authors; the vendored set sits beside them in .claude/skills. */
-export const STATIONS = ["start-work", "make-pr", "resolve-review-suggestions", "verify", "finish-work"];
+export const STATIONS = ["start-work", "make-pr", "resolve-review-suggestions", "finish-work"];
 
 const isShipped = (name) => !name.endsWith(".test.mjs");
 

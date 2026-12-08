@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # ready_for_review: finish-work marks the draft ready, and that starts verify.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -16,6 +18,7 @@ concurrency:
 
 jobs:
   verify:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -30,5 +33,5 @@ jobs:
 
       - run: npm ci
       # The steps worktree.config.json lists (typecheck, test, chain:check, skills:check):
-      # CI and the verify station run the same thing, so they cannot diverge.
+      # CI and a local `npm run verify` run the same list, so they cannot diverge.
       - run: npm run verify

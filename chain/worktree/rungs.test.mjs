@@ -3,7 +3,7 @@ import { describe, expect, it } from "../test-kit.mjs";
 import { renderRungs } from "./rungs.mjs";
 
 const WT = "C:\\repo\\worktrees\\feat-84-x";
-const base = { issue: 84, worktree: WT, root: "C:\\repo\\adu-dev", commitsAhead: 0, pr: null, threads: null, reviewed: true, verifiedSha: null, head: "abc1234def" };
+const base = { issue: 84, worktree: WT, root: "C:\\repo\\adu-dev", commitsAhead: 0, pr: null, threads: null, reviewed: true, merged: false, tornDown: false };
 const lines = (s) => renderRungs(s).split("\n");
 const next = (s) => /← next: (\S+)/.exec(lines(s)[0])[1];
 
@@ -28,7 +28,7 @@ describe("renderRungs", () => {
     const out = lines(s);
     expect(out[4]).toBe(`make-pr from ${WT}  ✔  (PR #90)`);
     expect(out[5]).toBe(`resolve-review-suggestions #90 in ${WT}  ✔  (no threads)`);
-    expect(next(s)).toBe("verify");
+    expect(next(s)).toBe("finish-work");
   });
 
   it("resolved threads are counted in the note", () => {
@@ -56,23 +56,39 @@ describe("renderRungs", () => {
     expect(out[5]).toBe(`resolve-review-suggestions #90 in ${WT}  (review threads unreadable)`);
   });
 
-  it("verify ticks only when the recorded sha is the head", () => {
-    const s = { ...base, commitsAhead: 1, pr: 90, threads: { open: 0, resolved: 0 }, verifiedSha: "abc1234def", head: "abc1234def" };
-    expect(lines(s)[6]).toBe(`verify ${WT}  ✔  (pass on abc1234)`);
+  const FINISH = "finish-work #84 — Run from the canonical root C:\\repo\\adu-dev, waits for Verify, merges, and tears down the worktree";
+  const resolvedState = { ...base, commitsAhead: 1, pr: 90, threads: { open: 0, resolved: 2 } };
+
+  it("has no verify rung: finish-work follows resolve, unticked until the merge", () => {
+    const out = lines(resolvedState);
+    expect(out.length).toBe(7);
+    expect(out[6]).toBe(FINISH);
+  });
+
+  it("merged and torn down: the whole block is ticked, with the path the worktree had", () => {
+    const s = { ...resolvedState, merged: true, tornDown: true };
+    expect(renderRungs(s)).toBe(
+      [
+        "Rungs for Issue 84   ← next: none",
+        "",
+        "start-work #84  ✔",
+        `implement #84 in ${WT}  ✔`,
+        `make-pr from ${WT}  ✔  (PR #90)`,
+        `resolve-review-suggestions #90 in ${WT}  ✔  (2 resolved)`,
+        `${FINISH}  ✔`,
+      ].join("\n"),
+    );
+  });
+
+  it("merged with the worktree still there: finish-work is not done", () => {
+    const s = { ...resolvedState, merged: true, tornDown: false };
+    expect(lines(s)[6]).toBe(FINISH);
     expect(next(s)).toBe("finish-work");
   });
 
-  it("a new commit un-ticks verify", () => {
-    const s = { ...base, commitsAhead: 2, pr: 90, threads: { open: 0, resolved: 0 }, verifiedSha: "abc1234def", head: "fff9999" };
-    expect(lines(s)[6]).toBe(`verify ${WT}  (stale: head moved since the last pass)`);
-    expect(next(s)).toBe("verify");
-  });
-
-  it("finish-work is never ticked and carries the canonical root", () => {
-    const s = { ...base, commitsAhead: 1, pr: 90, threads: { open: 0, resolved: 0 }, verifiedSha: "abc1234def" };
-    const last = lines(s).at(-1);
-    expect(last).toBe("finish-work #84 — Run from the canonical root C:\\repo\\adu-dev, waits for Verify, merges, and tears down the worktree");
-    expect(last).not.toContain("✔");
+  it("merged where threads cannot be read still ticks resolve", () => {
+    const out = lines({ ...resolvedState, merged: true, tornDown: true, threads: null });
+    expect(out[5]).toBe(`resolve-review-suggestions #90 in ${WT}  ✔`);
   });
 
   it("no worktree: start-work unticked and next", () => {

@@ -4,9 +4,10 @@
 
 One issue, one worktree, one PR. The stations are user-invoked, in order:
 `/start-work <n>`, `/implement <n> in <worktree path>`, `/make-pr`,
-`/resolve-review-suggestions <pr>`, `/verify <path>`, then `/finish-work <n>`
-from the main checkout, never from inside the worktree it removes. Mechanics
-are `scripts/worktree.mjs`, configured by `worktree.config.json`;
+`/resolve-review-suggestions <pr>`, then `/finish-work <n>` from the main
+checkout, never from inside the worktree it removes. The PR stays a draft until
+`finish-work` marks it ready, which starts the `verify` check on GitHub.
+Mechanics are `scripts/worktree.mjs`, configured by `worktree.config.json`;
 `npm run verify` runs the steps that file lists.
 
 **Every station ends with the rung block** (`docs/agents/rungs.md`): each

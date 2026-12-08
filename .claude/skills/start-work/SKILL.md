@@ -8,7 +8,7 @@ disable-model-invocation: true
 # Start Work
 
 Station 1 of the chain: `start-work` -> `/implement` -> `make-pr` ->
-`resolve-review-suggestions` -> `verify` -> `finish-work`. This one sets up an
+`resolve-review-suggestions` -> `finish-work`. This one sets up an
 isolated worktree so the main checkout stays untouched. The ticket is the plan;
 this skill writes none. Mechanics live in `scripts/worktree.mjs` and
 `worktree.config.json`, not in this file.
