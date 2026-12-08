@@ -36,7 +36,7 @@ Also stop when the main checkout is not on `main` (`git branch --show-current`),
   `pulls?state=all` and pick the PRs whose `head.ref` starts `<type>/<n>-`.
 - A branch: the same head lookup. Exactly one PR or ask. Never probe an issue
   number as a PR via `number`: it resolves on issues too.
-- Read the state first. `merged`: skip to 7, but first run the worktree check from step 3 (clean, and `HEAD` equals the PR's head SHA); a mismatch means later work lives there, so stop and ask. With the worktree gone, check the local branch tip (`git rev-parse <branch>`) against the PR head SHA the same way; an absent branch is fine. A PR merged earlier in the chain still has a worktree and branch to tear down. `closed` unmerged: stop and ask.
+- Read the state first. `merged`: skip to 7, but first check that the worktree is clean and its `HEAD` equals the PR's head SHA, without pulling (the merge deleted the remote branch); a mismatch means later work lives there, so stop and ask. With the worktree gone, check the local branch tip (`git rev-parse <branch>`) against the PR head SHA the same way; an absent branch is fine. A PR merged earlier in the chain still has a worktree and branch to tear down. `closed` unmerged: stop and ask.
 
 ## 3. Refuse before starting Verify
 
@@ -62,7 +62,9 @@ gh api repos/{owner}/{repo}/compare/main...<head SHA> --jq .behind_by
 
 Then run `gh api -X PUT repos/{owner}/{repo}/pulls/<n>/update-branch`. The head
 moves after the call returns: re-read the PR until `head.sha` changes, run
-`git -C "<worktree>" pull --ff-only`, and use the new SHA from here on.
+`git -C "<worktree>" pull --ff-only`, and use the new SHA from here on. Before marking
+ready, wait (at most 2 minutes) for the `checks` command below, run on the new SHA, to
+say `verify was skipped`: a draft run that appears late would cancel the real one.
 
 The PR is a draft until now, and its `verify` check was skipped. Marking it ready
 starts the real run. When `gh api repos/{owner}/{repo}/pulls/<n>` shows
@@ -166,7 +168,7 @@ repo's `CLAUDE.md` names) is never stopped by teardown: say it was left running.
 
 ```
 PR:        #<n> merged as <sha>
-Verify:    passed on <head SHA>
+Verify:    passed on <head SHA> | not checked (already merged)
 Issue:     #<n> closed | still open (<why>)
 Worktree:  removed <path>
 Branches:  local <deleted|kept: why>, remote <gone|present>
