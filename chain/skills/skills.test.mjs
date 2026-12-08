@@ -115,6 +115,12 @@ describe("the shipped station skills", () => {
     expect(text.slice(update)).toContain("pull --ff-only");
   });
 
+  it("finish-work waits for the skipped row only on a draft: updating a ready PR runs verify", () => {
+    const text = read("finish-work");
+    expect(text).toMatch(/On a draft only, before marking\s+ready, wait/);
+    expect(text).toMatch(/already ready \(a retry\) goes straight to polling the checks/);
+  });
+
   it("the set is exactly the stations: a repo-specific skill does not ship by accident", () => {
     const dirs = fs.readdirSync(here, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
     expect(dirs.sort()).toEqual([...STATIONS].sort());

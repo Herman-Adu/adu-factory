@@ -53,7 +53,7 @@ Both cheap, so a PR that cannot merge never starts a CI run:
 
 ## 4. Update, mark ready and wait for Verify
 
-First, while the PR is still a draft, bring a branch that is behind up to date, so
+First bring a branch that is behind up to date, before marking a draft ready, so
 only one Verify run starts. It is behind when this prints more than `0`:
 
 ```bash
@@ -62,12 +62,13 @@ gh api repos/{owner}/{repo}/compare/main...<head SHA> --jq .behind_by
 
 Then run `gh api -X PUT repos/{owner}/{repo}/pulls/<n>/update-branch`. The head
 moves after the call returns: re-read the PR until `head.sha` changes, run
-`git -C "<worktree>" pull --ff-only`, and use the new SHA from here on. Before marking
+`git -C "<worktree>" pull --ff-only`, and use the new SHA from here on. On a draft only, before marking
 ready, wait (at most 2 minutes) for the `checks` command below, run on the new SHA, to
 say `verify was skipped`: a draft run that appears late would cancel the real one.
+A PR that is already ready (a retry) goes straight to polling the checks: its update
+starts the real run.
 
-The PR is a draft until now, and its `verify` check was skipped. Marking it ready
-starts the real run. When `gh api repos/{owner}/{repo}/pulls/<n>` shows
+A draft's `verify` check was skipped. Marking it ready starts the real run. When `gh api repos/{owner}/{repo}/pulls/<n>` shows
 `draft: true` (`<node id>` is that response's `node_id`):
 
 ```bash
