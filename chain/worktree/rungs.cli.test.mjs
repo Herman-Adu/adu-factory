@@ -59,6 +59,13 @@ describe("worktree.mjs rungs with the worktree gone", () => {
     expect(out[6]).toMatch(/^finish-work #7 .*  ✔$/);
   });
 
+  it("an unregistered worktree still on disk is not torn down", () => {
+    fs.mkdirSync(path.join(base, "worktrees", "feat-7-x"), { recursive: true });
+    const out = rungs(7, [pull(9, "feat/7-x", { merged_at: "2026-01-02T00:00:00Z" })]);
+    expect(out[0]).toBe("Rungs for Issue 7   ← next: finish-work");
+    expect(out[6].includes("✔")).toBe(false);
+  });
+
   it("an open PR for the issue means it is not finished, whatever merged before", () => {
     const out = rungs(7, [pull(11, "fix/7-again", { state: "open" }), pull(9, "feat/7-x", { merged_at: "2026-01-02T00:00:00Z" })]);
     expect(out[0]).toBe("Rungs for Issue 7   ← next: start-work");

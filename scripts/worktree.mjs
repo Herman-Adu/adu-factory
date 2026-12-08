@@ -358,7 +358,7 @@ function rungs(issue) {
       state.merged = Boolean(pr.merged_at);
       if (!tree) {
         state.worktree = worktreeDir(root, pr.head.ref); // where it was, so the block reads as it did
-        state.tornDown = true;
+        state.tornDown = !fs.existsSync(state.worktree); // unregistered is not deleted: cleanup can fail between the two
       }
       state.reviewed = pages(`repos/{owner}/{repo}/pulls/${pr.number}/reviews?per_page=100`).some((r) => r.state !== "PENDING");
       // Follow the cursor: a first page of resolved threads must not hide a later open one.
