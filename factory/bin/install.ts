@@ -163,3 +163,4 @@ try {
 }
 console.log("install: next, add `zod` to the target's dependencies, `factory/jobs/` to its .gitignore, and run its Node on the .nvmrc major.");
 console.log('install: the chain also needs these package.json scripts: "verify": "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull"; list the verify steps in worktree.config.json.');
+console.log("install: then, or the chain will not work: (1) the CI job `verify` skips drafts, runs on `ready_for_review` and runs `npm ci` then `npm run verify`; (2) the branch ruleset has Copilot review of draft pull requests turned on; (3) CLAUDE.md and docs/agents/rungs.md (kept if present) describe the chain as the template does. Details: the template's README, \"Steps in each installed repo\".");

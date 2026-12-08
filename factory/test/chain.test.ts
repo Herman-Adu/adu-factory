@@ -16,6 +16,7 @@ const { branchFromIssue: chainBranchFromIssue, isValidBranch: chainIsValidBranch
   branchFromIssue: (i: object) => string;
   isValidBranch: (n: string) => boolean;
 };
+const { REQUIRED_CHECKS } = createRequire(import.meta.url)("../../chain/worktree/checks.mjs") as { REQUIRED_CHECKS: string[] };
 const template = path.resolve(import.meta.dirname, "../..");
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 const read = (...p: string[]) => fs.readFileSync(path.join(...p), "utf8");
@@ -247,6 +248,13 @@ describe("the stations and this repo's conventions workflow agree", () => {
     assert.ok(jobs("conventions.yml").includes("conventions"));
     assert.ok(!/^    name:/m.test(read(template, ".github/workflows/ci.yml")), "a job `name:` would rename the check");
     assert.ok(!/^    name:/m.test(read(template, ".github/workflows/conventions.yml")), "a job `name:` would rename the check");
+  });
+
+  it("CI skips verify on a draft and runs it when the PR is marked ready, which finish-work waits on", () => {
+    const wf = read(template, ".github/workflows/ci.yml");
+    assert.match(wf, /types: \[opened, synchronize, reopened, ready_for_review\]/);
+    assert.match(wf, /^    if: github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft$/m);
+    assert.deepEqual(REQUIRED_CHECKS, ["verify", "conventions"]);
   });
 
   it("CI runs the verify runner, so its steps are the config's steps", () => {

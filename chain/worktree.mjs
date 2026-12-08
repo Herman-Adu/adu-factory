@@ -8,6 +8,7 @@
 //   node scripts/worktree.mjs cleanup <branch>
 //   node scripts/worktree.mjs port                          exit 0 free, 3 held (names the holder)
 //   node scripts/worktree.mjs gate <pr> [head-sha]       exit 0 only if Copilot reviewed the head
+//   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
 //
 // Worktrees are cut from origin/<base>, live in <repo-parent>/worktrees/, and are
@@ -19,10 +20,11 @@ import path from "node:path";
 
 import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
 import { copilotReviewVerdict } from "./worktree/gate.mjs";
+import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
-import { branchFromIssue, isInside, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
+import { branchFromIssue, branchPr, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
 
 const git = (args, cwd) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -323,51 +325,57 @@ function gate(pr, sha) {
   if (!v.ok) throw new Exit(3);
 }
 
+/** Exit 0 only when the required checks succeeded on the sha. The first word says whether to keep polling (`wait`) or stop (`fail`). */
+function checks(sha) {
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) die("usage: checks <full-head-sha>", 2);
+  const out = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`], { encoding: "utf8", cwd: canonicalRoot(), maxBuffer: 64 * 1024 * 1024 });
+  const v = checksVerdict(JSON.parse(out).flatMap((page) => page.check_runs));
+  console.log(`${v.state}: ${v.reason}`);
+  if (v.state !== "ok") throw new Exit(3);
+}
+
 /** Print the rung block for an issue from live git/GitHub state. The only place the block is built. */
 function rungs(issue) {
   if (!/^[0-9]+$/.test(issue ?? "")) die("usage: rungs <issue-number>", 2);
   const root = canonicalRoot();
   const base = loadConfig(root).base;
-  const tree = listTrees(root).find((w) => w.branch && new RegExp(`^[a-z]+/${issue}-`).test(w.branch));
-  const state = { issue, worktree: tree ? path.resolve(tree.path) : null, root, commitsAhead: 0, pr: null, threads: null, reviewed: false, verifiedSha: null, head: null };
+  const ofIssue = issueBranch(issue);
+  const tree = listTrees(root).find((w) => w.branch && ofIssue.test(w.branch));
+  const state = { issue, worktree: tree ? path.resolve(tree.path) : null, root, commitsAhead: 0, pr: null, threads: null, reviewed: false, merged: false, tornDown: false };
   if (tree) {
-    const cwd = tree.path;
-    state.head = git(["rev-parse", "HEAD"], cwd);
     try {
-      state.commitsAhead = Number(git(["rev-list", "--count", `origin/${base}..HEAD`], cwd));
+      state.commitsAhead = Number(git(["rev-list", "--count", `origin/${base}..HEAD`], tree.path));
     } catch {
       state.commitsAhead = 0;
     }
-    try {
-      const marker = path.join(path.resolve(cwd, git(["rev-parse", "--git-dir"], cwd)), "verify.json");
-      state.verifiedSha = JSON.parse(fs.readFileSync(marker, "utf8")).sha ?? null;
-    } catch {
-      /* no marker: verify has not passed */
-    }
-    try {
-      const gh = (args) => JSON.parse(execFileSync("gh", args, { encoding: "utf8", cwd: root, maxBuffer: 64 * 1024 * 1024 }));
-      const prs = gh(["api", `repos/{owner}/{repo}/pulls?head={owner}:${tree.branch}&state=all`]);
-      const pr = prs.find((p) => p.state === "open") ?? prs.find((p) => p.merged_at); // a closed, unmerged PR is not the work
-      if (pr) {
-        state.pr = pr.number;
-        const reviews = gh(["api", "--paginate", "--slurp", `repos/{owner}/{repo}/pulls/${pr.number}/reviews?per_page=100`]).flat();
-        state.reviewed = reviews.some((r) => r.state !== "PENDING");
-        // Follow the cursor: a first page of resolved threads must not hide a later open one.
-        const q = "query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$c){pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}";
-        const nodes = [];
-        for (let cursor = null, more = true; more; ) {
-          const args = ["api", "graphql", "-f", `query=${q}`, "-F", "o={owner}", "-F", "r={repo}", "-F", `n=${pr.number}`];
-          if (cursor) args.push("-F", `c=${cursor}`);
-          const page = gh(args).data.repository.pullRequest.reviewThreads;
-          nodes.push(...page.nodes);
-          more = page.pageInfo.hasNextPage;
-          cursor = page.pageInfo.endCursor;
-        }
-        state.threads = { open: nodes.filter((n) => !n.isResolved).length, resolved: nodes.filter((n) => n.isResolved).length };
+  }
+  try {
+    const gh = (args) => JSON.parse(execFileSync("gh", args, { encoding: "utf8", cwd: root, maxBuffer: 64 * 1024 * 1024 }));
+    const pages = (route) => gh(["api", "--paginate", "--slurp", route]).flat();
+    const pr = tree ? branchPr(gh(["api", `repos/{owner}/{repo}/pulls?head={owner}:${tree.branch}&state=all`])) : finishedPr(pages("repos/{owner}/{repo}/pulls?state=all&per_page=100"), issue);
+    if (pr) {
+      state.pr = pr.number;
+      state.merged = Boolean(pr.merged_at);
+      if (!tree) {
+        state.worktree = worktreeDir(root, pr.head.ref); // where it was, so the block reads as it did
+        state.tornDown = true;
       }
-    } catch (e) {
-      console.error(`worktree: could not read the PR state (${String(e.message).split("\n")[0]}); PR rungs left unticked`);
+      state.reviewed = pages(`repos/{owner}/{repo}/pulls/${pr.number}/reviews?per_page=100`).some((r) => r.state !== "PENDING");
+      // Follow the cursor: a first page of resolved threads must not hide a later open one.
+      const q = "query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$c){pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}";
+      const nodes = [];
+      for (let cursor = null, more = true; more; ) {
+        const args = ["api", "graphql", "-f", `query=${q}`, "-F", "o={owner}", "-F", "r={repo}", "-F", `n=${pr.number}`];
+        if (cursor) args.push("-F", `c=${cursor}`);
+        const page = gh(args).data.repository.pullRequest.reviewThreads;
+        nodes.push(...page.nodes);
+        more = page.pageInfo.hasNextPage;
+        cursor = page.pageInfo.endCursor;
+      }
+      state.threads = { open: nodes.filter((n) => !n.isResolved).length, resolved: nodes.filter((n) => n.isResolved).length };
     }
+  } catch (e) {
+    console.error(`worktree: could not read all of the PR state (${String(e.message).split("\n")[0]}); what is unread stays unticked or unnoted`);
   }
   console.log(renderRungs(state));
 }
@@ -381,8 +389,9 @@ try {
   else if (cmd === "cleanup") await cleanup(...rest);
   else if (cmd === "port") await portStatus();
   else if (cmd === "gate") gate(...rest);
+  else if (cmd === "checks") checks(...rest);
   else if (cmd === "rungs") rungs(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] | rungs <issue>", 2);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] | checks <head-sha> | rungs <issue>", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

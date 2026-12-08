@@ -26,8 +26,8 @@ too large to summarise with confidence.
 
 Run the cheap steps of the repo's `verify.steps` in `worktree.config.json`
 (typecheck, lint, tests: the ones that finish in minutes, not the build or boot
-checks), each as `npm run <step>`. Fix failures first. The full `npm run verify`
-is the `verify` station; do not duplicate it here. Run `/code-review` on the
+checks), each as `npm run <step>`. Fix failures first. The full list runs on
+GitHub once `finish-work` marks the PR ready; do not duplicate it here. Run `/code-review` on the
 range, plus any repo-specific review skill the repo's `CLAUDE.md` names for it
 (both agent-callable), and fix what they find before opening the PR.
 
@@ -56,13 +56,14 @@ First check whether the branch already has an open PR
 If it does, push and report it; otherwise create it:
 
 ```bash
-gh api repos/{owner}/{repo}/pulls --input <tmpfile.json>   # title, head, base=main, body
+gh api repos/{owner}/{repo}/pulls --input <tmpfile.json>   # title, head, base=main, body, draft=true
 ```
 
 Build the JSON in a temp file so newlines and backticks survive. Open it as a
-**ready** PR, not a draft: the chain has no draft gate, and Copilot reviews on
-push (a workflow, not a request: `requested_reviewers` returns 200 and adds
-nobody).
+**draft** (`"draft": true`): the repo's `verify` check skips drafts and runs when
+`finish-work` marks the PR ready. Copilot reviews on push (a workflow, not a
+request: `requested_reviewers` returns 200 and adds nobody), and reviews a draft
+only where the branch ruleset has review of draft pull requests turned on.
 
 ## 5. Watch the review (before the report)
 
@@ -93,11 +94,12 @@ When the watch ends, however it ends, tell the user one of these lines, and
 nothing else is the end of this station:
 
 - `N unresolved threads: run /resolve-review-suggestions <pr> in <worktree path>`
-- `Review clean, no conversations to resolve: verify can run`: only with a
+- `Review clean, no conversations to resolve: finish-work can run`: only with a
   `success` conclusion, a submitted review for the pushed SHA, and zero threads
 - `Review run failed (<conclusion>)`
 - `No Copilot review submitted for <sha>`
-- `Review unavailable: no review run for <sha>`: the last poll found no run
+- `Review unavailable: no review run for <sha>`: the last poll found no run. Add
+  that the ruleset may not have Copilot review of draft pull requests turned on
 - `Review unavailable: run for <sha> not completed`: the last poll found it
   unfinished
 - `Review unavailable: could not watch the run for <sha>`: the last poll failed,

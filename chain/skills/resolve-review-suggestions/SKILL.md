@@ -168,7 +168,7 @@ not fixed or verified as already fixed, it stays open.
 ## Wait for the review of the new head
 
 A fix push gets a new review, which can open new threads. After the push, wait
-for the review of the new head before verifying. With nothing pushed, the same
+for the review of the new head before handing on. With nothing pushed, the same
 check runs on the current head.
 
 ```bash
@@ -194,7 +194,7 @@ reaching this section. Run the poll
 as a background watch (the Monitor tool, `timeout_ms` `1500000`) whose command
 counts the deadline itself, and prints the gate's last line (`2>&1`: errors go to stderr) when it exits.
 
-When you stop without a review, do not verify: report the head as unreviewed,
+When you stop without a review, do not hand on: report the head as unreviewed,
 quote the gate's line, and let the user decide. For `never requested` or
 `ended in`, ask them to re-request Copilot from the PR's Reviewers control, then
 start one new watch. A head with no review is never clean.
@@ -204,12 +204,12 @@ and any new plain comment (`pulls/<n>/reviews`, `issues/<n>/comments`, both with
 
 - **New unresolved threads**: run Phases 3 to 7 again, then wait for the next
   head.
-- **Only threads you already left open**: report them and stop without verify.
+- **Only threads you already left open**: report them and stop.
 - **No unresolved threads, only a summary note or plain comment**: don't change
   code for it unless it could let a bad merge through, block a good one, or
   happen in normal use. If it could, fix it through Phases 5 and 6 and wait for
-  the next head. If not, report what it said and why you left it, then verify.
-- **No unresolved threads and no note**: verify.
+  the next head. If not, report what it said and why you left it, then hand on.
+- **No unresolved threads and no note**: hand on.
 
 ## Report
 
@@ -233,23 +233,18 @@ Never merge the PR, mark a draft ready, or dismiss reviews: do not call `PUT ...
 
 ## Next station
 
-End the report by running `/verify <worktree path>` (it is agent-callable) on
-the **pushed** head, only once the review of the current head is in with no
-unresolved thread. Verify only counts for what the PR contains:
+`finish-work` is next only once the review of the current head is in with no
+unresolved thread. Leave the PR a draft: `finish-work` marks it ready, which
+starts the `verify` check on GitHub, so this station runs only Phase 5's narrow
+checks. `/finish-work` stays user-invoked.
 
-- If verify needs a fix, the fix goes back through Phase 5 (validate), Phase 6
-  (commit, push, wait for the review), then verify runs again. Never report
-  readiness from uncommitted changes.
-- Before reporting, confirm the verified worktree's `HEAD` equals the PR head
-  SHA and `git status --porcelain` is empty.
+Before reporting, confirm the worktree's `HEAD` equals the PR head SHA and
+`git status --porcelain` is empty. Never report readiness from uncommitted
+changes.
 
 Then run `node scripts/worktree.mjs rungs <n>` (the issue number) and paste its
 stdout verbatim as the last thing in the message (`docs/agents/rungs.md`). The
 script ticks `resolve-review-suggestions` only when no thread is left open and
 names the blocker otherwise; `finish-work` refuses unresolved threads. The tick
-counts any review on the PR, not the head's, so when you stop without verify, say
-why just above the block: any `next: verify` in it does
-not apply.
-
-A green verify on a matching head plus a clean PR means the PR is ready for the
-user to merge. `/finish-work` stays user-invoked.
+counts any review on the PR, not the head's, so when you stop without handing on,
+say why just above the block: any `next: finish-work` in it does not apply.

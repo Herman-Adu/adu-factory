@@ -1,0 +1,25 @@
+// Merge gate: have the required checks passed on the head about to merge? Pure, no I/O.
+// finish-work calls `worktree.mjs checks <sha>`. The `verify` job skips drafts and GitHub
+// counts a skipped job as satisfying a required check, so this asks for `success` itself.
+
+export const REQUIRED_CHECKS = ["verify", "conventions"];
+
+/** One check, judged by its newest run: an older row (a draft's skip) says nothing about it. */
+function judge(name, runs) {
+  const newest = runs.filter((r) => r?.name === name).sort((a, b) => b.id - a.id)[0];
+  if (!newest) return { state: "wait", reason: `no ${name} run yet` };
+  if (newest.status !== "completed") return { state: "wait", reason: `${name} is ${newest.status}` };
+  if (newest.conclusion === "skipped") return { state: "wait", reason: `${name} was skipped, which is not a pass; the run for a ready PR has not appeared` };
+  if (newest.conclusion !== "success") return { state: "fail", reason: `${name} concluded ${newest.conclusion}` };
+  return { state: "ok", reason: `${name} passed` };
+}
+
+/**
+ * @param {object[]} runs REST `commits/<sha>/check-runs`, every page.
+ * @returns {{ state: "ok"|"wait"|"fail", reason: string }}
+ */
+export function checksVerdict(runs) {
+  const judged = REQUIRED_CHECKS.map((name) => judge(name, runs));
+  const state = ["fail", "wait", "ok"].find((s) => judged.some((j) => j.state === s));
+  return { state, reason: judged.filter((j) => j.state === state).map((j) => j.reason).join("; ") };
+}

@@ -13,10 +13,10 @@ factory/
   test/       node:test, no framework
   config.json checks.json worktree.json     per-project; install never overwrites them (config.json is schemaVersion 2)
 chain/
-  worktree.mjs  worktree/   the generic work-chain engine (worktree lifecycle, port, gate, rungs, sweep)
+  worktree.mjs  worktree/   the generic work-chain engine (worktree lifecycle, port, gate, checks, rungs, sweep)
   rungs-stop-hook.mjs       Stop hook that refuses a station turn without the rung block
   verify.mjs                the generic verify runner: runs the steps worktree.config.json lists
-  skills/                   the five station skills (start-work, make-pr, resolve-review-suggestions, verify, finish-work), repo-neutral
+  skills/                   the four station skills (start-work, make-pr, resolve-review-suggestions, finish-work), repo-neutral
   test-kit.mjs              maps the engine's vitest-style tests onto node:test
   (the list of what ships lives in factory/src/chain-manifest.mjs: install copies factory/src, never chain/)
   sync.mjs                  generates this repo's own scripts/, .claude/ and docs/agents/ from chain/; --check fails on drift
@@ -42,7 +42,7 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` through `
 }
 ```
 
-`base`, `copy`, `postSetup`, `devServer` and `env` are optional; `schemaVersion` and `verify.steps` are required. A step is an npm script name, run as `npm run <step>` in order; the first failure stops the run, is named, and leaves no pass marker. A repo with no `devServer` simply has no dev-server stations. This repo's steps are `typecheck` and `test`.
+`base`, `copy`, `postSetup`, `devServer` and `env` are optional; `schemaVersion` and `verify.steps` are required. A step is an npm script name, run as `npm run <step>` in order; the first failure stops the run and is named. A repo with no `devServer` simply has no dev-server stations. This repo's steps are `typecheck` and `test`.
 
 `verify.env` is applied to every step, and the steps come from the tree being verified, so a branch can change both: that is the same trust a branch already has over its own `package.json` scripts.
 
@@ -59,6 +59,33 @@ The skills and the runner name their files as they sit in an installed repo (`sc
 ### Install
 
 `node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook (merged into `.claude/settings.json`), and every chain file hashed under `chain` in `factory.lock.json`, so a later install removes a file the template dropped (unless it was edited locally). `worktree.config.json`, `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` are starters, written only where absent. Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
+
+#### Steps in each installed repo
+
+The installer cannot do these, and the chain does not work without them. Land them together with the (re-)install.
+
+1. **CI workflow.** The job stays named `verify` (the branch ruleset requires that check), skips drafts, runs on `ready_for_review`, and runs the config's list instead of naming steps:
+
+   ```yaml
+   on:
+     pull_request:
+       types: [opened, synchronize, reopened, ready_for_review]
+     push:
+       branches: [main]
+
+   jobs:
+     verify:
+       if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+       runs-on: ubuntu-latest
+       steps:
+         # checkout and setup-node, then:
+         - run: npm ci
+         - run: npm run verify
+   ```
+
+   Every step in `verify.steps` now runs on a GitHub Linux runner, including any that only ran on a developer's machine before (a boot check, say). Try the list there before relying on it.
+2. **Branch ruleset (repo owner, on GitHub).** Turn on Copilot review of draft pull requests (`review_draft_pull_requests: true`). Without it a draft gets no review, and `finish-work` refuses an unreviewed head.
+3. **Repo-owned docs.** `CLAUDE.md` and `docs/agents/rungs.md` are starters, so a re-install keeps the old ones. Bring their work chain text into line with `chain/templates/CLAUDE.md` and `chain/docs-agents/rungs.md`.
 
 The executor's own `factory/worktree.json` (Zod, `WorktreeConfigSchema`) uses the same names and types for `base`, `copy`, `postSetup` and `devServer` (it requires `health` and `expect` where the chain config defaults them to `/` and `200`), and has no `schemaVersion` or `verify` yet. They are still two files: merging them means changing the executor and the installer, which is future work.
 

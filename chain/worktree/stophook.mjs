@@ -2,8 +2,7 @@
 // Wired in .claude/settings.json through scripts/rungs-stop-hook.mjs.
 
 export const HEADER = "Rungs for Issue";
-// finish-work prints no block (docs/agents/rungs.md), so it is not a station here.
-export const STATIONS = ["start-work", "implement", "make-pr", "resolve-review-suggestions", "verify"];
+export const STATIONS = ["start-work", "implement", "make-pr", "resolve-review-suggestions", "finish-work"];
 
 const entries = (transcript) =>
   transcript

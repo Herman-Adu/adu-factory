@@ -77,3 +77,20 @@ export function branchFromIssue({ number, title, labels = [] }) {
     .join("-");
   return `${type}/${number}-${slug || "work"}`;
 }
+
+/** Matches the branch of an issue, whatever its type. */
+export const issueBranch = (issue) => new RegExp(`^[a-z]+/${issue}-`);
+
+/** The branch's PR that is the work: open, else merged. A closed, unmerged one is not. */
+export const branchPr = (prs) => prs.find((p) => p.state === "open") ?? prs.find((p) => p.merged_at);
+
+/**
+ * For an issue with no worktree left: the merged PR that finished it, or undefined. An open PR
+ * means it is not finished; a fork's branch with a matching name is someone else's.
+ */
+export function finishedPr(prs, issue) {
+  const ofIssue = issueBranch(issue);
+  const mine = prs.filter((p) => ofIssue.test(p.head?.ref ?? "") && p.head.repo?.full_name === p.base?.repo?.full_name);
+  if (mine.some((p) => p.state === "open")) return undefined;
+  return mine.filter((p) => p.merged_at).sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at))[0];
+}
