@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "../test-kit.mjs";
 
-import { chainOf, descendantsOf, freePort, isPortFree, listenersOn, mentionsDir, ownerOf, ownsPid, parseListeners, waitPortFree } from "./proc.mjs";
+import { chainOf, descendantsOf, freePort, isPortFree, listenersOn, mentionsDir, ownerOf, ownsPid, parseListeners, processTable, waitPortFree } from "./proc.mjs";
 
 describe("mentionsDir", () => {
   it("matches a whole path, either slash", () => {
@@ -119,11 +119,14 @@ describe("freePort", () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-orphan-"));
     const port = await freeTcpPort();
     const child = await listen(port, "next-server"); // nothing in its command line names tmp
-    expect(await freePort(port, tmp, { timeoutMs: 300 })).toMatchObject({ killed: [], free: false });
-    const r = await freePort(port, tmp, { timeoutMs: 5000, also: [child.pid] });
+    // Read once: a Windows read takes seconds, and one per freePort call overran the limit.
+    const table = processTable();
+    expect(table.has(child.pid)).toBe(true);
+    expect(await freePort(port, tmp, { timeoutMs: 300, table })).toMatchObject({ killed: [], free: false });
+    const r = await freePort(port, tmp, { timeoutMs: 5000, also: [child.pid], table });
     expect(r).toMatchObject({ free: true, killed: [child.pid] });
     const stuck = await listen(port, "next-server");
-    const survived = await freePort(port, tmp, { timeoutMs: 300, also: [stuck.pid], kill: () => {} });
+    const survived = await freePort(port, tmp, { timeoutMs: 300, also: [stuck.pid], kill: () => {}, table });
     expect(survived).toMatchObject({ free: false, killed: [stuck.pid] });
   });
 
