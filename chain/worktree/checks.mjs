@@ -15,10 +15,14 @@ function judge(name, runs) {
 }
 
 /**
- * @param {object[]} runs REST `commits/<sha>/check-runs`, every page.
+ * @param {object[]} allRuns REST `commits/<sha>/check-runs`, every page.
+ * @param {number} [afterId] ignore verify runs up to this id: the ones that existed before a ready transition
  * @returns {{ state: "ok"|"wait"|"fail", reason: string }}
  */
-export function checksVerdict(runs) {
+export function checksVerdict(allRuns, afterId = 0) {
+  // Only verify reruns on ready_for_review; conventions runs on opened/edited/synchronize, so its
+  // earlier success still stands for the same head.
+  const runs = allRuns.filter((r) => r?.name !== "verify" || !(r.id <= afterId));
   const judged = REQUIRED_CHECKS.map((name) => judge(name, runs));
   const state = ["fail", "wait", "ok"].find((s) => judged.some((j) => j.state === s));
   return { state, reason: judged.filter((j) => j.state === state).map((j) => j.reason).join("; ") };

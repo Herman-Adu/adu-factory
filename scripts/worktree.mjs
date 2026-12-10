@@ -10,13 +10,15 @@
 //   node scripts/worktree.mjs gate <pr> [head-sha]       exit 0 only if Copilot reviewed the head
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
+//   node scripts/worktree.mjs finish <issue>             land the PR, tear down, print the rung block
 //
 // Worktrees are cut from origin/<base>, live in <repo-parent>/worktrees/, and are
 // never nested. Cleanup refuses to run from inside the tree it removes.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync as runSync, spawn, spawnSync as spawnRun } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
 import { copilotReviewVerdict } from "./worktree/gate.mjs";
@@ -24,7 +26,17 @@ import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
+import { finish, Stop } from "./worktree/finish.mjs";
 import { branchFromIssue, branchPr, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
+
+// A stalled git or gh must not outlive the wait that asked for it: every subprocess is capped at
+// the time left in the current wait (finish's `waitFor` sets the deadline), and at two minutes
+// when no wait is running.
+const CALL_MS = 120_000;
+let waitDeadline = null;
+const callBudget = () => (waitDeadline === null ? CALL_MS : Math.max(1000, Math.min(CALL_MS, waitDeadline - Date.now())));
+const execFileSync = (cmd, args, opts = {}) => runSync(cmd, args, { timeout: callBudget(), killSignal: "SIGKILL", ...opts });
+const spawnSync = (cmd, args, opts = {}) => spawnRun(cmd, args, { timeout: callBudget(), killSignal: "SIGKILL", ...opts });
 
 const git = (args, cwd) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -106,7 +118,7 @@ function setup(cfg, root, dir) {
   for (const [cmd, ...args] of cfg.postSetup ?? []) {
     console.error(`worktree: ${[cmd, ...args].join(" ")}`);
     try {
-      execFileSync(cmd, args, { cwd: dir, stdio: ["ignore", 2, 2], shell: process.platform === "win32" });
+      execFileSync(cmd, args, { cwd: dir, stdio: ["ignore", 2, 2], shell: process.platform === "win32", timeout: 0 });
     } catch {
       die(`setup step failed: ${[cmd, ...args].join(" ")}. The worktree exists at ${dir}; fix the cause and re-run create for the same branch to resume`);
     }
@@ -222,6 +234,9 @@ async function cleanup(branch) {
   if (!tree) {
     // A branch made before worktrees existed (or already removed): only the branch is left.
     console.error(`worktree: no worktree has ${branch}; removing the branch only`);
+    // Unregistered is not removed: an earlier cleanup can fail between the two, leaving the directory.
+    const left = worktreeDir(root, branch);
+    if (fs.existsSync(left)) die(`${left} is still on disk although git no longer lists it; remove it by hand once nothing holds it, then re-run`);
     deleteBranch(root, branch);
     return;
   }
@@ -281,9 +296,8 @@ function deleteBranch(root, branch) {
   fetchWithoutPruning({ git: (args) => git(args, root), remote: "origin" });
 }
 
-/** Exit 0 only when Copilot has reviewed the PR head, or the update-branch waiver holds. [sha] pins the head the caller cleared. */
-function gate(pr, sha) {
-  if (!/^[0-9]+$/.test(pr ?? "") || (sha !== undefined && !/^[0-9a-f]{7,40}$/.test(sha))) die("usage: gate <pr-number> [head-sha]", 2);
+/** The gate's verdict for a PR head. [sha] pins the head the caller cleared. */
+function gateVerdict(pr, sha) {
   const cwd = canonicalRoot();
   const gh = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8", cwd, maxBuffer: 64 * 1024 * 1024 }));
   const prData = gh([`repos/{owner}/{repo}/pulls/${pr}`]);
@@ -320,23 +334,48 @@ function gate(pr, sha) {
   const headRepo = prData.head.repo?.full_name;
   const branch = encodeURIComponent(`refs/heads/${prData.head.ref}`);
   const pushes = headRepo ? tryPages(`repos/${headRepo}/activity?ref=${branch}&per_page=100`)?.flat() : undefined;
-  const v = copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, pushes, pr: prData.number });
+  return copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, pushes, pr: prData.number });
+}
+
+/** Exit 0 only when Copilot has reviewed the PR head, or the update-branch waiver holds. [sha] pins the head the caller cleared. */
+function gate(pr, sha) {
+  if (!/^[0-9]+$/.test(pr ?? "") || (sha !== undefined && !/^[0-9a-f]{7,40}$/.test(sha))) die("usage: gate <pr-number> [head-sha]", 2);
+  const v = gateVerdict(pr, sha);
   console.log(`${v.ok ? "ok" : "refuse"}${v.waived ? " (waived)" : ""}: ${v.reason}`);
   if (!v.ok) throw new Exit(3);
 }
 
+const checkRuns = (sha) => {
+  const out = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`], { encoding: "utf8", cwd: canonicalRoot(), maxBuffer: 64 * 1024 * 1024 });
+  return JSON.parse(out).flatMap((page) => page.check_runs);
+};
+const checksFor = (sha, afterId = 0) => checksVerdict(checkRuns(sha), afterId);
+
 /** Exit 0 only when the required checks succeeded on the sha. The first word says whether to keep polling (`wait`) or stop (`fail`). */
 function checks(sha) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) die("usage: checks <full-head-sha>", 2);
-  const out = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`], { encoding: "utf8", cwd: canonicalRoot(), maxBuffer: 64 * 1024 * 1024 });
-  const v = checksVerdict(JSON.parse(out).flatMap((page) => page.check_runs));
+  const v = checksFor(sha);
   console.log(`${v.state}: ${v.reason}`);
   if (v.state !== "ok") throw new Exit(3);
 }
 
-/** Print the rung block for an issue from live git/GitHub state. The only place the block is built. */
-function rungs(issue) {
-  if (!/^[0-9]+$/.test(issue ?? "")) die("usage: rungs <issue-number>", 2);
+/** Every review thread of a PR. Follows the cursor: a first page of resolved threads must not hide a later open one. */
+function reviewThreads(root, pr) {
+  const q = "query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$c){pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}";
+  const nodes = [];
+  for (let cursor = null, more = true; more; ) {
+    const args = ["api", "graphql", "-f", `query=${q}`, "-F", "o={owner}", "-F", "r={repo}", "-F", `n=${pr}`];
+    if (cursor) args.push("-F", `c=${cursor}`);
+    const page = JSON.parse(execFileSync("gh", args, { encoding: "utf8", cwd: root, maxBuffer: 64 * 1024 * 1024 })).data.repository.pullRequest.reviewThreads;
+    nodes.push(...page.nodes);
+    more = page.pageInfo.hasNextPage;
+    cursor = page.pageInfo.endCursor;
+  }
+  return nodes;
+}
+
+/** The rung block for an issue from live git/GitHub state. The only place the block is built. */
+function rungsText(issue) {
   const root = canonicalRoot();
   const base = loadConfig(root).base;
   const ofIssue = issueBranch(issue);
@@ -361,23 +400,109 @@ function rungs(issue) {
         state.tornDown = !fs.existsSync(state.worktree); // unregistered is not deleted: cleanup can fail between the two
       }
       state.reviewed = pages(`repos/{owner}/{repo}/pulls/${pr.number}/reviews?per_page=100`).some((r) => r.state !== "PENDING");
-      // Follow the cursor: a first page of resolved threads must not hide a later open one.
-      const q = "query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$c){pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}";
-      const nodes = [];
-      for (let cursor = null, more = true; more; ) {
-        const args = ["api", "graphql", "-f", `query=${q}`, "-F", "o={owner}", "-F", "r={repo}", "-F", `n=${pr.number}`];
-        if (cursor) args.push("-F", `c=${cursor}`);
-        const page = gh(args).data.repository.pullRequest.reviewThreads;
-        nodes.push(...page.nodes);
-        more = page.pageInfo.hasNextPage;
-        cursor = page.pageInfo.endCursor;
-      }
+      const nodes = reviewThreads(root, pr.number);
       state.threads = { open: nodes.filter((n) => !n.isResolved).length, resolved: nodes.filter((n) => n.isResolved).length };
     }
   } catch (e) {
     console.error(`worktree: could not read all of the PR state (${String(e.message).split("\n")[0]}); what is unread stays unticked or unnoted`);
   }
-  console.log(renderRungs(state));
+  return renderRungs(state);
+}
+
+/** Print the rung block. */
+function rungs(issue) {
+  if (!/^[0-9]+$/.test(issue ?? "")) die("usage: rungs <issue-number>", 2);
+  console.log(rungsText(issue));
+}
+
+/** Everything `finish` touches outside itself: git, gh, and this file's own commands. */
+function finishEnv(root, cfg) {
+  const out = (cmd, args, cwd = root) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }).trim();
+  const api = (args) => JSON.parse(out("gh", ["api", ...args]));
+  const here = fileURLToPath(import.meta.url);
+  const sub = (args) => spawnSync(process.execPath, [here, ...args], { cwd: root, encoding: "utf8" });
+  const dir = (d) => path.resolve(process.cwd(), d);
+  return {
+    base: cfg.base ?? "main",
+    root,
+    cwd: process.cwd(),
+    log: (line) => console.log(line),
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    bound: (deadline) => {
+      waitDeadline = deadline;
+    },
+    inLinkedWorktree: () => dir(out("git", ["rev-parse", "--git-dir"], process.cwd())) !== dir(out("git", ["rev-parse", "--git-common-dir"], process.cwd())),
+    currentBranch: () => out("git", ["branch", "--show-current"]),
+    trees: () => listTrees(root),
+    api,
+    pages: (route) => api(["--paginate", "--slurp", route]).flat(),
+    dirty: (tree) => out("git", ["-C", tree, "status", "--porcelain"]) !== "",
+    head: (tree) => out("git", ["-C", tree, "rev-parse", "HEAD"]),
+    pull: (tree) => out("git", ["-C", tree, "pull", "--ff-only"]),
+    branchTip: (branch) => {
+      try {
+        return out("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+      } catch (e) {
+        if (e?.status === 1) return null; // --quiet: exit 1 means the branch is absent; any other failure is unreadable
+        throw e;
+      }
+    },
+    openThreads: (pr) => reviewThreads(root, pr).filter((n) => !n.isResolved).length,
+    behindBy: (base, sha) => {
+      const n = api([`repos/{owner}/{repo}/compare/${base}...${sha}`]).behind_by;
+      if (!Number.isInteger(n)) throw new Error(`could not read how far ${sha.slice(0, 7)} is behind ${base}`);
+      return n;
+    },
+    updateBranch: (pr) => out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/update-branch`]),
+    markReady: (nodeId) => {
+      if (!/^[A-Za-z0-9_=-]+$/.test(nodeId ?? "")) throw new Error("the PR has no usable node id");
+      out("gh", ["api", "graphql", "-f", `query=mutation{markPullRequestReadyForReview(input:{pullRequestId:"${nodeId}"}){pullRequest{isDraft}}}`]);
+    },
+    checks: (sha, afterId) => checksFor(sha, afterId),
+    maxRunId: (sha) => Math.max(0, ...checkRuns(sha).map((r) => r.id ?? 0)),
+    gate: (pr, sha) => gateVerdict(String(pr), sha),
+    merge: (pr, title, sha) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", "merge_method=squash", "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
+    teardown: async (branch) => {
+      const r = sub(["cleanup", branch]);
+      if (r.error) return { ok: false, reason: `could not run cleanup: ${r.error.message}` };
+      const lines = r.stderr.split("\n").filter(Boolean);
+      const kept = lines.find((l) => l.includes("kept local branch"));
+      return { ok: r.status === 0, reason: kept ?? lines.at(-1) ?? `exit ${r.status}` };
+    },
+    sync: () => out("git", ["pull", "--ff-only"]),
+    remoteBranchGone: (branch) => out("git", ["ls-remote", "--heads", "origin", branch]) === "",
+    deployStatus: (sha) => {
+      const s = api([`repos/{owner}/{repo}/commits/${sha}/status`]);
+      return { total: s.total_count ?? s.statuses?.length ?? 0, state: s.state };
+    },
+    port: () => {
+      if (!cfg.devServer) return null;
+      const r = sub(["port"]);
+      if (r.error) return { number: cfg.devServer.port, free: false, detail: r.error.message };
+      return { number: cfg.devServer.port, free: r.status === 0, detail: r.stderr.trim().split("\n").slice(1).join(" ") || r.stderr.trim() };
+    },
+  };
+}
+
+/** Land the PR for an issue and tear it down, then print the rung block, whatever happened. Exit 0 done, 3 refused. */
+async function finishCmd(issue) {
+  if (!/^[0-9]+$/.test(issue ?? "")) die("usage: finish <issue-number>", 2);
+  const root = canonicalRoot();
+  let code = 0;
+  try {
+    await finish(issue, finishEnv(root, loadConfig(root)));
+  } catch (e) {
+    code = e instanceof Stop ? 3 : 1;
+    console.error(`${e instanceof Stop ? "refuse" : "error"}: ${e instanceof Stop ? e.message : String(e.stderr ?? e.message ?? e).trim()}`);
+    if (e.next) console.error(`next:   ${e.next}`);
+  }
+  try {
+    console.log(`\n${rungsText(issue)}`);
+  } catch (e) {
+    console.error(`worktree: could not print the rung block: ${String(e.message).split("\n")[0]}`);
+  }
+  if (code) throw new Exit(code);
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -391,7 +516,8 @@ try {
   else if (cmd === "gate") gate(...rest);
   else if (cmd === "checks") checks(...rest);
   else if (cmd === "rungs") rungs(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] | checks <head-sha> | rungs <issue>", 2);
+  else if (cmd === "finish") await finishCmd(...rest);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] | checks <head-sha> | rungs <issue> | finish <issue>", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

@@ -96,29 +96,15 @@ describe("the shipped station skills", () => {
     expect(read(name)).not.toContain("verify` station");
   });
 
-  it("finish-work marks the PR ready, then waits for the checks that start, and runs no verify locally", () => {
+  // The order (ready, checks, gate, merge), the update of a behind branch and every refusal are tested
+  // against the code in finish.test.mjs. The skill must not grow a second copy of those rules.
+  it("finish-work calls the finish command and carries none of its rules", () => {
     const text = read("finish-work");
-    const ready = text.indexOf("markPullRequestReadyForReview");
-    const checks = text.indexOf("node scripts/worktree.mjs checks");
-    const merge = text.indexOf("pulls/<n>/merge");
-    expect(ready > 0 && checks > ready && merge > checks).toBe(true);
-    expect(text).not.toContain("npm run verify");
-    expect(text).toContain("Ready for review"); // what a cloud session asks the owner to press
-    expect(text).toContain("node scripts/worktree.mjs rungs <n>");
-  });
-
-  it("finish-work updates a behind branch while still a draft, and brings the worktree with it", () => {
-    const text = read("finish-work");
-    const update = text.indexOf("/update-branch");
-    expect(update > 0 && update < text.indexOf("markPullRequestReadyForReview")).toBe(true);
-    expect(text).toContain("behind_by");
-    expect(text.slice(update)).toContain("pull --ff-only");
-  });
-
-  it("finish-work waits for the skipped row only on a draft: updating a ready PR runs verify", () => {
-    const text = read("finish-work");
-    expect(text).toMatch(/On a draft only, before marking\s+ready, wait/);
-    expect(text).toMatch(/already ready \(a retry\) goes straight to polling the checks/);
+    expect(text).toContain("node scripts/worktree.mjs finish <issue>");
+    for (const rule of ["markPullRequestReadyForReview", "/update-branch", "pulls/<n>/merge", "worktree.mjs checks", "worktree.mjs gate", "npm run verify"]) {
+      expect(text).not.toContain(rule);
+    }
+    expect(text).toContain("rung block");
   });
 
   it("the set is exactly the stations: a repo-specific skill does not ship by accident", () => {

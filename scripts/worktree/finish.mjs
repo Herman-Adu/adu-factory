@@ -1,0 +1,255 @@
+// The finish-work station as code: land an open PR and tear its worktree down. All I/O comes in
+// through `env`, so every refusal is unit-testable; scripts/worktree.mjs supplies the real one.
+//
+// The rules: refuse on anything unreadable or unknown, never merge on a guess, never force. Every
+// wait has a deadline. A refusal is a `Stop`: what is wrong, and what to run next.
+
+import { branchPr, finishedPr, issueBranch } from "./lib.mjs";
+
+export const POLL_MS = 30_000;
+/** How long each wait may last. */
+export const LIMITS = { checks: 20 * 60_000, review: 15 * 60_000, draftSkip: 2 * 60_000, ready: 60_000, headMove: 2 * 60_000, deploy: 5 * 60_000 };
+
+export class Stop extends Error {
+  /** @param {string} message what is wrong  @param {string} [next] what to run next */
+  constructor(message, next) {
+    super(message);
+    this.next = next;
+  }
+}
+
+const short = (sha) => String(sha).slice(0, 7);
+const failure = (e) => String(e?.stderr ?? e?.message ?? e).trim().split("\n")[0];
+
+/**
+ * Poll `probe` until it is done, every POLL_MS, for at most `limit` ms. The probe returns
+ * `{ done: true, value }` or `{ done: false, note }`, and may throw a `Stop` to end the wait. Any
+ * other throw is a transient read failure: noted, polled again, reported if the deadline passes.
+ */
+async function waitFor(env, limit, probe) {
+  const deadline = env.now() + limit;
+  let note = "no answer yet";
+  for (;;) {
+    env.bound?.(deadline); // subprocesses in the probe may not outlive the wait
+    try {
+      const r = await probe();
+      // An answer that arrives after the deadline is not accepted: the wait is over.
+      if (r.done && env.now() <= deadline) return { done: true, value: r.value };
+      note = r.done ? "the answer came after the deadline" : r.note;
+    } catch (e) {
+      if (e instanceof Stop) throw e;
+      note = `could not read: ${failure(e)}`;
+    } finally {
+      env.bound?.(null);
+    }
+    if (env.now() + POLL_MS > deadline) return { done: false, note };
+    await env.sleep(POLL_MS);
+  }
+}
+
+/**
+ * @param {string} issue the issue number
+ * @param {object} env
+ * @returns {Promise<void>} resolves when the PR is merged and torn down; throws `Stop` when it refuses
+ */
+export async function finish(issue, env) {
+  const { log, base } = env;
+  const again = `node scripts/worktree.mjs finish ${issue}`;
+  const step = (name, detail) => log(`ok    ${name.padEnd(9)} ${detail}`);
+
+  // 1. Standing in the thing teardown removes, or about to pull the wrong branch.
+  if (env.inLinkedWorktree()) {
+    throw new Stop(`cwd ${env.cwd} is a linked worktree, and teardown would remove it`, `from the main checkout (${env.root}): ${again}`);
+  }
+  const now = env.currentBranch();
+  if (now !== base) {
+    throw new Stop(`the main checkout is on ${now || "a detached HEAD"}, not ${base}, and the last step pulls it`, `git checkout ${base}, then ${again}`);
+  }
+  step("checkout", `main checkout on ${base}`);
+
+  // 2. Resolve the PR and branch.
+  const trees = env.trees().filter((t) => t.branch && issueBranch(issue).test(t.branch));
+  if (trees.length > 1) throw new Stop(`issue #${issue} has ${trees.length} worktrees (${trees.map((t) => t.branch).join(", ")})`, "remove the ones that are not this PR's, then re-run");
+  const tree = trees[0];
+  let listed;
+  if (tree) {
+    const prs = env.api([`repos/{owner}/{repo}/pulls?head={owner}:${tree.branch}&state=all`]);
+    listed = branchPr(prs);
+    if (!listed) {
+      if (prs.length) throw new Stop(`PR #${prs[0].number} for ${tree.branch} is closed without merging`, `reopen it on GitHub and re-run, or remove ${tree.path} by hand if the work is abandoned`);
+      throw new Stop(`${tree.branch} has no PR`, `/make-pr from ${tree.path}`);
+    }
+  } else {
+    // A re-run after a partial teardown: no worktree, so the merged PR is the only record.
+    const prs = env.pages("repos/{owner}/{repo}/pulls?state=all&per_page=100");
+    const mine = prs.filter((p) => issueBranch(issue).test(p.head?.ref ?? "") && p.head.repo?.full_name === p.base?.repo?.full_name);
+    const open = mine.find((p) => p.state === "open");
+    if (open) throw new Stop(`PR #${open.number} is open but its worktree is gone, so there is nothing to check it against`, `reattach the branch: git worktree add <path> ${open.head.ref} (if the local branch is absent: git fetch origin ${open.head.ref}, then git worktree add --track -b ${open.head.ref} <path> origin/${open.head.ref}), then ${again}`);
+    listed = finishedPr(prs, issue);
+    if (!listed) throw new Stop(`issue #${issue} has no worktree and no merged PR`, "nothing to finish; check the issue number");
+  }
+  const pr = env.api([`repos/{owner}/{repo}/pulls/${listed.number}`]);
+  const branch = pr.head.ref;
+  let sha = pr.head.sha;
+  const merged = Boolean(pr.merged || pr.merged_at);
+  if (!merged && pr.state !== "open") {
+    throw new Stop(`PR #${pr.number} is closed without merging`, `reopen it on GitHub and re-run, or remove the worktree by hand if the work is abandoned`);
+  }
+  if (pr.base?.ref !== base) {
+    throw new Stop(`PR #${pr.number} targets ${pr.base?.ref ?? "no readable base"}, not ${base}, and finish merges into ${base}`, `retarget the PR to ${base} (or close it and open one that does), then ${again}`);
+  }
+  step("resolve", `PR #${pr.number} ${branch} (${merged ? "merged" : pr.draft ? "draft" : "ready"})`);
+
+  if (merged) {
+    // The merge deleted the remote branch, so nothing is pulled: later work here would be lost.
+    if (tree) {
+      if (env.dirty(tree.path)) throw new Stop(`${tree.path} has uncommitted or untracked files; PR #${pr.number} is already merged`, `commit or remove them, then ${again}`);
+      const head = env.head(tree.path);
+      if (head !== sha) throw new Stop(`${tree.path} is at ${short(head)}, not the merged head ${short(sha)}: later work lives there`, "keep it on a new branch, then re-run");
+    } else {
+      const tip = env.branchTip(branch);
+      if (tip && tip !== sha) throw new Stop(`local ${branch} is at ${short(tip)}, not the merged head ${short(sha)}: later work lives there`, "keep it on a new branch, then re-run");
+    }
+    step("merge", `already merged (${short(pr.merge_commit_sha ?? sha)}), skipping to teardown`);
+    return teardown(env, { issue, branch, tree, pr, mergeSha: pr.merge_commit_sha, cleared: sha });
+  }
+
+  // 3. Refuse, cheaply, before a CI run starts: the worktree holds nothing the PR lacks and no thread is open.
+  if (env.dirty(tree.path)) throw new Stop(`${tree.path} has uncommitted or untracked files`, `commit and push them, /resolve-review-suggestions ${pr.number}, then ${again}`);
+  try {
+    env.pull(tree.path);
+  } catch (e) {
+    throw new Stop(`could not fast-forward ${tree.path}: ${failure(e)}`, `bring ${branch} in line with the PR, then ${again}`);
+  }
+  const local = env.head(tree.path);
+  if (local !== sha) throw new Stop(`${tree.path} is at ${short(local)} but the PR head is ${short(sha)}: unpushed or diverged commits`, `push or discard them, /resolve-review-suggestions ${pr.number}, then ${again}`);
+  const threadsOpen = (when) => {
+    let open;
+    try {
+      open = env.openThreads(pr.number);
+    } catch (e) {
+      throw new Stop(`could not read the review threads (${failure(e)})`, `${again} from a session that can use GraphQL`);
+    }
+    if (open > 0) throw new Stop(`${open} unresolved review thread${open === 1 ? "" : "s"}${when}`, `/resolve-review-suggestions ${pr.number}`);
+  };
+  threadsOpen("");
+  step("local", `clean, at PR head ${short(sha)}, no open threads`);
+
+  // 4a. A branch behind the base is brought up to date before the draft is marked ready, so only one run starts.
+  let updated = false;
+  if (env.behindBy(base, sha) > 0) {
+    env.updateBranch(pr.number);
+    const moved = await waitFor(env, LIMITS.headMove, () => {
+      const head = env.api([`repos/{owner}/{repo}/pulls/${pr.number}`]).head.sha;
+      return head !== sha ? { done: true, value: head } : { done: false, note: "head has not moved" };
+    });
+    if (!moved.done) throw new Stop(`asked GitHub to update ${branch} but the head did not move (${moved.note})`, `${again}`);
+    sha = moved.value;
+    try {
+      env.pull(tree.path);
+    } catch (e) {
+      throw new Stop(`could not fast-forward ${tree.path} to the updated head: ${failure(e)}`, again);
+    }
+    const now = env.head(tree.path);
+    if (now !== sha) throw new Stop(`${tree.path} is at ${short(now)} after the update, not the updated head ${short(sha)}: it may track another upstream`, `bring ${branch} in line with the PR, then ${again}`);
+    updated = true;
+    step("update", `${branch} was behind ${base}; now ${short(sha)}`);
+  }
+
+  // 4b. Ready, then wait for the run that starts. A draft run that appears late would cancel the real one.
+  if (updated && pr.draft) {
+    const skipped = await waitFor(env, LIMITS.draftSkip, () => (/was skipped/.test(env.checks(sha).reason) ? { done: true } : { done: false, note: "draft run not seen" }));
+    // Marking ready before the draft's own run appears lets that late run cancel the real one.
+    if (!skipped.done) throw new Stop(`the draft run for ${short(sha)} did not appear within ${LIMITS.draftSkip / 60_000} minutes (${skipped.note})`, again);
+  }
+  // Runs that exist before the transition belong to an earlier state (a converted-back PR keeps its old success).
+  let seen = 0;
+  if (pr.draft) {
+    try {
+      seen = env.maxRunId?.(sha) ?? 0;
+      env.markReady(pr.node_id);
+    } catch (e) {
+      throw new Stop(`could not mark PR #${pr.number} ready (${failure(e)})`, `press Ready for review on the PR page, then ${again}`);
+    }
+    const ready = await waitFor(env, LIMITS.ready, () => (env.api([`repos/{owner}/{repo}/pulls/${pr.number}`]).draft ? { done: false, note: "still a draft" } : { done: true }));
+    if (!ready.done) throw new Stop(`PR #${pr.number} still reads as a draft after marking it ready`, again);
+  }
+  const ran = await waitFor(env, LIMITS.checks, () => {
+    const v = env.checks(sha, seen);
+    if (v.state === "fail") throw new Stop(`${v.reason} on ${short(sha)}: a red check is a verdict`, `fix it in ${tree.path}, push, /resolve-review-suggestions ${pr.number}, then ${again}`);
+    return v.state === "ok" ? { done: true, value: v.reason } : { done: false, note: v.reason };
+  });
+  if (!ran.done) {
+    const skipped = /skipped/.test(ran.note) ? "; the repo's CI may not run verify on ready_for_review" : "";
+    throw new Stop(`checks not green on ${short(sha)} after ${LIMITS.checks / 60_000} minutes (${ran.note}${skipped})`, again);
+  }
+  step("checks", `verify and conventions passed on ${short(sha)}`);
+
+  // 5. Gate: Copilot reviewed this head, and no thread opened while the checks ran.
+  let waived = false;
+  const reviewed = await waitFor(env, LIMITS.review, () => {
+    const v = env.gate(pr.number, sha);
+    if (v.ok) return { done: true, value: v };
+    if (v.moved) throw new Stop(v.reason, again);
+    if (v.requested === false) {
+      throw new Stop(v.reason, `ask the owner to re-request Copilot from the PR's Reviewers control (the API adds nobody), then ${again}`);
+    }
+    return { done: false, note: v.reason };
+  });
+  if (!reviewed.done) throw new Stop(`no Copilot review of ${short(sha)} after ${LIMITS.review / 60_000} minutes (${reviewed.note})`, `the owner decides whether to merge without it; otherwise ${again}`);
+  waived = Boolean(reviewed.value.waived);
+  threadsOpen(" (one landed while the checks ran)");
+  step("gate", `${reviewed.value.reason}${waived ? " (waived)" : ""}`);
+
+  // 6. Merge, pinned to the cleared head: GitHub refuses if it moved.
+  let mergeSha;
+  try {
+    mergeSha = env.merge(pr.number, pr.title, sha);
+  } catch (e) {
+    throw new Stop(`GitHub refused the merge (${failure(e)})`, `if ${base} moved, ${again} brings the branch up to date and tries again`);
+  }
+  step("merge", `squashed as ${short(mergeSha)}`);
+
+  return teardown(env, { issue, branch, tree, pr, mergeSha, cleared: sha });
+}
+
+/** Steps 7 and 8: remove the worktree and branch, sync the base, report. */
+async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
+  const { log, base } = env;
+  const again = `node scripts/worktree.mjs finish ${issue}`;
+  const step = (name, detail) => log(`ok    ${name.padEnd(9)} ${detail}`);
+
+  // Work committed locally after the cleared head is not in the merge: never remove or advise deleting it.
+  const keep = (tip) => new Stop(`local ${branch} is at ${short(tip)}, not the merged head ${short(cleared)}: later work lives there`, "keep it on a new branch, then re-run");
+  const before = env.branchTip(branch);
+  if (before && before !== cleared) throw keep(before);
+  const t = await env.teardown(branch);
+  if (!t.ok) throw new Stop(`teardown stopped: ${t.reason}`, `fix that, then ${again} (the PR is already merged)`);
+  const left = env.branchTip(branch);
+  if (left && left !== cleared) throw keep(left);
+  if (left) {
+    // A squash merge can make `git branch -d` refuse a branch that is fully merged. Never forced.
+    throw new Stop(`kept local ${branch}: ${t.reason || "git branch -d refused it"}. PR #${pr.number} is merged as ${short(mergeSha ?? pr.head.sha)}, so it is safe to delete`, `git branch -D ${branch}   (your call: this command forces)`);
+  }
+  step("teardown", tree ? `removed ${tree.path}, deleted ${branch}` : `deleted ${branch}`);
+
+  try {
+    env.sync();
+  } catch (e) {
+    throw new Stop(`merged and torn down, but ${base} did not sync (${failure(e)})`, `git pull --ff-only on ${base}`);
+  }
+  step("sync", `${base} fast-forwarded${env.remoteBranchGone(branch) ? "" : `; remote ${branch} is still present`}`);
+
+  const sha = mergeSha ?? pr.merge_commit_sha;
+  if (sha) {
+    const status = await waitFor(env, LIMITS.deploy, () => {
+      const s = env.deployStatus(sha);
+      return s.total === 0 || s.state !== "pending" ? { done: true, value: s } : { done: false, note: "pending" };
+    });
+    if (!status.done && status.note.startsWith("could not read")) throw new Stop(`merged and torn down, but the deploy status stayed unreadable (${status.note})`, `check the deployment of ${short(sha)} by hand`);
+    const d = status.done ? status.value : { total: 1, state: "pending" };
+    step("deploy", d.total === 0 ? "no deploy status" : d.state);
+  }
+  const port = env.port();
+  if (port) step("port", port.free ? `${port.number} is free` : `${port.number} is held, left running: ${port.detail}`);
+}
