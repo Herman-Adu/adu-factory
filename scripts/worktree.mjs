@@ -427,12 +427,17 @@ function finishEnv(root, cfg) {
     branchTip: (branch) => {
       try {
         return out("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
-      } catch {
-        return null;
+      } catch (e) {
+        if (e?.status === 1) return null; // --quiet: exit 1 means the branch is absent; any other failure is unreadable
+        throw e;
       }
     },
     openThreads: (pr) => reviewThreads(root, pr).filter((n) => !n.isResolved).length,
-    behindBy: (base, sha) => api([`repos/{owner}/{repo}/compare/${base}...${sha}`]).behind_by,
+    behindBy: (base, sha) => {
+      const n = api([`repos/{owner}/{repo}/compare/${base}...${sha}`]).behind_by;
+      if (!Number.isInteger(n)) throw new Error(`could not read how far ${sha.slice(0, 7)} is behind ${base}`);
+      return n;
+    },
     updateBranch: (pr) => out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/update-branch`]),
     markReady: (nodeId) => {
       if (!/^[A-Za-z0-9_=-]+$/.test(nodeId ?? "")) throw new Error("the PR has no usable node id");
