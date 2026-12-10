@@ -443,6 +443,7 @@ function finishEnv(root, cfg) {
     merge: (pr, title, sha) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", "merge_method=squash", "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
     teardown: async (branch) => {
       const r = sub(["cleanup", branch]);
+      if (r.error) return { ok: false, reason: `could not run cleanup: ${r.error.message}` };
       const lines = r.stderr.split("\n").filter(Boolean);
       const kept = lines.find((l) => l.includes("kept local branch"));
       return { ok: r.status === 0, reason: kept ?? lines.at(-1) ?? `exit ${r.status}` };
@@ -456,6 +457,7 @@ function finishEnv(root, cfg) {
     port: () => {
       if (!cfg.devServer) return null;
       const r = sub(["port"]);
+      if (r.error) return { number: cfg.devServer.port, free: false, detail: r.error.message };
       return { number: cfg.devServer.port, free: r.status === 0, detail: r.stderr.trim().split("\n").slice(1).join(" ") || r.stderr.trim() };
     },
   };

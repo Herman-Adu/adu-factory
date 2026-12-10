@@ -31,8 +31,9 @@ The command is long-running: run it in the background (the Monitor tool, or
 - `3`: it refused. Say why in plain words, then give the `next:` line it printed.
   Do not act on it: resolving threads, re-requesting Copilot, `git branch -D`
   and merging without a review are the owner's decisions.
-- `1` or `2`: it could not run or read something. Quote the message.
+- `1`: it could not read or run something. Quote the message.
+- `2`: usage error (no issue number). Nothing ran and no rung block is printed; run `node scripts/worktree.mjs rungs <issue>` for it.
 
-Last, close with the rung block as `docs/agents/rungs.md` says. The command
+Last, close with the rung block as `docs/agents/rungs.md` says. On exit `0`, `1` and `3` the command
 already printed it as the last thing on stdout, even when it refused: paste that
 block verbatim as the last thing in the message.

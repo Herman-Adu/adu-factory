@@ -263,6 +263,20 @@ describe("finish: merging and tearing down", () => {
     expect(order).toEqual(["updateBranch", "checks c", "markReady", "checks c", "gate c", "merge feat: x c", "teardown", "sync"]);
   });
 
+  it("a behind draft whose own run never appears is not marked ready", async () => {
+    const { env, calls } = world({ behind: 1 });
+    env.checks = () => ({ state: "wait", reason: "no verify run yet" });
+    expect((await refusal(() => finish("7", env))).message).toMatch(/draft run .* did not appear/);
+    expect(calls.includes("markReady")).toBe(false);
+  });
+
+  it("an update-branch that never moves the head refuses", async () => {
+    const { env } = world({ behind: 1 });
+    env.updateBranch = () => {};
+    env.api = ([route]) => (/\/pulls\?head=/.test(route) ? [PR] : PR);
+    expect((await refusal(() => finish("7", env))).message).toMatch(/head did not move/);
+  });
+
   it("a refused merge reports GitHub's reason and tears nothing down", async () => {
     const { env, calls } = world({ mergeFails: true });
     expect((await refusal(() => finish("7", env))).message).toMatch(/Head branch was modified/);

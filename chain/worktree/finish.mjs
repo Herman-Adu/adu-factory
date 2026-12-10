@@ -8,7 +8,7 @@ import { branchPr, finishedPr, issueBranch } from "./lib.mjs";
 
 export const POLL_MS = 30_000;
 /** How long each wait may last. */
-export const LIMITS = { checks: 20 * 60_000, review: 15 * 60_000, draftSkip: 2 * 60_000, headMove: 2 * 60_000, deploy: 5 * 60_000 };
+export const LIMITS = { checks: 20 * 60_000, review: 15 * 60_000, draftSkip: 2 * 60_000, ready: 60_000, headMove: 2 * 60_000, deploy: 5 * 60_000 };
 
 export class Stop extends Error {
   /** @param {string} message what is wrong  @param {string} [next] what to run next */
@@ -148,14 +148,18 @@ export async function finish(issue, env) {
   }
 
   // 4b. Ready, then wait for the run that starts. A draft run that appears late would cancel the real one.
-  if (updated && pr.draft) await waitFor(env, LIMITS.draftSkip, () => (/was skipped/.test(env.checks(sha).reason) ? { done: true } : { done: false, note: "draft run not seen" }));
+  if (updated && pr.draft) {
+    const skipped = await waitFor(env, LIMITS.draftSkip, () => (/was skipped/.test(env.checks(sha).reason) ? { done: true } : { done: false, note: "draft run not seen" }));
+    // Marking ready before the draft's own run appears lets that late run cancel the real one.
+    if (!skipped.done) throw new Stop(`the draft run for ${short(sha)} did not appear within ${LIMITS.draftSkip / 60_000} minutes (${skipped.note})`, again);
+  }
   if (pr.draft) {
     try {
       env.markReady(pr.node_id);
     } catch (e) {
       throw new Stop(`could not mark PR #${pr.number} ready (${failure(e)})`, `press Ready for review on the PR page, then ${again}`);
     }
-    const ready = await waitFor(env, 60_000, () => (env.api([`repos/{owner}/{repo}/pulls/${pr.number}`]).draft ? { done: false, note: "still a draft" } : { done: true }));
+    const ready = await waitFor(env, LIMITS.ready, () => (env.api([`repos/{owner}/{repo}/pulls/${pr.number}`]).draft ? { done: false, note: "still a draft" } : { done: true }));
     if (!ready.done) throw new Stop(`PR #${pr.number} still reads as a draft after marking it ready`, again);
   }
   const ran = await waitFor(env, LIMITS.checks, () => {
