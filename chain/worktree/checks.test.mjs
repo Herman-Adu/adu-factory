@@ -10,8 +10,8 @@ describe("checksVerdict", () => {
   it("ignores runs up to afterId: an earlier success is not the ready transition's run", () => {
     const old = [run("verify", "success"), conventions()];
     const cutoff = Math.max(...old.map((r) => r.id));
-    expect(checksVerdict(old, cutoff)).toMatchObject({ state: "wait" });
-    expect(checksVerdict([...old, run("verify", "success"), conventions()], cutoff)).toMatchObject({ state: "ok" });
+    expect(checksVerdict(old, cutoff)).toMatchObject({ state: "wait", reason: "no verify run yet" });
+    expect(checksVerdict([...old, run("verify", "success")], cutoff)).toMatchObject({ state: "ok" }); // conventions does not rerun on ready
   });
 
   it("passes when verify and conventions both succeeded", () => {
