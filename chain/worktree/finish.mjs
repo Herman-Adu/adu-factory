@@ -84,7 +84,7 @@ export async function finish(issue, env) {
     const prs = env.pages("repos/{owner}/{repo}/pulls?state=all&per_page=100");
     const mine = prs.filter((p) => issueBranch(issue).test(p.head?.ref ?? "") && p.head.repo?.full_name === p.base?.repo?.full_name);
     const open = mine.find((p) => p.state === "open");
-    if (open) throw new Stop(`PR #${open.number} is open but its worktree is gone, so there is nothing to check it against`, `/start-work ${issue} to recreate the worktree, then ${again}`);
+    if (open) throw new Stop(`PR #${open.number} is open but its worktree is gone, so there is nothing to check it against`, `reattach the branch: git worktree add <path> ${open.head.ref} (if the local branch is absent: git fetch origin ${open.head.ref}, then git worktree add --track -b ${open.head.ref} <path> origin/${open.head.ref}), then ${again}`);
     listed = finishedPr(prs, issue);
     if (!listed) throw new Stop(`issue #${issue} has no worktree and no merged PR`, "nothing to finish; check the issue number");
   }
@@ -150,6 +150,8 @@ export async function finish(issue, env) {
     } catch (e) {
       throw new Stop(`could not fast-forward ${tree.path} to the updated head: ${failure(e)}`, again);
     }
+    const now = env.head(tree.path);
+    if (now !== sha) throw new Stop(`${tree.path} is at ${short(now)} after the update, not the updated head ${short(sha)}: it may track another upstream`, `bring ${branch} in line with the PR, then ${again}`);
     updated = true;
     step("update", `${branch} was behind ${base}; now ${short(sha)}`);
   }
@@ -160,8 +162,11 @@ export async function finish(issue, env) {
     // Marking ready before the draft's own run appears lets that late run cancel the real one.
     if (!skipped.done) throw new Stop(`the draft run for ${short(sha)} did not appear within ${LIMITS.draftSkip / 60_000} minutes (${skipped.note})`, again);
   }
+  // Runs that exist before the transition belong to an earlier state (a converted-back PR keeps its old success).
+  let seen = 0;
   if (pr.draft) {
     try {
+      seen = env.maxRunId?.(sha) ?? 0;
       env.markReady(pr.node_id);
     } catch (e) {
       throw new Stop(`could not mark PR #${pr.number} ready (${failure(e)})`, `press Ready for review on the PR page, then ${again}`);
@@ -170,7 +175,7 @@ export async function finish(issue, env) {
     if (!ready.done) throw new Stop(`PR #${pr.number} still reads as a draft after marking it ready`, again);
   }
   const ran = await waitFor(env, LIMITS.checks, () => {
-    const v = env.checks(sha);
+    const v = env.checks(sha, seen);
     if (v.state === "fail") throw new Stop(`${v.reason} on ${short(sha)}: a red check is a verdict`, `fix it in ${tree.path}, push, /resolve-review-suggestions ${pr.number}, then ${again}`);
     return v.state === "ok" ? { done: true, value: v.reason } : { done: false, note: v.reason };
   });
@@ -241,6 +246,7 @@ async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
       const s = env.deployStatus(sha);
       return s.total === 0 || s.state !== "pending" ? { done: true, value: s } : { done: false, note: "pending" };
     });
+    if (!status.done && status.note.startsWith("could not read")) throw new Stop(`merged and torn down, but the deploy status stayed unreadable (${status.note})`, `check the deployment of ${short(sha)} by hand`);
     const d = status.done ? status.value : { total: 1, state: "pending" };
     step("deploy", d.total === 0 ? "no deploy status" : d.state);
   }

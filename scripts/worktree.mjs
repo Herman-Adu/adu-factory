@@ -345,10 +345,11 @@ function gate(pr, sha) {
   if (!v.ok) throw new Exit(3);
 }
 
-const checksFor = (sha) => {
+const checkRuns = (sha) => {
   const out = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`], { encoding: "utf8", cwd: canonicalRoot(), maxBuffer: 64 * 1024 * 1024 });
-  return checksVerdict(JSON.parse(out).flatMap((page) => page.check_runs));
+  return JSON.parse(out).flatMap((page) => page.check_runs);
 };
+const checksFor = (sha, afterId = 0) => checksVerdict(checkRuns(sha), afterId);
 
 /** Exit 0 only when the required checks succeeded on the sha. The first word says whether to keep polling (`wait`) or stop (`fail`). */
 function checks(sha) {
@@ -458,7 +459,8 @@ function finishEnv(root, cfg) {
       if (!/^[A-Za-z0-9_=-]+$/.test(nodeId ?? "")) throw new Error("the PR has no usable node id");
       out("gh", ["api", "graphql", "-f", `query=mutation{markPullRequestReadyForReview(input:{pullRequestId:"${nodeId}"}){pullRequest{isDraft}}}`]);
     },
-    checks: (sha) => checksFor(sha),
+    checks: (sha, afterId) => checksFor(sha, afterId),
+    maxRunId: (sha) => Math.max(0, ...checkRuns(sha).map((r) => r.id ?? 0)),
     gate: (pr, sha) => gateVerdict(String(pr), sha),
     merge: (pr, title, sha) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", "merge_method=squash", "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
     teardown: async (branch) => {

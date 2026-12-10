@@ -321,6 +321,31 @@ describe("finish: merging and tearing down", () => {
     expect((await refusal(() => finish("7", env))).message).toMatch(/after the deadline/);
   });
 
+  it("an unreadable deploy status refuses instead of reporting pending", async () => {
+    const { env } = world();
+    env.deployStatus = () => { throw new Error("HTTP 502"); };
+    expect((await refusal(() => finish("7", env))).message).toMatch(/deploy status stayed unreadable/);
+  });
+
+  it("a worktree that stays behind the updated head refuses before checks", async () => {
+    const { env, calls } = world({ behind: 1 });
+    let n = 0;
+    env.head = () => (n++ === 0 ? SHA : SHA); // never reaches the updated head
+    expect((await refusal(() => finish("7", env))).message).toMatch(/after the update/);
+    expect(calls.some((c) => c.startsWith("checks"))).toBe(false);
+  });
+
+  it("checks after marking ready only count runs newer than those seen before", async () => {
+    const { env, calls } = world();
+    const seenArgs = [];
+    env.maxRunId = () => 41;
+    const inner = env.checks;
+    env.checks = (sha, after) => { seenArgs.push(after); return inner(sha); };
+    await finish("7", env);
+    expect(seenArgs.every((a) => a === 41)).toBe(true);
+    expect(calls.includes("markReady")).toBe(true);
+  });
+
   it("a failed teardown says the PR is already merged", async () => {
     const { env } = world({ teardown: { ok: false, reason: "has uncommitted files" } });
     expect((await refusal(() => finish("7", env))).next).toMatch(/already merged/);

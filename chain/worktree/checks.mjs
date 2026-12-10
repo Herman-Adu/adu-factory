@@ -15,10 +15,12 @@ function judge(name, runs) {
 }
 
 /**
- * @param {object[]} runs REST `commits/<sha>/check-runs`, every page.
+ * @param {object[]} allRuns REST `commits/<sha>/check-runs`, every page.
+ * @param {number} [afterId] ignore runs up to this id: the runs that existed before a ready transition
  * @returns {{ state: "ok"|"wait"|"fail", reason: string }}
  */
-export function checksVerdict(runs) {
+export function checksVerdict(allRuns, afterId = 0) {
+  const runs = allRuns.filter((r) => !(r?.id <= afterId));
   const judged = REQUIRED_CHECKS.map((name) => judge(name, runs));
   const state = ["fail", "wait", "ok"].find((s) => judged.some((j) => j.state === s));
   return { state, reason: judged.filter((j) => j.state === state).map((j) => j.reason).join("; ") };

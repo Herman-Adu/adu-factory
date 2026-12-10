@@ -7,6 +7,13 @@ const run = (name, conclusion, status = "completed") => ({ id: (id += 1), name, 
 const conventions = () => run("conventions", "success");
 
 describe("checksVerdict", () => {
+  it("ignores runs up to afterId: an earlier success is not the ready transition's run", () => {
+    const old = [run("verify", "success"), conventions()];
+    const cutoff = Math.max(...old.map((r) => r.id));
+    expect(checksVerdict(old, cutoff)).toMatchObject({ state: "wait" });
+    expect(checksVerdict([...old, run("verify", "success"), conventions()], cutoff)).toMatchObject({ state: "ok" });
+  });
+
   it("passes when verify and conventions both succeeded", () => {
     expect(checksVerdict([run("verify", "success"), conventions()])).toMatchObject({ state: "ok" });
   });
