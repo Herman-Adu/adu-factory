@@ -30,13 +30,17 @@ async function waitFor(env, limit, probe) {
   const deadline = env.now() + limit;
   let note = "no answer yet";
   for (;;) {
+    env.bound?.(deadline); // subprocesses in the probe may not outlive the wait
     try {
       const r = await probe();
-      if (r.done) return { done: true, value: r.value };
-      note = r.note;
+      // An answer that arrives after the deadline is not accepted: the wait is over.
+      if (r.done && env.now() <= deadline) return { done: true, value: r.value };
+      note = r.done ? "the answer came after the deadline" : r.note;
     } catch (e) {
       if (e instanceof Stop) throw e;
       note = `could not read: ${failure(e)}`;
+    } finally {
+      env.bound?.(null);
     }
     if (env.now() + POLL_MS > deadline) return { done: false, note };
     await env.sleep(POLL_MS);
@@ -91,6 +95,9 @@ export async function finish(issue, env) {
   if (!merged && pr.state !== "open") {
     throw new Stop(`PR #${pr.number} is closed without merging`, `reopen it on GitHub and re-run, or remove the worktree by hand if the work is abandoned`);
   }
+  if (pr.base?.ref !== base) {
+    throw new Stop(`PR #${pr.number} targets ${pr.base?.ref ?? "no readable base"}, not ${base}, and finish merges into ${base}`, `retarget the PR to ${base} (or close it and open one that does), then ${again}`);
+  }
   step("resolve", `PR #${pr.number} ${branch} (${merged ? "merged" : pr.draft ? "draft" : "ready"})`);
 
   if (merged) {
@@ -104,7 +111,7 @@ export async function finish(issue, env) {
       if (tip && tip !== sha) throw new Stop(`local ${branch} is at ${short(tip)}, not the merged head ${short(sha)}: later work lives there`, "keep it on a new branch, then re-run");
     }
     step("merge", `already merged (${short(pr.merge_commit_sha ?? sha)}), skipping to teardown`);
-    return teardown(env, { issue, branch, tree, pr, mergeSha: pr.merge_commit_sha });
+    return teardown(env, { issue, branch, tree, pr, mergeSha: pr.merge_commit_sha, cleared: sha });
   }
 
   // 3. Refuse, cheaply, before a CI run starts: the worktree holds nothing the PR lacks and no thread is open.
@@ -198,18 +205,24 @@ export async function finish(issue, env) {
   }
   step("merge", `squashed as ${short(mergeSha)}`);
 
-  return teardown(env, { issue, branch, tree, pr, mergeSha });
+  return teardown(env, { issue, branch, tree, pr, mergeSha, cleared: sha });
 }
 
 /** Steps 7 and 8: remove the worktree and branch, sync the base, report. */
-async function teardown(env, { issue, branch, tree, pr, mergeSha }) {
+async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
   const { log, base } = env;
   const again = `node scripts/worktree.mjs finish ${issue}`;
   const step = (name, detail) => log(`ok    ${name.padEnd(9)} ${detail}`);
 
+  // Work committed locally after the cleared head is not in the merge: never remove or advise deleting it.
+  const keep = (tip) => new Stop(`local ${branch} is at ${short(tip)}, not the merged head ${short(cleared)}: later work lives there`, "keep it on a new branch, then re-run");
+  const before = env.branchTip(branch);
+  if (before && before !== cleared) throw keep(before);
   const t = await env.teardown(branch);
   if (!t.ok) throw new Stop(`teardown stopped: ${t.reason}`, `fix that, then ${again} (the PR is already merged)`);
-  if (env.branchTip(branch)) {
+  const left = env.branchTip(branch);
+  if (left && left !== cleared) throw keep(left);
+  if (left) {
     // A squash merge can make `git branch -d` refuse a branch that is fully merged. Never forced.
     throw new Stop(`kept local ${branch}: ${t.reason || "git branch -d refused it"}. PR #${pr.number} is merged as ${short(mergeSha ?? pr.head.sha)}, so it is safe to delete`, `git branch -D ${branch}   (your call: this command forces)`);
   }

@@ -15,7 +15,7 @@
 // Worktrees are cut from origin/<base>, live in <repo-parent>/worktrees/, and are
 // never nested. Cleanup refuses to run from inside the tree it removes.
 
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync as runSync, spawn, spawnSync as spawnRun } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,15 @@ import { parseConfig } from "./worktree/config.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
 import { branchFromIssue, branchPr, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
+
+// A stalled git or gh must not outlive the wait that asked for it: every subprocess is capped at
+// the time left in the current wait (finish's `waitFor` sets the deadline), and at two minutes
+// when no wait is running.
+const CALL_MS = 120_000;
+let waitDeadline = null;
+const callBudget = () => (waitDeadline === null ? CALL_MS : Math.max(1000, Math.min(CALL_MS, waitDeadline - Date.now())));
+const execFileSync = (cmd, args, opts = {}) => runSync(cmd, args, { timeout: callBudget(), killSignal: "SIGKILL", ...opts });
+const spawnSync = (cmd, args, opts = {}) => spawnRun(cmd, args, { timeout: callBudget(), killSignal: "SIGKILL", ...opts });
 
 const git = (args, cwd) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -109,7 +118,7 @@ function setup(cfg, root, dir) {
   for (const [cmd, ...args] of cfg.postSetup ?? []) {
     console.error(`worktree: ${[cmd, ...args].join(" ")}`);
     try {
-      execFileSync(cmd, args, { cwd: dir, stdio: ["ignore", 2, 2], shell: process.platform === "win32" });
+      execFileSync(cmd, args, { cwd: dir, stdio: ["ignore", 2, 2], shell: process.platform === "win32", timeout: 0 });
     } catch {
       die(`setup step failed: ${[cmd, ...args].join(" ")}. The worktree exists at ${dir}; fix the cause and re-run create for the same branch to resume`);
     }
@@ -225,6 +234,9 @@ async function cleanup(branch) {
   if (!tree) {
     // A branch made before worktrees existed (or already removed): only the branch is left.
     console.error(`worktree: no worktree has ${branch}; removing the branch only`);
+    // Unregistered is not removed: an earlier cleanup can fail between the two, leaving the directory.
+    const left = worktreeDir(root, branch);
+    if (fs.existsSync(left)) die(`${left} is still on disk although git no longer lists it; remove it by hand once nothing holds it, then re-run`);
     deleteBranch(root, branch);
     return;
   }
@@ -416,6 +428,9 @@ function finishEnv(root, cfg) {
     log: (line) => console.log(line),
     now: () => Date.now(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    bound: (deadline) => {
+      waitDeadline = deadline;
+    },
     inLinkedWorktree: () => dir(out("git", ["rev-parse", "--git-dir"], process.cwd())) !== dir(out("git", ["rev-parse", "--git-common-dir"], process.cwd())),
     currentBranch: () => out("git", ["branch", "--show-current"]),
     trees: () => listTrees(root),

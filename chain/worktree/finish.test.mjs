@@ -6,7 +6,7 @@ import { finish, LIMITS, Stop } from "./finish.mjs";
 const SHA = "a".repeat(40);
 const MERGED = "b".repeat(40);
 const TREE = { path: "/w/feat-7-x", branch: "feat/7-x" };
-const PR = { number: 9, state: "open", draft: true, merged: false, title: "feat: x", node_id: "PR_n", head: { ref: "feat/7-x", sha: SHA } };
+const PR = { number: 9, state: "open", draft: true, merged: false, title: "feat: x", node_id: "PR_n", head: { ref: "feat/7-x", sha: SHA }, base: { ref: "main" } };
 
 /** A world where everything is fine, and `over` breaks one thing. */
 function world(over = {}) {
@@ -121,7 +121,7 @@ describe("finish: resolving the PR", () => {
   });
 
   it("an open PR whose worktree is gone cannot be checked", async () => {
-    const open = { ...PR, head: { ref: "feat/7-x", repo: { full_name: "o/r" } }, base: { repo: { full_name: "o/r" } } };
+    const open = { ...PR, head: { ref: "feat/7-x", repo: { full_name: "o/r" } }, base: { ref: "main", repo: { full_name: "o/r" } } };
     const { env } = world({ tree: null, prs: [open] });
     expect((await refusal(() => finish("7", env))).message).toMatch(/worktree is gone/);
   });
@@ -291,6 +291,36 @@ describe("finish: merging and tearing down", () => {
     expect(calls.includes("sync")).toBe(false);
   });
 
+  it("refuses a PR that targets another base, before any change", async () => {
+    const { env, calls } = world({ pr: { ...PR, base: { ref: "release" } } });
+    expect((await refusal(() => finish("7", env))).message).toMatch(/targets release, not main/);
+    expect(calls.some((c) => c === "pull" || c === "markReady" || c.startsWith("merge"))).toBe(false);
+  });
+
+  it("a commit made while the checks ran is kept: no teardown, no advice to force-delete", async () => {
+    const later = "e".repeat(40);
+    const { env, calls } = world({ localTip: later });
+    const e = await refusal(() => finish("7", env));
+    expect(e.message).toMatch(/later work lives there/);
+    expect(/branch -D/.test(e.next)).toBe(false);
+    expect(calls.includes("teardown")).toBe(false);
+  });
+
+  it("a branch that moved during teardown is never called safe to delete", async () => {
+    const { env } = world({ teardown: { ok: true, reason: "kept local branch" }, tipAfterTeardown: "e".repeat(40) });
+    const e = await refusal(() => finish("7", env));
+    expect(e.message).toMatch(/later work lives there/);
+    expect(/branch -D/.test(e.next)).toBe(false);
+  });
+
+  it("a probe answer that arrives after the deadline is not accepted", async () => {
+    const { env, w } = world();
+    w.checks = () => ({ state: "ok", reason: "late" });
+    const slow = env.checks;
+    env.checks = (sha) => { env.sleep(LIMITS.checks + 1); return slow(sha); };
+    expect((await refusal(() => finish("7", env))).message).toMatch(/after the deadline/);
+  });
+
   it("a failed teardown says the PR is already merged", async () => {
     const { env } = world({ teardown: { ok: false, reason: "has uncommitted files" } });
     expect((await refusal(() => finish("7", env))).next).toMatch(/already merged/);
@@ -319,7 +349,7 @@ describe("finish: a re-run after the merge", () => {
 
   it("with the worktree gone, a local branch ahead of the merged head refuses; an absent one is fine", async () => {
     const head = { ref: "feat/7-x", sha: SHA, repo: { full_name: "o/r" } };
-    const done = { ...merged, head, base: { repo: { full_name: "o/r" } } };
+    const done = { ...merged, head, base: { ref: "main", repo: { full_name: "o/r" } } };
     const ahead = world({ tree: null, prs: [done], pr: done, localTip: "d".repeat(40) });
     expect((await refusal(() => finish("7", ahead.env))).message).toMatch(/later work lives there/);
     const absent = world({ tree: null, prs: [done], pr: done });
