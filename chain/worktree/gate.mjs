@@ -88,12 +88,12 @@ const standing = (reviews) => submittedByCopilot(reviews).filter((r) => r.state 
  * @param {object[]} [input.runs]         REST `actions/runs` for the head sha.
  * @param {object[]} [input.pushes]       REST `activity` for the PR's head branch.
  * @param {number} [input.pr]             The PR's number.
- * @returns {{ ok: boolean, waived?: boolean, requested?: boolean, reason: string }} `requested` is absent when unknown.
+ * @returns {{ ok: boolean, waived?: boolean, moved?: boolean, requested?: boolean, reason: string }} `requested` is absent when unknown; `moved` means the head is not the one cleared.
  */
 export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr }) {
   if (!head) return { ok: false, reason: "no head sha to check" };
   if (expectedHead && expectedHead !== head) {
-    return { ok: false, reason: `head moved: cleared ${expectedHead}, PR is now at ${head}` };
+    return { ok: false, moved: true, reason: `head moved: cleared ${expectedHead}, PR is now at ${head}` };
   }
   const mine = standing(reviews);
   if (mine.some((r) => r.commit_id === head)) return { ok: true, reason: `Copilot reviewed ${head}` };

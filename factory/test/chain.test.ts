@@ -241,7 +241,7 @@ describe("the stations and this repo's conventions workflow agree", () => {
 
   it("CI exposes the check names finish-work waits for", () => {
     const skill = read(template, "chain/skills/finish-work/SKILL.md");
-    assert.match(skill, /Check runs `verify` and `conventions`/);
+    assert.match(skill, /node scripts\/worktree\.mjs finish <issue>/, "the skill calls the command, which owns the rules");
     const jobs = (file: string) => [...read(template, ".github/workflows", file).matchAll(/^  ([a-z][\w-]*):\s*$/gm)].map((m) => m[1]);
     // A job's check name is its `name:` if set, else its id. Neither job sets one.
     assert.ok(jobs("ci.yml").includes("verify"));
