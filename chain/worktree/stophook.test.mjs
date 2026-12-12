@@ -9,7 +9,8 @@ const skill = (name) => line({ type: "assistant", message: { role: "assistant", 
 const toolResult = () => line({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } });
 const monitor = (command) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Monitor", input: { command } }] } });
 const watch = () => monitor("gh api -X GET repos/o/r/actions/runs # Running Copilot Code Review");
-const push = () => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "git push -u origin HEAD" } }] } });
+const push = () => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "git push -u origin feat/1-x" } }] } });
+const psPush = () => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "PowerShell", input: { command: "git push -u origin feat/1-x" } }] } });
 const cmd = (n) => user(`<command-message>${n}</command-message>\n<command-name>/${n}</command-name>`);
 const t = (...ls) => ls.join("\n");
 
@@ -28,6 +29,13 @@ describe("decide", () => {
     const v = decide(t(cmd("make-pr"), push(), asst("done\n\nRungs for Issue 84   ← next: resolve-review-suggestions")));
     expect(v.block).toBe(true);
     expect(v.reason).toMatch(/review watch/);
+  });
+
+  it("blocks a make-pr turn that pushed through PowerShell without a watch", () => {
+    const v = decide(t(cmd("make-pr"), psPush(), asst("Rungs for Issue 84")));
+    expect(v.block).toBe(true);
+    expect(v.reason).toMatch(/review watch/);
+    expect(v.reason).toMatch(/copilot-pull-request-reviewer/);
   });
 
   it("counts a watch that picks the review run by its path alone", () => {

@@ -48,8 +48,12 @@ commit; never `--amend`, never `--no-verify`.
 ## 4. Push and open
 
 ```bash
-git push -u origin HEAD
+git push -u origin <branch>
 ```
+
+Name the feature branch (`git branch --show-current`), never `HEAD`: with the
+session rooted on `main`, the owner's git guardrail reads a bare `HEAD` push as
+a push of `main`.
 
 Rejected as non-fast-forward: stop and tell the user. Never force-push.
 
@@ -73,15 +77,16 @@ only where the branch ruleset has review of draft pull requests turned on.
 
 ## 5. Watch the review (before the report)
 
-Start a background watch on the `Running Copilot Code Review` workflow run for
-the pushed head SHA, with the Monitor tool, before you write the report. Poll
+Start a background watch on the Copilot review workflow run (select it by its
+`path`, below) for the pushed head SHA, with the Monitor tool, before you write the report. Poll
 `gh api -X GET repos/{owner}/{repo}/actions/runs -f head_sha=<sha>` (`-X GET`
 matters: `-f` alone makes it a POST) until that run is `completed`, then count
 the unresolved review threads. The Stop hook refuses a `make-pr` turn that
 pushed but started no such watch (an abort before the push, such as on `main`,
 has nothing to watch).
 
-Pick the run by its `path`, `dynamic/agents/copilot-pull-request-reviewer`: one
+Pick the run by its `path`, `dynamic/agents/copilot-pull-request-reviewer`
+(its name is `Running Copilot Code Review`): one
 that fails at startup is named `dynamic`, so a match on the name alone misses it.
 
 **Deadline: 20 minutes from the start of the watch**, which you start straight

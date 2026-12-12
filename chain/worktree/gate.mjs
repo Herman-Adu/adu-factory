@@ -88,7 +88,7 @@ const standing = (reviews) => submittedByCopilot(reviews).filter((r) => r.state 
  * @param {object[]} [input.runs]         REST `actions/runs` for the head sha.
  * @param {object[]} [input.pushes]       REST `activity` for the PR's head branch.
  * @param {number} [input.pr]             The PR's number.
- * @returns {{ ok: boolean, waived?: boolean, moved?: boolean, requested?: boolean, reason: string }} `requested` is absent when unknown; `moved` means the head is not the one cleared.
+ * @returns {{ ok: boolean, waived?: boolean, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
  */
 export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr }) {
   if (!head) return { ok: false, reason: "no head sha to check" };
@@ -112,7 +112,7 @@ export function copilotReviewVerdict({ reviews, head, expectedHead, headParents 
     if (requested === false) {
       const failedRun = copilotRunsFor(runs, head, pr).own.find(runFailed);
       if (failedRun) {
-        return { ok: false, requested, reason: `Copilot's review run for head ${head} ended in ${failedRun.conclusion} and nothing newer is pending. Re-request once, then ask the owner; do not keep polling` };
+        return { ok: false, requested, failed: true, reason: `Copilot's review run for head ${head} ended in ${failedRun.conclusion} and nothing newer is pending. Re-request once, then ask the owner; do not keep polling` };
       }
       return { ok: false, requested, reason: `Copilot review never requested for head ${head}: no Copilot run for it and no unanswered request. Re-request once, then ask the owner; do not keep polling` };
     }
