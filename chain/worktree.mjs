@@ -11,6 +11,7 @@
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
 //   node scripts/worktree.mjs finish <issue>             land the PR, tear down, print the rung block
+//   node scripts/worktree.mjs reinstall [base]           exit 0 only if the range is a verified template re-install
 //
 // Worktrees are cut from origin/<base>, live in <repo-parent>/worktrees/, and are
 // never nested. Cleanup refuses to run from inside the tree it removes.
@@ -27,6 +28,7 @@ import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
+import { checkReinstall } from "./worktree/reinstall.mjs";
 import { branchFromIssue, branchPr, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
 
 // A stalled git or gh must not outlive the wait that asked for it: every subprocess is capped at
@@ -505,6 +507,13 @@ async function finishCmd(issue) {
   if (code) throw new Exit(code);
 }
 
+/** Exit 0 only for a proven re-install; 1 means run /code-review, and says why. */
+async function reinstall(base = "origin/main") {
+  const v = await checkReinstall({ cwd: process.cwd(), base });
+  console.log(`${v.reinstall ? "re-install" : "review"}: ${v.reason}`);
+  if (!v.reinstall) throw new Exit(1);
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 try {
   if (cmd === "root") console.log(canonicalRoot());
@@ -517,7 +526,8 @@ try {
   else if (cmd === "checks") checks(...rest);
   else if (cmd === "rungs") rungs(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] | checks <head-sha> | rungs <issue> | finish <issue>", 2);
+  else if (cmd === "reinstall") await reinstall(...rest);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] | checks <head-sha> | rungs <issue> | finish <issue> | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

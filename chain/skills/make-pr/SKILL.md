@@ -27,7 +27,13 @@ too large to summarise with confidence.
 Run the cheap steps of the repo's `verify.steps` in `worktree.config.json`
 (typecheck, lint, tests: the ones that finish in minutes, not the build or boot
 checks), each as `npm run <step>`. Fix failures first. The full list runs on
-GitHub once `finish-work` marks the PR ready; do not duplicate it here. Run `/code-review` on the
+GitHub once `finish-work` marks the PR ready; do not duplicate it here.
+
+Commit any pending changes first (§3): the check reads `HEAD` and refuses a dirty tree. Then run `node scripts/worktree.mjs reinstall`, and run it again if more commits land before the push. Exit 0 means the range is a pure
+template re-install: every changed file matches the template at the SHA pinned in
+`factory.lock.json`, apart from the lock and `docs/STATE.md`. Skip `/code-review` and say
+so in the PR body ("Code review skipped: verified template re-install"); Copilot still
+reviews. Any other exit, including one that could not check, means run `/code-review` on the
 range, plus any repo-specific review skill the repo's `CLAUDE.md` names for it
 (both agent-callable), and fix what they find before opening the PR.
 
