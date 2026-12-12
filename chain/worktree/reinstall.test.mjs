@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,8 +11,9 @@ import { checkReinstall, reinstallVerdict } from "./reinstall.mjs";
 const MANIFEST = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "factory", "src", "chain-manifest.mjs");
 
 describe("reinstallVerdict", () => {
+  const sha = createHash("sha256").update("old\n").digest("hex");
   const shipped = new Map([["scripts/a.mjs", "A\n"], ["factory/src/b.ts", "B\n"]]);
-  const base = { shipped, previous: new Set(["scripts/old.mjs"]), read: (p) => ({ "scripts/a.mjs": "A\r\n", "factory/src/b.ts": "B\n" })[p] ?? null };
+  const base = { shipped, previous: new Map([["scripts/old.mjs", sha]]), before: () => "old\n", read: (p) => ({ "scripts/a.mjs": "A\r\n", "factory/src/b.ts": "B\n" })[p] ?? null };
   const lock = { path: "factory.lock.json", status: "M" };
 
   it("accepts files that match, the lock and the hand-off doc", () => {
@@ -28,6 +30,14 @@ describe("reinstallVerdict", () => {
   });
   it("refuses a deletion the template did not retire", () => {
     expect(reinstallVerdict({ ...base, changed: [lock, { path: "scripts/a.mjs", status: "D" }] }).reinstall).toBe(false);
+  });
+  it("refuses a retired file that was edited before its deletion", () => {
+    const v = reinstallVerdict({ ...base, before: () => "customised\n", changed: [lock, { path: "scripts/a.mjs", status: "M" }, { path: "scripts/old.mjs", status: "D" }] });
+    expect(v.reinstall).toBe(false);
+    expect(v.reason).toContain("scripts/old.mjs");
+  });
+  it("refuses a range of only the lock and a retired-file deletion", () => {
+    expect(reinstallVerdict({ ...base, changed: [lock, { path: "scripts/old.mjs", status: "D" }] }).reinstall).toBe(false);
   });
   it("refuses a range where only the lock and hand-off doc changed", () => {
     expect(reinstallVerdict({ ...base, changed: [lock, { path: "docs/STATE.md", status: "M" }] }).reinstall).toBe(false);
@@ -97,6 +107,13 @@ describe("checkReinstall", () => {
     const v = await reinstall({ url: path.join(dir, "missing") });
     expect(v.reinstall).toBe(false);
     expect(v.reason).toMatch(/could not check/);
+  });
+  it("refuses uncommitted changes", async () => {
+    expect((await reinstall()).reinstall).toBe(true);
+    put(repo, "scratch.txt", "x\n");
+    const v = await checkReinstall({ cwd: repo, base: "main", templateUrl: template });
+    expect(v.reinstall).toBe(false);
+    expect(v.reason).toMatch(/uncommitted/);
   });
   it("refuses a lock that names another template", async () => {
     const v = await reinstall({ files: { "factory.lock.json": lock({ template: "evil/repo" }) } });

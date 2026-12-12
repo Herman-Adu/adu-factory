@@ -4,6 +4,7 @@
 // Not the hashes in factory.lock.json: a branch can edit a file and its hash together. Each
 // changed file is compared with what the template, at the SHA the lock pins, would install.
 
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,22 +19,33 @@ const IGNORED = new Set([LOCK, "docs/STATE.md"]);
 const COPIED_DIRS = ["factory/src", "factory/bin", "factory/agents"];
 
 const lf = (s) => s.replace(/\r\n/g, "\n");
+const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
 /**
  * Pure. @param changed {path, status: "A"|"M"|"D"}[] the range's files
  * @param shipped Map<path, text> what the template at the pinned SHA installs
  * @param read (path) => text at the range's head, null if absent
- * @param previous Set<path> what the lock before the range said was installed
+ * @param before (path) => text at the range's base, null if absent
+ * @param previous Map<path, sha256 | null> what the lock before the range said was installed;
+ *   null for an agent file, whose hash is not of one file's text
  * @returns {{ reinstall: boolean, reason: string }}
  */
-export function reinstallVerdict({ changed, shipped, read, previous }) {
+export function reinstallVerdict({ changed, shipped, read, before, previous }) {
   if (!changed.some((c) => c.path === LOCK)) return { reinstall: false, reason: `${LOCK} is not in the range` };
   // A bumped pin with no file compared proves nothing about the template.
-  if (!changed.some((c) => !IGNORED.has(c.path))) return { reinstall: false, reason: "no installed file changed, so there is nothing to compare with the template" };
+  // A deletion compares no content, so a range of only deletions proves nothing either.
+  if (!changed.some((c) => c.status !== "D" && !IGNORED.has(c.path))) return { reinstall: false, reason: "no installed file was added or edited, so there is nothing to compare with the template" };
   for (const { path: p, status } of changed) {
     if (IGNORED.has(p)) continue;
     if (status === "D") {
-      if (previous.has(p) && !shipped.has(p)) continue;
+      if (previous.has(p) && !shipped.has(p)) {
+        // install leaves a retired file the project edited, so a deleted one must have been untouched.
+        const want = previous.get(p);
+        if (want === null) continue;
+        const was = before(p);
+        if (was !== null && sha256(lf(was)) === want) continue;
+        return { reinstall: false, reason: `${p} was edited before it was deleted, so install would have kept it` };
+      }
       return { reinstall: false, reason: `${p} was deleted but the template did not retire it` };
     }
     if (!shipped.has(p)) return { reinstall: false, reason: `${p} is not a file the template installs` };
@@ -66,10 +78,12 @@ async function shippedBy(dir) {
 function previousLock(cwd, base) {
   try {
     const lock = JSON.parse(git(cwd, ["show", `${base}:${LOCK}`]));
-    const agents = Object.keys(lock.agents ?? {}).map((k) => (k.startsWith("factory/") ? k : `factory/agents/${k}`));
-    return new Set([...Object.keys(lock.chain ?? {}), ...agents]);
+    const previous = new Map();
+    for (const k of Object.keys(lock.agents ?? {})) previous.set(k.startsWith("factory/") ? k : `factory/agents/${k}`, null);
+    for (const [k, h] of Object.entries(lock.chain ?? {})) previous.set(k, h);
+    return previous;
   } catch {
-    return new Set();
+    return new Map();
   }
 }
 
@@ -85,6 +99,9 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
     if (lock.template !== TEMPLATE_REPO) return { reinstall: false, reason: `${LOCK} names a template other than ${TEMPLATE_REPO}` };
     if (!/^[0-9a-f]{40}$/.test(lock.sha ?? "")) return { reinstall: false, reason: `${LOCK} has no full pinned SHA` };
 
+    // The verdict is for HEAD alone: pending edits would reach the PR unchecked.
+    if (git(cwd, ["status", "--porcelain"]).trim()) return { reinstall: false, reason: "the working tree has uncommitted changes; commit them, then check" };
+
     const changed = git(cwd, ["-c", "core.quotepath=false", "diff", "--name-status", "--no-renames", `${base}...HEAD`])
       .split("\n").filter(Boolean)
       .map((l) => { const [s, ...p] = l.split("\t"); return { status: s[0], path: p.join("\t") }; });
@@ -98,7 +115,8 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
 
     const shipped = await shippedBy(tmp);
     const read = (p) => { try { return git(cwd, ["show", `HEAD:${p}`]); } catch { return null; } };
-    return reinstallVerdict({ changed, shipped, read, previous: previousLock(cwd, base) });
+    const before = (p) => { try { return git(cwd, ["show", `${base}:${p}`]); } catch { return null; } };
+    return reinstallVerdict({ changed, shipped, read, before, previous: previousLock(cwd, base) });
   } catch (e) {
     return { reinstall: false, reason: `could not check: ${String(e.message ?? e).split("\n")[0]}` };
   } finally {
