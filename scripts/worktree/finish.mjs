@@ -192,8 +192,8 @@ export async function finish(issue, env) {
     const v = env.gate(pr.number, sha);
     if (v.ok) return { done: true, value: v };
     if (v.moved) throw new Stop(v.reason, again);
-    // The run may not be listed yet in the first minutes after a push: keep polling, then stop.
-    if (v.requested === false && env.now() - gateStart >= LIMITS.listed) {
+    // A failed run is a verdict: stop now. A missing run may not be listed yet in the first minutes after a push: keep polling, then stop.
+    if (v.requested === false && (v.failed || env.now() - gateStart >= LIMITS.listed)) {
       throw new Stop(v.reason, `ask the owner to re-request Copilot from the PR's Reviewers control (the API adds nobody), then ${again}`);
     }
     return { done: false, note: v.reason };

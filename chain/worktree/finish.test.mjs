@@ -215,6 +215,14 @@ describe("finish: the Copilot gate", () => {
     expect(e.next).toMatch(/re-request Copilot/);
   });
 
+  it("a failed Copilot run stops at once, without the grace period", async () => {
+    let n = 0;
+    const { env } = world({ gate: () => (++n, { ok: false, requested: false, failed: true, reason: "Copilot's review run ended in startup_failure" }) });
+    const e = await refusal(() => finish("7", env));
+    expect(n).toBe(1);
+    expect(e.next).toMatch(/re-request Copilot/);
+  });
+
   it("a head that moved stops at once", async () => {
     let n = 0;
     const { env } = world({ gate: () => (++n, { ok: false, moved: true, reason: "head moved" }) });
