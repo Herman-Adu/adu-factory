@@ -509,7 +509,7 @@ async function finishCmd(issue) {
 
 /** Exit 0 only for a proven re-install; 1 means run /code-review, and says why. */
 async function reinstall(base = "origin/main") {
-  const v = await checkReinstall({ cwd: process.cwd(), base, templateUrl: process.env.FACTORY_TEMPLATE_URL || undefined });
+  const v = await checkReinstall({ cwd: process.cwd(), base });
   console.log(`${v.reinstall ? "re-install" : "review"}: ${v.reason}`);
   if (!v.reinstall) throw new Exit(1);
 }
