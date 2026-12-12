@@ -29,6 +29,9 @@ describe("reinstallVerdict", () => {
   it("refuses a deletion the template did not retire", () => {
     expect(reinstallVerdict({ ...base, changed: [lock, { path: "scripts/a.mjs", status: "D" }] }).reinstall).toBe(false);
   });
+  it("refuses a range where only the lock and hand-off doc changed", () => {
+    expect(reinstallVerdict({ ...base, changed: [lock, { path: "docs/STATE.md", status: "M" }] }).reinstall).toBe(false);
+  });
   it("refuses a range that does not touch the lock", () => {
     expect(reinstallVerdict({ ...base, changed: [{ path: "docs/STATE.md", status: "M" }] }).reinstall).toBe(false);
   });

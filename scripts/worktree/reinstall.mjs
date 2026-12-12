@@ -28,6 +28,8 @@ const lf = (s) => s.replace(/\r\n/g, "\n");
  */
 export function reinstallVerdict({ changed, shipped, read, previous }) {
   if (!changed.some((c) => c.path === LOCK)) return { reinstall: false, reason: `${LOCK} is not in the range` };
+  // A bumped pin with no file compared proves nothing about the template.
+  if (!changed.some((c) => !IGNORED.has(c.path))) return { reinstall: false, reason: "no installed file changed, so there is nothing to compare with the template" };
   for (const { path: p, status } of changed) {
     if (IGNORED.has(p)) continue;
     if (status === "D") {
@@ -83,7 +85,7 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
     if (lock.template !== TEMPLATE_REPO) return { reinstall: false, reason: `${LOCK} names a template other than ${TEMPLATE_REPO}` };
     if (!/^[0-9a-f]{40}$/.test(lock.sha ?? "")) return { reinstall: false, reason: `${LOCK} has no full pinned SHA` };
 
-    const changed = git(cwd, ["diff", "--name-status", "--no-renames", `${base}...HEAD`])
+    const changed = git(cwd, ["-c", "core.quotepath=false", "diff", "--name-status", "--no-renames", `${base}...HEAD`])
       .split("\n").filter(Boolean)
       .map((l) => { const [s, ...p] = l.split("\t"); return { status: s[0], path: p.join("\t") }; });
     if (changed.some((c) => !"AMD".includes(c.status))) return { reinstall: false, reason: "the range has a change that is not an add, edit or delete" };
@@ -100,6 +102,6 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
   } catch (e) {
     return { reinstall: false, reason: `could not check: ${String(e.message ?? e).split("\n")[0]}` };
   } finally {
-    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
