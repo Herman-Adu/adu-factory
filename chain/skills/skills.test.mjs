@@ -50,16 +50,11 @@ describe("the shipped station skills", () => {
     expect(hits).toEqual([]);
   });
 
-  it("make-pr gives the review watch a deadline, and a missed review is unavailable, never clean", () => {
-    const watch = sectionText(read("make-pr"), /\n## 5\.([\s\S]*?)\n## 6\./);
-    expect(watch).toMatch(/20 minutes from the start of the watch/);
-    expect(watch).toMatch(/`timeout_ms`/);
-    expect(watch).toContain("dynamic/agents/copilot-pull-request-reviewer");
-    expect(watch).toContain("Review unavailable: no review run for <sha>");
-    expect(watch).toContain("Review unavailable: run for <sha> not completed");
-    expect(watch).toContain("Review unavailable: could not watch the run for <sha>");
-    expect(watch).toMatch(/one watch per push/);
-    expect(watch).toContain("A failed, missing or unavailable review is never clean");
+  it("make-pr starts no review watch and ends on the manual-review line", () => {
+    const step = sectionText(read("make-pr"), /\n## 5\.([\s\S]*?)\n## 6\./);
+    expect(step).toMatch(/starts no Monitor/);
+    expect(step).toContain("PR is a draft, no review requested");
+    expect(/timeout_ms|deadline/i.test(step)).toBe(false);
   });
 
   const gateCheck = /\n## Check the gate on the new head([\s\S]*?)\n## Report/;

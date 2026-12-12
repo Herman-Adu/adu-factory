@@ -19,6 +19,13 @@ review per PR, on the final head, and no paid re-review after
   Known limit: anyone can type that subject. `finish-work` still waits for
   `verify` on the final head.
 
+## No review watch in make-pr
+
+`make-pr` pushes a draft and stops: no Monitor, no polling, no deadline, and the
+Stop hook asks only for the rung block. Copilot does not review on push, and a
+draft is not reviewed, so there is nothing to watch. The owner requests the one
+review by hand from the PR's Reviewers control once the branch is final.
+
 ## When Copilot cannot review (no credits)
 
 The owner waives the review for one head:
