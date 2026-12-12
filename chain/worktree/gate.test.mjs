@@ -121,6 +121,10 @@ describe("copilotReviewVerdict", () => {
       }
     });
 
+    it("marks a refused waiver, so finish stops at once instead of polling", () => {
+      for (const w of [{ ...waive, reason: "" }, { ...waive, admin: false }, { ...waive, sha: "other" }]) expect(verdict({ waive: w }).waiverRefused).toBe(true);
+    });
+
     it("is not owner-waived when Copilot already reviewed the head", () => {
       const v = verdict({ reviews: [review(HEAD)] });
       expect(v.ok).toBe(true);

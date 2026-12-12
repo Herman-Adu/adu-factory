@@ -393,7 +393,7 @@ function gate(...args) {
   const [pr, sha] = rest;
   const usage = 'usage: gate <pr-number> [head-sha] [--waive-review "<reason>" (needs head-sha)]';
   if (!/^[0-9]+$/.test(pr ?? "") || (sha !== undefined && !/^[0-9a-f]{7,40}$/.test(sha)) || rest.length > 2) die(usage, 2);
-  if (reason !== undefined && sha === undefined) die(usage, 2);
+  if (reason !== undefined && !/^[0-9a-f]{40}$/.test(sha ?? "")) die(`${usage}: a waiver needs the full 40-character sha`, 2);
   const v = gateWithWaiver(pr, sha, reason === undefined ? undefined : { reason, sha });
   const tag = v.ownerWaived ? " (waived by owner)" : v.fixOnly ? ` (fix-only since reviewed ${v.reviewed.slice(0, 7)})` : v.waived ? " (waived)" : "";
   console.log(`${v.ok ? "ok" : "refuse"}${tag}: ${v.reason}`);

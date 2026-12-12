@@ -132,7 +132,7 @@ function whyFixOnlyFailed(mine, head, rangeSince) {
  * @param {(reviewed: string) => ({ commits: {sha: string, subject: string, parents: string[], mergesOnlyBase: boolean}[], files: string[] } | null)} [input.rangeSince]
  *   Commits (newest first, first-parent) and changed files from a reviewed commit to the head; null if it is not an ancestor; may throw.
  * @param {{ reason?: string, sha?: string, admin?: boolean }} [input.waive] Owner waiver: valid only for `sha`, and only for an admin.
- * @returns {{ ok: boolean, waived?: boolean, ownerWaived?: boolean, fixOnly?: boolean, reviewed?: string, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
+ * @returns {{ ok: boolean, waived?: boolean, ownerWaived?: boolean, waiverRefused?: boolean, fixOnly?: boolean, reviewed?: string, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
  */
 export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr, rangeSince, waive }) {
   if (!head) return { ok: false, reason: "no head sha to check" };
@@ -158,9 +158,9 @@ export function copilotReviewVerdict({ reviews, head, expectedHead, headParents 
 
   // Owner waiver: never silent, never floating. It names the head it was given for and an admin gave it.
   if (waive) {
-    if (!String(waive.reason ?? "").trim()) return { ok: false, reason: "a review waiver needs a non-empty reason" };
-    if (waive.sha !== head) return { ok: false, reason: `waiver was given for ${waive.sha ?? "no sha"}, but the PR head is ${head}` };
-    if (waive.admin !== true) return { ok: false, reason: "only a repository admin can waive the Copilot review" };
+    if (!String(waive.reason ?? "").trim()) return { ok: false, waiverRefused: true, reason: "a review waiver needs a non-empty reason" };
+    if (waive.sha !== head) return { ok: false, waiverRefused: true, reason: `waiver was given for ${waive.sha ?? "no sha"}, but the PR head is ${head}` };
+    if (waive.admin !== true) return { ok: false, waiverRefused: true, reason: "only a repository admin can waive the Copilot review" };
     return { ok: true, ownerWaived: true, reason: `owner waived the Copilot review of ${head}: ${waive.reason.trim()}` };
   }
 

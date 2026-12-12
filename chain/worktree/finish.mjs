@@ -192,7 +192,7 @@ export async function finish(issue, env, { waiver } = {}) {
   const reviewed = await waitFor(env, LIMITS.review, () => {
     const v = env.gate(pr.number, sha, waiver);
     if (v.ok) return { done: true, value: v };
-    if (v.moved) throw new Stop(v.reason, again);
+    if (v.moved || v.waiverRefused) throw new Stop(v.reason, again);
     // A failed run is a verdict: stop now. A missing run may not be listed yet in the first minutes after a push: keep polling, then stop.
     if (v.requested === false && (v.failed || env.now() - gateStart >= LIMITS.listed)) {
       throw new Stop(v.reason, `ask the owner to re-request Copilot from the PR's Reviewers control (the API adds nobody), then ${again}`);
