@@ -19,6 +19,21 @@ last thing in the final message. A `Stop` hook refuses a station turn without
 it. `/implement` is vendored and cannot carry this itself, so this rule covers
 it, including after its code-review fixes.
 
+## Best practice, not inference
+
+Implement the established best-practice solution: the documented idiom of the
+language, framework or tool in use, as its own docs or the research skill show
+it. Never settle for what merely works, and never copy a pattern you inferred
+from nearby code or from memory: the codebase may not have the best practice yet,
+so a neighbouring pattern is evidence of habit, not of correctness. A workaround
+(a boolean check where `expect(...).not.toMatch` is the idiom) is a defect, not
+a fallback.
+
+When the right idiom is missing, build it where it belongs: extend the shared
+helper, add the missing support, then use it. When you cannot confirm the best
+practice from a primary source, say so and either look it up or ask; do not
+guess and present the guess as the standard.
+
 ## Agent skills
 
 - Issue tracker: GitHub issues, driven through `gh api` (REST). See
