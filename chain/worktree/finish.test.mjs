@@ -1,7 +1,7 @@
 // finish() against a scripted world: every refusal, the happy path, and the re-run after a merge.
 // Time is fake: sleep advances the clock, so a deadline costs nothing.
 import { describe, expect, it } from "../test-kit.mjs";
-import { finish, LIMITS, Stop } from "./finish.mjs";
+import { finish, LIMITS, POLL_MS, Stop } from "./finish.mjs";
 
 const SHA = "a".repeat(40);
 const MERGED = "b".repeat(40);
@@ -211,7 +211,7 @@ describe("finish: the Copilot gate", () => {
     let n = 0;
     const { env } = world({ gate: () => (++n, { ok: false, requested: false, reason: "Copilot review never requested" }) });
     const e = await refusal(() => finish("7", env));
-    expect(n).toBe(LIMITS.listed / 30_000 + 1);
+    expect(n).toBe(LIMITS.listed / POLL_MS + 1);
     expect(e.next).toMatch(/re-request Copilot/);
   });
 

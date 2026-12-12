@@ -9,7 +9,7 @@ const skill = (name) => line({ type: "assistant", message: { role: "assistant", 
 const toolResult = () => line({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } });
 const monitor = (command) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Monitor", input: { command } }] } });
 const watch = () => monitor("gh api -X GET repos/o/r/actions/runs # Running Copilot Code Review");
-const push = () => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "git push -u origin HEAD" } }] } });
+const push = () => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "git push -u origin feat/1-x" } }] } });
 const psPush = () => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "PowerShell", input: { command: "git push -u origin feat/1-x" } }] } });
 const cmd = (n) => user(`<command-message>${n}</command-message>\n<command-name>/${n}</command-name>`);
 const t = (...ls) => ls.join("\n");
