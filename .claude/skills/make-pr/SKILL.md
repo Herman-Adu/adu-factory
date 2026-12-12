@@ -83,7 +83,7 @@ request one either (`requested_reviewers` adds nobody).
 
 End the station with this line, and nothing else is the end of it:
 
-- `PR is a draft, no review requested: when the branch is final, request Copilot once from the PR's Reviewers control, then /resolve-review-suggestions <pr> in <worktree path>; to skip the review, finish-work with an owner waiver`
+- `PR is a draft, no review requested: when the branch is final, request Copilot once from the PR's Reviewers control, then /resolve-review-suggestions <pr> in <worktree path>; to skip the review, the owner runs from the main checkout on main: node scripts/worktree.mjs finish <n> --waive-review "<reason>" --head <full 40-char head sha>` (the finish-work skill takes no waiver flags)
 
 ## 6. Report
 

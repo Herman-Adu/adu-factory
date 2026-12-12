@@ -230,6 +230,20 @@ describe("finish: the Copilot gate", () => {
     expect(n).toBe(1);
   });
 
+  it("a waiver for an older head pins the gate to that head, even if the PR head would otherwise pass", async () => {
+    const seen = [];
+    const { env, calls } = world();
+    env.gate = (pr, sha) => {
+      seen.push(sha);
+      // The real gate checks expectedHead first: a different pinned head is refused before any review lookup.
+      return sha === SHA ? { ok: true, reason: "Copilot reviewed it" } : { ok: false, moved: true, reason: "head moved" };
+    };
+    const stale = "d".repeat(40);
+    await refusal(() => finish("7", env, { waiver: { reason: "no credits", sha: stale } }));
+    expect(seen).toEqual([stale]);
+    expect(calls.some((c) => c.startsWith("merge"))).toBe(false);
+  });
+
   it("no review by the deadline leaves the decision to the owner", async () => {
     const { env, calls } = world({ gate: () => ({ ok: false, reason: "cannot tell" }) });
     const e = await refusal(() => finish("7", env));

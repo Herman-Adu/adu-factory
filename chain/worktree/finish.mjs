@@ -191,7 +191,8 @@ export async function finish(issue, env, { waiver } = {}) {
   let waived = false;
   const gateStart = env.now();
   const reviewed = await waitFor(env, LIMITS.review, () => {
-    const v = env.gate(pr.number, sha, waiver);
+    // The waiver's sha is the expected head: a later push is refused on every acceptance path, not only the waiver's.
+    const v = env.gate(pr.number, waiver?.sha ?? sha, waiver);
     if (v.ok) return { done: true, value: v };
     if (v.moved || v.waiverRefused) throw new Stop(v.reason, again);
     // A failed run is a verdict: stop now. A missing run may not be listed yet in the first minutes after a push: keep polling, then stop.

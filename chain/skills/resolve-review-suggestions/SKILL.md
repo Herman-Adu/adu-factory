@@ -187,8 +187,10 @@ commit means the head needs its one review (the owner requests it), and a
 review that cannot run (no credits) is the owner's waiver
 (`docs/agents/copilot-review.md`), never yours.
 
-Then read any new plain comment (`issues/<n>/comments`, `--paginate`) and the
-threads (Phase 3):
+Then read the submitted review summaries (`pulls/<n>/reviews`, `--paginate`:
+neither issue comments nor thread routes return their bodies), any new plain
+comment (`issues/<n>/comments`, `--paginate`) and the threads (Phase 3). Only
+read them: never request or wait for another review.
 
 - **Threads still open that you already left open**: report them and stop.
 - **A plain note with no thread**: don't change code for it unless it could let
