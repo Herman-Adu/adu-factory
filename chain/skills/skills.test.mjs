@@ -54,7 +54,7 @@ describe("the shipped station skills", () => {
     const step = sectionText(read("make-pr"), /\n## 5\.([\s\S]*?)\n## 6\./);
     expect(step).toMatch(/starts no Monitor/);
     expect(step).toContain("PR is a draft, no review requested");
-    expect(/timeout_ms|deadline/i.test(step)).toBe(false);
+    expect(step).not.toMatch(/timeout_ms|deadline/i);
   });
 
   const gateCheck = /\n## Check the gate on the new head([\s\S]*?)\n## Report/;

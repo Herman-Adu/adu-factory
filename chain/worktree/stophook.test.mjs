@@ -26,7 +26,7 @@ describe("decide", () => {
     const v = decide(t(cmd("make-pr"), push(), asst("PR opened.")));
     expect(v.block).toBe(true);
     expect(v.reason).toMatch(/rungs <issue>/);
-    expect(/watch|Monitor/.test(v.reason)).toBe(false);
+    expect(v.reason).not.toMatch(/watch|Monitor/);
     expect(decide(t(cmd("make-pr"), push(), asst("Rungs for Issue 84"))).block).toBe(false);
   });
 
