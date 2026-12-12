@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 
 import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
+import { makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
@@ -326,25 +327,7 @@ function gateVerdict(pr, sha, waiver) {
   const mergesOnlyBase = baseMerge(head, headParents);
   // Fix-only rule: the first-parent commits from a reviewed commit to the head. null when it is not
   // an ancestor on that line; any git failure throws, and the verdict refuses.
-  const rangeSince = (reviewed) => {
-    if (!/^[0-9a-f]{40}$/.test(reviewed)) return null;
-    run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]);
-    try {
-      run(["merge-base", "--is-ancestor", reviewed, head]);
-    } catch (e) {
-      if (e?.status === 1) return null; // a rebase or force-push: the reviewed commit is gone
-      throw e;
-    }
-    const lines = run(["log", "--first-parent", "--format=%H%x09%P%x09%s", `${reviewed}..${head}`]).split("\n").filter(Boolean);
-    const commits = lines.map((l) => {
-      const [sha, parents, ...subject] = l.split("\t");
-      const ps = parents.split(" ").filter(Boolean);
-      return { sha, parents: ps, subject: subject.join("\t"), mergesOnlyBase: ps.length > 1 && baseMerge(sha, ps) };
-    });
-    if (commits.length && commits.at(-1).parents[0] !== reviewed) return null; // reviewed is off the first-parent line
-    const files = run(["diff", "--name-only", `${reviewed}`, head]).split("\n").filter(Boolean);
-    return { commits, files };
-  };
+  const rangeSince = makeRangeSince({ run, baseMerge, head, fetchHead: () => run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]) });
   // An owner waiver needs the admin bit of whoever is authenticated.
   const waive = waiver ? { reason: waiver.reason, sha: waiver.sha, admin: gh(["repos/{owner}/{repo}"]).permissions?.admin === true } : undefined;
   // Supplemental and best-effort: a failed lookup never changes ok, only the advice.

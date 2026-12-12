@@ -88,7 +88,7 @@ const isFixOrBaseMerge = (c) => (c.subject === FIX_SUBJECT && c.parents?.length 
 
 // Fix-only rule: some standing review of an earlier commit R, and everything since R is a fix commit
 // or an update-branch merge. rangeSince(R) is the I/O: null when R is not an ancestor, a throw on any
-// git failure; both refuse.
+// git failure; both refuse, and a throw stops the search.
 function fixOnlySince(mine, head, rangeSince) {
   for (const reviewed of [...new Set(mine.map((r) => r.commit_id))]) {
     if (!reviewed || reviewed === head) continue;
@@ -96,7 +96,7 @@ function fixOnlySince(mine, head, rangeSince) {
     try {
       range = rangeSince(reviewed);
     } catch {
-      continue;
+      return null; // fail closed: an unreadable range ends the evaluation, a later review never rescues it
     }
     const commits = range?.commits;
     if (!Array.isArray(commits) || commits.length === 0) continue;

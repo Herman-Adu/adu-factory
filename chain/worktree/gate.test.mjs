@@ -178,6 +178,14 @@ describe("copilotReviewVerdict", () => {
       expect(verdict(() => { throw new Error("git: bad object"); }).ok).toBe(false);
     });
 
+    it("stops at a failed lookup even when a later review would qualify", () => {
+      const v = verdict((r) => {
+        if (r === "R1") throw new Error("git: bad object");
+        return { commits: [commit("c1")], files: ["a"] };
+      }, [review("R1"), review("R2")]);
+      expect(v.ok).toBe(false);
+    });
+
     it("ignores dismissed and non-Copilot reviews as the reviewed commit", () => {
       const asked = [];
       const v = verdict((r) => { asked.push(r); return null; }, [review("R1", COPILOT, "DISMISSED"), review("R2", "someone")]);

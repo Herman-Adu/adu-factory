@@ -195,7 +195,9 @@ read them: never request or wait for another review.
 - **Threads still open that you already left open**: report them and stop.
 - **A plain note with no thread**: don't change code for it unless it could let
   a bad merge through, block a good one, or happen in normal use. If it could,
-  fix it through Phases 5 and 6. If not, report what it said and why you left it.
+  fix it through Phases 5 and 6, then run the gate once more on the new head
+  and report its line (no waiting, no re-request). If not, report what it said
+  and why you left it.
 - Never loop back for another review of your own fix push.
 
 ## Report
