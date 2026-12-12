@@ -28,9 +28,9 @@ export const REVIEW_PATH = "dynamic/agents/copilot-pull-request-reviewer";
 const watchesReview = (turn) =>
   turn.some((e) => blocks(e).some((b) => b.type === "tool_use" && b.name === "Monitor" && [REVIEW_RUN, REVIEW_PATH].some((id) => JSON.stringify(b.input ?? {}).includes(id))));
 
-// A Bash call that pushes. make-pr aborts before this (on main, a rejected push), so no PR exists to watch.
+// A Bash or PowerShell call that pushes. make-pr aborts before this (on main, a rejected push), so no PR exists to watch.
 const pushed = (turn) =>
-  turn.some((e) => blocks(e).some((b) => b.type === "tool_use" && b.name === "Bash" && /\bgit\b[^\n]*\bpush\b/.test(String(b.input?.command ?? ""))));
+  turn.some((e) => blocks(e).some((b) => b.type === "tool_use" && (b.name === "Bash" || b.name === "PowerShell") && /\bgit\b[^\n]*\bpush\b/.test(String(b.input?.command ?? ""))));
 
 const stationOf = (s) => STATIONS.find((n) => s === n || s.endsWith(`:${n}`));
 
@@ -66,7 +66,7 @@ export function decide(transcript, { stopHookActive = false } = {}) {
   if (ran.has("make-pr") && pushed(turn) && !watchesReview(turn)) {
     return {
       block: true,
-      reason: `make-pr ran this turn but no review watch was started. Start the Monitor tool on the "${REVIEW_RUN}" run for the pushed head SHA (SKILL.md step 5), then write the report.`,
+      reason: `make-pr ran this turn but no review watch was started. Start the Monitor tool on the "${REVIEW_RUN}" run (pick it by its path, "${REVIEW_PATH}", as the name can miss a run that failed at startup) for the pushed head SHA (SKILL.md step 5), then write the report.`,
     };
   }
 

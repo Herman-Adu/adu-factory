@@ -207,11 +207,11 @@ describe("finish: the Copilot gate", () => {
     expect(calls.some((c) => c.startsWith("merge"))).toBe(true);
   });
 
-  it("a review that was never requested stops polling and asks the owner", async () => {
+  it("a review never requested is polled for 5 minutes, then the owner is asked", async () => {
     let n = 0;
     const { env } = world({ gate: () => (++n, { ok: false, requested: false, reason: "Copilot review never requested" }) });
     const e = await refusal(() => finish("7", env));
-    expect(n).toBe(1);
+    expect(n).toBe(LIMITS.listed / 30_000 + 1);
     expect(e.next).toMatch(/re-request Copilot/);
   });
 

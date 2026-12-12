@@ -8,7 +8,7 @@ import { branchPr, finishedPr, issueBranch } from "./lib.mjs";
 
 export const POLL_MS = 30_000;
 /** How long each wait may last. */
-export const LIMITS = { checks: 20 * 60_000, review: 15 * 60_000, draftSkip: 2 * 60_000, ready: 60_000, headMove: 2 * 60_000, deploy: 5 * 60_000 };
+export const LIMITS = { checks: 20 * 60_000, review: 15 * 60_000, listed: 5 * 60_000, draftSkip: 2 * 60_000, ready: 60_000, headMove: 2 * 60_000, deploy: 5 * 60_000 };
 
 export class Stop extends Error {
   /** @param {string} message what is wrong  @param {string} [next] what to run next */
@@ -187,11 +187,13 @@ export async function finish(issue, env) {
 
   // 5. Gate: Copilot reviewed this head, and no thread opened while the checks ran.
   let waived = false;
+  const gateStart = env.now();
   const reviewed = await waitFor(env, LIMITS.review, () => {
     const v = env.gate(pr.number, sha);
     if (v.ok) return { done: true, value: v };
     if (v.moved) throw new Stop(v.reason, again);
-    if (v.requested === false) {
+    // The run may not be listed yet in the first minutes after a push: keep polling, then stop.
+    if (v.requested === false && env.now() - gateStart >= LIMITS.listed) {
       throw new Stop(v.reason, `ask the owner to re-request Copilot from the PR's Reviewers control (the API adds nobody), then ${again}`);
     }
     return { done: false, note: v.reason };
