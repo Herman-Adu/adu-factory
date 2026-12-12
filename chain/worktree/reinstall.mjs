@@ -1,0 +1,105 @@
+// Is a range a pure template re-install? make-pr skips /code-review for one: the code was
+// reviewed in the template, and Copilot still reviews the PR. Anything unprovable is "no".
+//
+// Not the hashes in factory.lock.json: a branch can edit a file and its hash together. Each
+// changed file is compared with what the template, at the SHA the lock pins, would install.
+
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+export const TEMPLATE_REPO = "Herman-Adu/adu-factory";
+const LOCK = "factory.lock.json";
+/** Changed by every re-install or hand-off, never compared with the template. */
+const IGNORED = new Set([LOCK, "docs/STATE.md"]);
+/** Refreshed wholesale by install, byte for byte. */
+const COPIED_DIRS = ["factory/src", "factory/bin", "factory/agents"];
+
+const lf = (s) => s.replace(/\r\n/g, "\n");
+
+/**
+ * Pure. @param changed {path, status: "A"|"M"|"D"}[] the range's files
+ * @param shipped Map<path, text> what the template at the pinned SHA installs
+ * @param read (path) => text at the range's head, null if absent
+ * @param previous Set<path> what the lock before the range said was installed
+ * @returns {{ reinstall: boolean, reason: string }}
+ */
+export function reinstallVerdict({ changed, shipped, read, previous }) {
+  if (!changed.some((c) => c.path === LOCK)) return { reinstall: false, reason: `${LOCK} is not in the range` };
+  for (const { path: p, status } of changed) {
+    if (IGNORED.has(p)) continue;
+    if (status === "D") {
+      if (previous.has(p) && !shipped.has(p)) continue;
+      return { reinstall: false, reason: `${p} was deleted but the template did not retire it` };
+    }
+    if (!shipped.has(p)) return { reinstall: false, reason: `${p} is not a file the template installs` };
+    const got = read(p);
+    if (got === null || lf(got) !== lf(shipped.get(p))) return { reinstall: false, reason: `${p} differs from the template at the pinned SHA` };
+  }
+  return { reinstall: true, reason: "every changed file matches the template at the pinned SHA" };
+}
+
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
+
+function* files(root, rel) {
+  const dir = path.join(root, rel);
+  if (!fs.existsSync(dir)) return;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) yield* files(root, `${rel}/${e.name}`);
+    else if (e.isFile()) yield `${rel}/${e.name}`;
+  }
+}
+
+/** What the template checkout installs: owned chain files rendered, the copied directories as they are. */
+async function shippedBy(dir) {
+  const manifest = await import(pathToFileURL(path.join(dir, "factory/src/chain-manifest.mjs")).href);
+  const shipped = new Map();
+  for (const rel of COPIED_DIRS) for (const f of files(dir, rel)) shipped.set(f, fs.readFileSync(path.join(dir, f), "utf8"));
+  for (const f of manifest.chainFiles(dir)) if (f.kind === "owned") shipped.set(f.to, manifest.render(fs.readFileSync(path.join(dir, f.from))));
+  return shipped;
+}
+
+function previousLock(cwd, base) {
+  try {
+    const lock = JSON.parse(git(cwd, ["show", `${base}:${LOCK}`]));
+    const agents = Object.keys(lock.agents ?? {}).map((k) => (k.startsWith("factory/") ? k : `factory/agents/${k}`));
+    return new Set([...Object.keys(lock.chain ?? {}), ...agents]);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * The checked verdict for the range `base...HEAD` of the repo at `cwd`. Never throws: whatever
+ * cannot be read or fetched is a "no", so the review runs.
+ * @param templateUrl where the template is fetched from; defaults to the template's GitHub repo
+ */
+export async function checkReinstall({ cwd, base, templateUrl = `https://github.com/${TEMPLATE_REPO}.git` }) {
+  let tmp = null;
+  try {
+    const lock = JSON.parse(git(cwd, ["show", `HEAD:${LOCK}`]));
+    if (lock.template !== TEMPLATE_REPO) return { reinstall: false, reason: `${LOCK} names a template other than ${TEMPLATE_REPO}` };
+    if (!/^[0-9a-f]{40}$/.test(lock.sha ?? "")) return { reinstall: false, reason: `${LOCK} has no full pinned SHA` };
+
+    const changed = git(cwd, ["diff", "--name-status", "--no-renames", `${base}...HEAD`])
+      .split("\n").filter(Boolean)
+      .map((l) => { const [s, ...p] = l.split("\t"); return { status: s[0], path: p.join("\t") }; });
+    if (changed.some((c) => !"AMD".includes(c.status))) return { reinstall: false, reason: "the range has a change that is not an add, edit or delete" };
+
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "template-"));
+    git(tmp, ["init", "-q"]);
+    git(tmp, ["fetch", "-q", "--depth", "1", templateUrl, lock.sha]);
+    git(tmp, ["-c", "core.symlinks=false", "checkout", "-q", "--detach", "FETCH_HEAD"]);
+    if (git(tmp, ["rev-parse", "HEAD"]).trim() !== lock.sha) return { reinstall: false, reason: "the template fetched is not the pinned SHA" };
+
+    const shipped = await shippedBy(tmp);
+    const read = (p) => { try { return git(cwd, ["show", `HEAD:${p}`]); } catch { return null; } };
+    return reinstallVerdict({ changed, shipped, read, previous: previousLock(cwd, base) });
+  } catch (e) {
+    return { reinstall: false, reason: `could not check: ${String(e.message ?? e).split("\n")[0]}` };
+  } finally {
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
