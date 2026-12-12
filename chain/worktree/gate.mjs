@@ -80,6 +80,9 @@ const standing = (reviews) => submittedByCopilot(reviews).filter((r) => r.state 
 // The exact subject resolve-review-suggestions commits its fixes with.
 export const FIX_SUBJECT = "fix: address PR review suggestions";
 
+// A commit the fix-only rule lets through: a fix commit, or a clean update-branch merge.
+const isFixOrBaseMerge = (c) => (c.subject === FIX_SUBJECT && c.parents?.length === 1) || (c.parents?.length > 1 && c.mergesOnlyBase === true);
+
 // Fix-only rule: some standing review of an earlier commit R, and everything since R is a fix commit
 // or an update-branch merge. rangeSince(R) is the I/O: null when R is not an ancestor, a throw on any
 // git failure; both refuse.
@@ -94,9 +97,7 @@ function fixOnlySince(mine, head, rangeSince) {
     }
     const commits = range?.commits;
     if (!Array.isArray(commits) || commits.length === 0) continue;
-    const isFix = (c) => c.subject === FIX_SUBJECT && c.parents?.length === 1;
-    const isBaseMerge = (c) => c.parents?.length > 1 && c.mergesOnlyBase === true;
-    if (!commits.every((c) => isFix(c) || isBaseMerge(c))) continue;
+    if (!commits.every(isFixOrBaseMerge)) continue;
     const files = range.files ?? [];
     const n = commits.length;
     return { ok: true, fixOnly: true, reviewed, reason: `${n} commit${n === 1 ? "" : "s"} since Copilot reviewed ${reviewed}, all fix commits or update-branch merges; changed files: ${files.join(", ") || "none"}` };
@@ -108,7 +109,7 @@ function whyFixOnlyFailed(mine, head, rangeSince) {
   for (const reviewed of [...new Set(mine.map((r) => r.commit_id))]) {
     try {
       const commits = rangeSince(reviewed)?.commits;
-      const bad = Array.isArray(commits) ? commits.find((c) => !((c.subject === FIX_SUBJECT && c.parents?.length === 1) || (c.parents?.length > 1 && c.mergesOnlyBase === true))) : undefined;
+      const bad = Array.isArray(commits) ? commits.find((c) => !isFixOrBaseMerge(c)) : undefined;
       if (bad) return `commit ${bad.sha} since reviewed ${reviewed} is not a fix commit: "${bad.subject}"`;
     } catch {
       // unreadable: no detail to add
