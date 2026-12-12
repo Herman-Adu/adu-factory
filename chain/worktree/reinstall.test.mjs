@@ -129,6 +129,18 @@ describe("checkReinstall", () => {
     expect(v.reinstall).toBe(false);
     expect(v.reason).toContain("is not in the range");
   });
+  it("refuses an added symlink whose target is the template text", async () => {
+    put(repo, "scripts/worktree.mjs", "// worktree.mjs\n");
+    put(repo, "factory.lock.json", lock());
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: repo, input: "// verify.mjs\n", encoding: "utf8" }).trim();
+    git(repo, "add", "-A");
+    git(repo, "update-index", "--add", "--cacheinfo", `120000,${blob},scripts/verify.mjs`);
+    git(repo, "commit", "-q", "-m", "link");
+    git(repo, "reset", "-q", "--hard");
+    const v = await checkReinstall({ cwd: repo, base: "main", templateUrl: template });
+    expect(v.reinstall).toBe(false);
+    expect(v.reason).toContain("scripts/verify.mjs");
+  });
   it("refuses when the template is unreachable", async () => {
     const v = await reinstall({ url: path.join(dir, "missing") });
     expect(v.reinstall).toBe(false);

@@ -109,10 +109,14 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
     // The verdict is for HEAD alone: pending edits would reach the PR unchecked.
     if (git(cwd, ["status", "--porcelain"]).trim()) return { reinstall: false, reason: "the working tree has uncommitted changes; commit them, then check" };
 
-    const changed = git(cwd, ["-c", "core.quotepath=false", "diff", "--name-status", "--no-renames", `${base}...HEAD`])
+    const changed = git(cwd, ["-c", "core.quotepath=false", "diff", "--raw", "--no-renames", `${base}...HEAD`])
       .split("\n").filter(Boolean)
-      .map((l) => { const [s, ...p] = l.split("\t"); return { status: s[0], path: p.join("\t") }; });
+      .map((l) => { const [meta, ...p] = l.split("\t"); const [, to, , , s] = meta.split(" "); const from = meta.slice(1).split(" ")[0]; return { status: s[0], path: p.join("\t"), from, to }; });
     if (changed.some((c) => !"AMD".includes(c.status))) return { reinstall: false, reason: "the range has a change that is not an add, edit or delete" };
+
+    // Content alone cannot show a symlink, or a lost executable bit, is what the template installs.
+    const odd = changed.find((c) => (c.status !== "D" && !["100644", "100755"].includes(c.to)) || (c.status === "M" && c.from !== c.to));
+    if (odd) return { reinstall: false, reason: `${odd.path} is not a regular file or changed its file mode` };
 
     const early = rangeRefusal(changed);
     if (early) return { reinstall: false, reason: early };
