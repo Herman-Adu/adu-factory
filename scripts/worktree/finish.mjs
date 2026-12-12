@@ -50,9 +50,10 @@ async function waitFor(env, limit, probe) {
 /**
  * @param {string} issue the issue number
  * @param {object} env
+ * @param {{ waiver?: { reason: string, sha: string } }} [opts] an owner's review waiver, valid for its sha only
  * @returns {Promise<void>} resolves when the PR is merged and torn down; throws `Stop` when it refuses
  */
-export async function finish(issue, env) {
+export async function finish(issue, env, { waiver } = {}) {
   const { log, base } = env;
   const again = `node scripts/worktree.mjs finish ${issue}`;
   const step = (name, detail) => log(`ok    ${name.padEnd(9)} ${detail}`);
@@ -189,7 +190,7 @@ export async function finish(issue, env) {
   let waived = false;
   const gateStart = env.now();
   const reviewed = await waitFor(env, LIMITS.review, () => {
-    const v = env.gate(pr.number, sha);
+    const v = env.gate(pr.number, sha, waiver);
     if (v.ok) return { done: true, value: v };
     if (v.moved) throw new Stop(v.reason, again);
     // A failed run is a verdict: stop now. A missing run may not be listed yet in the first minutes after a push: keep polling, then stop.
@@ -201,7 +202,8 @@ export async function finish(issue, env) {
   if (!reviewed.done) throw new Stop(`no Copilot review of ${short(sha)} after ${LIMITS.review / 60_000} minutes (${reviewed.note})`, `the owner decides whether to merge without it; otherwise ${again}`);
   waived = Boolean(reviewed.value.waived);
   threadsOpen(" (one landed while the checks ran)");
-  step("gate", `${reviewed.value.reason}${waived ? " (waived)" : ""}`);
+  const via = reviewed.value.ownerWaived ? " (waived by owner)" : reviewed.value.fixOnly ? ` (fix-only since reviewed ${short(reviewed.value.reviewed)})` : waived ? " (waived)" : "";
+  step("gate", `${reviewed.value.reason}${via}`);
 
   // 6. Merge, pinned to the cleared head: GitHub refuses if it moved.
   let mergeSha;

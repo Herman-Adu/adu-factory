@@ -62,32 +62,31 @@ describe("the shipped station skills", () => {
     expect(watch).toContain("A failed, missing or unavailable review is never clean");
   });
 
-  const reviewWait = /\n## Wait for the review of the new head([\s\S]*?)\n## Report/;
+  const gateCheck = /\n## Check the gate on the new head([\s\S]*?)\n## Report/;
 
-  it("resolve-review-suggestions waits a bounded time for the review of the new head", () => {
-    const wait = sectionText(read("resolve-review-suggestions"), reviewWait);
-    expect(wait).toContain("node scripts/worktree.mjs gate <pr> <sha>");
-    expect(wait).toMatch(/20 minutes from the start of the watch/);
-    expect(wait).toMatch(/`keep waiting`/);
-    expect(wait).toMatch(/`never requested`/);
-    expect(wait).toMatch(/`cannot tell`/);
-    expect(wait).toContain("A head with no review is never clean");
+  it("resolve-review-suggestions checks the gate once and never waits for or asks for a re-review", () => {
+    const check = sectionText(read("resolve-review-suggestions"), gateCheck);
+    expect(check).toContain("node scripts/worktree.mjs gate <pr> <sha>");
+    expect(check).toMatch(/Do \*\*not\*\* wait for, or ask for, a re-review/);
+    expect(check).toContain("ok (fix-only since reviewed <sha>)");
+    expect(check).toContain("never yours");
+    expect(/Monitor|timeout_ms/.test(check)).toBe(false);
   });
 
-  it("resolve-review-suggestions loops on new threads, not on a note that cannot matter", () => {
-    const wait = sectionText(read("resolve-review-suggestions"), reviewWait);
-    expect(wait).toMatch(/run Phases 3 to 7 again/);
-    expect(wait).toContain("could let a bad merge through, block a good one, or happen in normal use");
-    expect(wait).toMatch(/report what it said and why you left it/);
+  it("resolve-review-suggestions acts on a note that could matter, and never loops for another review", () => {
+    const check = sectionText(read("resolve-review-suggestions"), gateCheck);
+    expect(check).toContain("could let a bad merge through, block a good one, or happen in normal use");
+    expect(check).toMatch(/report what it said and why you left it/);
+    expect(check).toMatch(/Never loop back for another review/);
   });
 
   it("make-pr opens the PR as a draft", () => {
     expect(read("make-pr")).toMatch(/title, head, base=main, body, draft=true/);
   });
 
-  it("resolve-review-suggestions hands to finish-work only from a reviewed head with no unresolved thread", () => {
+  it("resolve-review-suggestions hands to finish-work only from a gate-cleared head with no unresolved thread", () => {
     const next = sectionText(read("resolve-review-suggestions"), /\n## Next station([\s\S]*)$/);
-    expect(next).toContain("`finish-work` is next only once the review of the current head is in with no unresolved thread");
+    expect(next).toContain("`finish-work` is next only once the gate clears the current head with no unresolved thread");
     expect(next).toContain("Leave the PR a draft");
   });
 
