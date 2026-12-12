@@ -94,7 +94,7 @@ describe("checkReinstall", () => {
     expect((await reinstall()).reinstall).toBe(true);
   });
   it("refuses an installed file edited together with its hash", async () => {
-    const v = await reinstall({ files: { "scripts/worktree.mjs": "// edited\n", "factory.lock.json": lock({ chain: { "scripts/worktree.mjs": "edited-hash" } }) } });
+    const v = await reinstall({ files: { "scripts/worktree.mjs": "// edited\n", "factory.lock.json": lock({ chain: { "scripts/worktree.mjs": createHash("sha256").update("// edited\n").digest("hex") } }) } });
     expect(v.reinstall).toBe(false);
     expect(v.reason).toContain("scripts/worktree.mjs");
   });
@@ -102,6 +102,32 @@ describe("checkReinstall", () => {
     const v = await reinstall({ files: { "src/app.ts": "x\n" } });
     expect(v.reinstall).toBe(false);
     expect(v.reason).toContain("src/app.ts");
+  });
+  it("refuses a customised retired file when the base later restores it", async () => {
+    const orig = createHash("sha256").update("orig\n").digest("hex");
+    git(repo, "checkout", "-q", "main");
+    put(repo, "scripts/old.mjs", "custom\n");
+    put(repo, "factory.lock.json", lock({ sha: "0".repeat(40), chain: { "scripts/old.mjs": orig } }));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "customised");
+    git(repo, "checkout", "-q", "-B", "feat/1-x");
+    git(repo, "checkout", "-q", "main");
+    put(repo, "scripts/old.mjs", "orig\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "restored on main");
+    git(repo, "checkout", "-q", "feat/1-x");
+    fs.rmSync(path.join(repo, "scripts/old.mjs"));
+    const v = await reinstall();
+    expect(v.reinstall).toBe(false);
+    expect(v.reason).toContain("scripts/old.mjs");
+  });
+  it("refuses without fetching when the lock is not in the range", async () => {
+    put(repo, "src/app.ts", "x\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "feature");
+    const v = await checkReinstall({ cwd: repo, base: "main", templateUrl: path.join(dir, "missing") });
+    expect(v.reinstall).toBe(false);
+    expect(v.reason).toContain("is not in the range");
   });
   it("refuses when the template is unreachable", async () => {
     const v = await reinstall({ url: path.join(dir, "missing") });

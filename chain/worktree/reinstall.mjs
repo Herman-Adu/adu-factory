@@ -21,6 +21,15 @@ const COPIED_DIRS = ["factory/src", "factory/bin", "factory/agents"];
 const lf = (s) => s.replace(/\r\n/g, "\n");
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
+/** Why the range cannot be a re-install whatever the template holds, or null. Needs no fetch. */
+export function rangeRefusal(changed) {
+  if (!changed.some((c) => c.path === LOCK)) return `${LOCK} is not in the range`;
+  // A bumped pin with no file compared proves nothing about the template; nor does a range of
+  // only deletions, which compares no content.
+  if (!changed.some((c) => c.status !== "D" && !IGNORED.has(c.path))) return "no installed file was added or edited, so there is nothing to compare with the template";
+  return null;
+}
+
 /**
  * Pure. @param changed {path, status: "A"|"M"|"D"}[] the range's files
  * @param shipped Map<path, text> what the template at the pinned SHA installs
@@ -31,10 +40,8 @@ const sha256 = (s) => createHash("sha256").update(s).digest("hex");
  * @returns {{ reinstall: boolean, reason: string }}
  */
 export function reinstallVerdict({ changed, shipped, read, before, previous }) {
-  if (!changed.some((c) => c.path === LOCK)) return { reinstall: false, reason: `${LOCK} is not in the range` };
-  // A bumped pin with no file compared proves nothing about the template.
-  // A deletion compares no content, so a range of only deletions proves nothing either.
-  if (!changed.some((c) => c.status !== "D" && !IGNORED.has(c.path))) return { reinstall: false, reason: "no installed file was added or edited, so there is nothing to compare with the template" };
+  const no = rangeRefusal(changed);
+  if (no) return { reinstall: false, reason: no };
   for (const { path: p, status } of changed) {
     if (IGNORED.has(p)) continue;
     if (status === "D") {
@@ -107,6 +114,9 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
       .map((l) => { const [s, ...p] = l.split("\t"); return { status: s[0], path: p.join("\t") }; });
     if (changed.some((c) => !"AMD".includes(c.status))) return { reinstall: false, reason: "the range has a change that is not an add, edit or delete" };
 
+    const early = rangeRefusal(changed);
+    if (early) return { reinstall: false, reason: early };
+
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "template-"));
     git(tmp, ["init", "-q"]);
     git(tmp, ["fetch", "-q", "--depth", "1", templateUrl, lock.sha]);
@@ -115,8 +125,10 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
 
     const shipped = await shippedBy(tmp);
     const read = (p) => { try { return git(cwd, ["show", `HEAD:${p}`]); } catch { return null; } };
-    const before = (p) => { try { return git(cwd, ["show", `${base}:${p}`]); } catch { return null; } };
-    return reinstallVerdict({ changed, shipped, read, before, previous: previousLock(cwd, base) });
+    // `base...HEAD` diffs from the merge-base, so the pre-range contents are read there too.
+    const fork = git(cwd, ["merge-base", base, "HEAD"]).trim();
+    const before = (p) => { try { return git(cwd, ["show", `${fork}:${p}`]); } catch { return null; } };
+    return reinstallVerdict({ changed, shipped, read, before, previous: previousLock(cwd, fork) });
   } catch (e) {
     return { reinstall: false, reason: `could not check: ${String(e.message ?? e).split("\n")[0]}` };
   } finally {
