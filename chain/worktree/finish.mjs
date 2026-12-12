@@ -5,6 +5,7 @@
 // wait has a deadline. A refusal is a `Stop`: what is wrong, and what to run next.
 
 import { branchPr, finishedPr, issueBranch } from "./lib.mjs";
+import { verdictTag } from "./gate.mjs";
 
 export const POLL_MS = 30_000;
 /** How long each wait may last. */
@@ -202,7 +203,7 @@ export async function finish(issue, env, { waiver } = {}) {
   if (!reviewed.done) throw new Stop(`no Copilot review of ${short(sha)} after ${LIMITS.review / 60_000} minutes (${reviewed.note})`, `the owner decides whether to merge without it; otherwise ${again}`);
   waived = Boolean(reviewed.value.waived);
   threadsOpen(" (one landed while the checks ran)");
-  const via = reviewed.value.ownerWaived ? " (waived by owner)" : reviewed.value.fixOnly ? ` (fix-only since reviewed ${short(reviewed.value.reviewed)})` : waived ? " (waived)" : "";
+  const via = verdictTag(reviewed.value);
   step("gate", `${reviewed.value.reason}${via}`);
 
   // 6. Merge, pinned to the cleared head: GitHub refuses if it moved.

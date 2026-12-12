@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
-import { copilotReviewVerdict } from "./worktree/gate.mjs";
+import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
@@ -395,7 +395,7 @@ function gate(...args) {
   if (!/^[0-9]+$/.test(pr ?? "") || (sha !== undefined && !/^[0-9a-f]{7,40}$/.test(sha)) || rest.length > 2) die(usage, 2);
   if (reason !== undefined && !/^[0-9a-f]{40}$/.test(sha ?? "")) die(`${usage}: a waiver needs the full 40-character sha`, 2);
   const v = gateWithWaiver(pr, sha, reason === undefined ? undefined : { reason, sha });
-  const tag = v.ownerWaived ? " (waived by owner)" : v.fixOnly ? ` (fix-only since reviewed ${v.reviewed.slice(0, 7)})` : v.waived ? " (waived)" : "";
+  const tag = verdictTag(v);
   console.log(`${v.ok ? "ok" : "refuse"}${tag}: ${v.reason}`);
   if (!v.ok) throw new Exit(3);
 }

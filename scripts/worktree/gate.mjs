@@ -80,6 +80,9 @@ const standing = (reviews) => submittedByCopilot(reviews).filter((r) => r.state 
 // The exact subject resolve-review-suggestions commits its fixes with.
 export const FIX_SUBJECT = "fix: address PR review suggestions";
 
+// How the gate passed, for the one line both `gate` and `finish` print.
+export const verdictTag = (v) => (v.ownerWaived ? " (waived by owner)" : v.fixOnly ? ` (fix-only since reviewed ${v.reviewed.slice(0, 7)})` : v.waived ? " (waived)" : "");
+
 // A commit the fix-only rule lets through: a fix commit, or a clean update-branch merge.
 const isFixOrBaseMerge = (c) => (c.subject === FIX_SUBJECT && c.parents?.length === 1) || (c.parents?.length > 1 && c.mergesOnlyBase === true);
 
