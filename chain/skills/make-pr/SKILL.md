@@ -71,52 +71,19 @@ gh api repos/{owner}/{repo}/pulls --input <tmpfile.json>   # title, head, base=m
 
 Build the JSON in a temp file so newlines and backticks survive. Open it as a
 **draft** (`"draft": true`): the repo's `verify` check skips drafts and runs when
-`finish-work` marks the PR ready. Copilot reviews on push (a workflow, not a
-request: `requested_reviewers` returns 200 and adds nobody), and reviews a draft
-only where the branch ruleset has review of draft pull requests turned on.
+`finish-work` marks the PR ready. Copilot does not review on push: the one
+review per PR is requested by hand (step 5).
 
-## 5. Watch the review (before the report)
+## 5. No review watch
 
-Start a background watch on the Copilot review workflow run (select it by its
-`path`, below) for the pushed head SHA, with the Monitor tool, before you write the report. Poll
-`gh api -X GET repos/{owner}/{repo}/actions/runs -f head_sha=<sha>` (`-X GET`
-matters: `-f` alone makes it a POST) until that run is `completed`, then count
-the unresolved review threads. The Stop hook refuses a `make-pr` turn that
-pushed but started no such watch (an abort before the push, such as on `main`,
-has nothing to watch).
+The Copilot review is one manual request per PR, made by the owner on the final
+head (`docs/agents/copilot-review.md`). `make-pr` starts no Monitor, polls no
+workflow run and waits for nothing: a pushed draft has no review to watch. Do not
+request one either (`requested_reviewers` adds nobody).
 
-Pick the run by its `path`, `dynamic/agents/copilot-pull-request-reviewer`
-(its name is `Running Copilot Code Review`): one
-that fails at startup is named `dynamic`, so a match on the name alone misses it.
+End the station with this line, and nothing else is the end of it:
 
-**Deadline: 20 minutes from the start of the watch**, which you start straight
-after the push. The watch command counts it down itself, treats a failed poll as
-"keep polling", and at the deadline prints what its last poll saw and exits. Set
-the Monitor's `timeout_ms` to `1500000` (25 minutes), past the 20-minute
-deadline, so the command speaks first. Once the watch has ended, report and finish the station: one watch
-per push.
-
-A `completed` run is not a clean review: a failed or cancelled run is also
-`completed`. Check the run's `conclusion` is `success` and that
-`gh api repos/{owner}/{repo}/pulls/<pr>/reviews` holds a non-dismissed Copilot
-review whose `commit_id` is the pushed SHA.
-
-When the watch ends, however it ends, tell the user one of these lines, and
-nothing else is the end of this station:
-
-- `N unresolved threads: run /resolve-review-suggestions <pr> in <worktree path>`
-- `Review clean, no conversations to resolve: finish-work can run`: only with a
-  `success` conclusion, a submitted review for the pushed SHA, and zero threads
-- `Review run failed (<conclusion>)`
-- `No Copilot review submitted for <sha>`
-- `Review unavailable: no review run for <sha>`: the last poll found no run. Add
-  that the ruleset may not have Copilot review of draft pull requests turned on
-- `Review unavailable: run for <sha> not completed`: the last poll found it
-  unfinished
-- `Review unavailable: could not watch the run for <sha>`: the last poll failed,
-  or the watch ended without printing a case
-
-A failed, missing or unavailable review is never clean.
+- `PR is a draft, no review requested: when the branch is final, request Copilot once from the PR's Reviewers control, then /resolve-review-suggestions <pr> in <worktree path>; to skip the review, the owner runs from the main checkout on main: node scripts/worktree.mjs finish <n> --waive-review "<reason>" --head <full 40-char head sha>` (the finish-work skill takes no waiver flags)
 
 ## 6. Report
 
@@ -125,7 +92,7 @@ PR:      <url>
 Branch:  <branch> -> main
 Commits: <n>
 Issue:   #<n> <title>
-Review:  watching for the Copilot review of <sha>
+Review:  not requested (manual, once, on the final head)
 ```
 
 Then run `node scripts/worktree.mjs rungs <n>` and paste its stdout verbatim as

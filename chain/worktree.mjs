@@ -7,10 +7,11 @@
 //   node scripts/worktree.mjs dev start|stop <worktree> [--port N]
 //   node scripts/worktree.mjs cleanup <branch>
 //   node scripts/worktree.mjs port                          exit 0 free, 3 held (names the holder)
-//   node scripts/worktree.mjs gate <pr> [head-sha]       exit 0 only if Copilot reviewed the head
+//   node scripts/worktree.mjs gate <pr> [head-sha] [--waive-review "<reason>"]
+//                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
-//   node scripts/worktree.mjs finish <issue>             land the PR, tear down, print the rung block
+//   node scripts/worktree.mjs finish <issue> [--waive-review "<reason>" --head <sha>]   land the PR, tear down, print the rung block
 //   node scripts/worktree.mjs reinstall [base]           exit 0 only if the range is a verified template re-install
 //
 // Worktrees are cut from origin/<base>, live in <repo-parent>/worktrees/, and are
@@ -22,7 +23,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
-import { copilotReviewVerdict } from "./worktree/gate.mjs";
+import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
+import { makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
@@ -299,7 +301,7 @@ function deleteBranch(root, branch) {
 }
 
 /** The gate's verdict for a PR head. [sha] pins the head the caller cleared. */
-function gateVerdict(pr, sha) {
+function gateVerdict(pr, sha, waiver) {
   const cwd = canonicalRoot();
   const gh = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8", cwd, maxBuffer: 64 * 1024 * 1024 }));
   const prData = gh([`repos/{owner}/{repo}/pulls/${pr}`]);
@@ -309,19 +311,23 @@ function gateVerdict(pr, sha) {
   const headParents = gh([`repos/{owner}/{repo}/commits/${head}`]).parents.map((p) => p.sha);
   // A parent is already on the base when base...parent is "behind" or "identical".
   const onBase = (parent) => ["behind", "identical"].includes(gh([`repos/{owner}/{repo}/compare/${prData.base.ref}...${parent}`]).status);
-  // Ancestry alone does not prove the merge is clean: it must also equal what git
-  // produces merging the parents itself, so conflict edits or extra files refuse.
-  const isCleanMerge = () => {
+  const run = (args) => execFileSync("git", args, { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const fetchHead = () => run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]);
+  const isCleanMerge = makeCleanMerge({ run, fetchHead });
+  const baseMerge = (commit, parents) => parents.length > 1 && parents.slice(1).every(onBase) && isCleanMerge(commit, parents);
+  // The head itself is tolerant: a git failure means no waiver. Historical merges are strict (see rangeSince).
+  const mergesOnlyBase = (() => {
     try {
-      const run = (args) => execFileSync("git", args, { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "ignore"] }).trim();
-      run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]);
-      const merged = run(["merge-tree", "--write-tree", "--no-messages", headParents[0], headParents[1]]).split("\n")[0];
-      return headParents.length === 2 && merged === run(["rev-parse", `${head}^{tree}`]);
+      return baseMerge(head, headParents);
     } catch {
-      return false; // a conflict (merge-tree exits 1) or any git failure: no waiver
+      return false;
     }
-  };
-  const mergesOnlyBase = headParents.length > 1 && headParents.slice(1).every(onBase) && isCleanMerge();
+  })();
+  // Fix-only rule: the first-parent commits from a reviewed commit to the head. null when it is not
+  // an ancestor on that line; any git failure throws, and the verdict refuses.
+  const rangeSince = makeRangeSince({ run, baseMerge, head, fetchHead });
+  // An owner waiver needs the admin bit of whoever is authenticated.
+  const waive = waiver ? { reason: waiver.reason, sha: waiver.sha, admin: gh(["repos/{owner}/{repo}"]).permissions?.admin === true } : undefined;
   // Supplemental and best-effort: a failed lookup never changes ok, only the advice.
   const tryPages = (route) => {
     try {
@@ -336,14 +342,42 @@ function gateVerdict(pr, sha) {
   const headRepo = prData.head.repo?.full_name;
   const branch = encodeURIComponent(`refs/heads/${prData.head.ref}`);
   const pushes = headRepo ? tryPages(`repos/${headRepo}/activity?ref=${branch}&per_page=100`)?.flat() : undefined;
-  return copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, pushes, pr: prData.number });
+  return copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, pushes, pr: prData.number, rangeSince, waive });
+}
+
+/** An owner waiver is never silent: record who, why and for which head on the PR. Throws if it cannot. */
+function postWaiverComment(pr, sha, reason) {
+  const cwd = canonicalRoot();
+  const user = JSON.parse(execFileSync("gh", ["api", "user"], { encoding: "utf8", cwd })).login;
+  const body = `Copilot review waived by @${user} for head \`${sha}\`.\n\nReason: ${reason.trim()}\n\nThis applies to that sha only; a later push needs a new review or a new waiver.`;
+  execFileSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/issues/${pr}/comments`, "-f", `body=${body}`], { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "pipe"] });
+}
+
+/** A gate verdict, posting the waiver comment before a waiver is let through. */
+function gateWithWaiver(pr, sha, waiver) {
+  const v = gateVerdict(pr, sha, waiver);
+  if (v.ok && v.ownerWaived) postWaiverComment(pr, sha, waiver.reason);
+  return v;
+}
+
+/** Pull `--name <value>` out of an argument list. */
+function takeFlag(args, flag) {
+  const i = args.indexOf(flag);
+  if (i === -1) return { value: undefined, rest: args };
+  if (i === args.length - 1) die(`${flag} needs a value`, 2);
+  return { value: args[i + 1], rest: [...args.slice(0, i), ...args.slice(i + 2)] };
 }
 
 /** Exit 0 only when Copilot has reviewed the PR head, or the update-branch waiver holds. [sha] pins the head the caller cleared. */
-function gate(pr, sha) {
-  if (!/^[0-9]+$/.test(pr ?? "") || (sha !== undefined && !/^[0-9a-f]{7,40}$/.test(sha))) die("usage: gate <pr-number> [head-sha]", 2);
-  const v = gateVerdict(pr, sha);
-  console.log(`${v.ok ? "ok" : "refuse"}${v.waived ? " (waived)" : ""}: ${v.reason}`);
+function gate(...args) {
+  const { value: reason, rest } = takeFlag(args, "--waive-review");
+  const [pr, sha] = rest;
+  const usage = 'usage: gate <pr-number> [head-sha] [--waive-review "<reason>" (needs head-sha)]';
+  if (!/^[0-9]+$/.test(pr ?? "") || (sha !== undefined && !/^[0-9a-f]{7,40}$/.test(sha)) || rest.length > 2) die(usage, 2);
+  if (reason !== undefined && !/^[0-9a-f]{40}$/.test(sha ?? "")) die(`${usage}: a waiver needs the full 40-character sha`, 2);
+  const v = gateWithWaiver(pr, sha, reason === undefined ? undefined : { reason, sha });
+  const tag = verdictTag(v);
+  console.log(`${v.ok ? "ok" : "refuse"}${tag}: ${v.reason}`);
   if (!v.ok) throw new Exit(3);
 }
 
@@ -463,7 +497,7 @@ function finishEnv(root, cfg) {
     },
     checks: (sha, afterId) => checksFor(sha, afterId),
     maxRunId: (sha) => Math.max(0, ...checkRuns(sha).map((r) => r.id ?? 0)),
-    gate: (pr, sha) => gateVerdict(String(pr), sha),
+    gate: (pr, sha, waiver) => gateWithWaiver(String(pr), sha, waiver),
     merge: (pr, title, sha) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", "merge_method=squash", "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
     teardown: async (branch) => {
       const r = sub(["cleanup", branch]);
@@ -488,12 +522,18 @@ function finishEnv(root, cfg) {
 }
 
 /** Land the PR for an issue and tear it down, then print the rung block, whatever happened. Exit 0 done, 3 refused. */
-async function finishCmd(issue) {
-  if (!/^[0-9]+$/.test(issue ?? "")) die("usage: finish <issue-number>", 2);
+async function finishCmd(...args) {
+  const w = takeFlag(args, "--waive-review");
+  const h = takeFlag(w.rest, "--head");
+  const [issue] = h.rest;
+  if (!/^[0-9]+$/.test(issue ?? "") || h.rest.length > 1 || (w.value === undefined) !== (h.value === undefined) || (h.value !== undefined && !/^[0-9a-f]{40}$/.test(h.value))) {
+    die('usage: finish <issue-number> [--waive-review "<reason>" --head <full-head-sha>]', 2);
+  }
+  const waiver = w.value === undefined ? undefined : { reason: w.value, sha: h.value };
   const root = canonicalRoot();
   let code = 0;
   try {
-    await finish(issue, finishEnv(root, loadConfig(root)));
+    await finish(issue, finishEnv(root, loadConfig(root)), { waiver });
   } catch (e) {
     code = e instanceof Stop ? 3 : 1;
     console.error(`${e instanceof Stop ? "refuse" : "error"}: ${e instanceof Stop ? e.message : String(e.stderr ?? e.message ?? e).trim()}`);
@@ -527,7 +567,7 @@ try {
   else if (cmd === "rungs") rungs(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] | checks <head-sha> | rungs <issue> | finish <issue> | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

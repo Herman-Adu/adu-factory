@@ -77,6 +77,50 @@ function outstandingRequest({ reviews, head, pr, timeline, runs, pushes }) {
 // A dismissed review no longer stands, a pending one was never submitted.
 const standing = (reviews) => submittedByCopilot(reviews).filter((r) => r.state !== "DISMISSED");
 
+// The exact subject resolve-review-suggestions commits its fixes with.
+export const FIX_SUBJECT = "fix: address PR review suggestions";
+
+// How the gate passed, for the one line both `gate` and `finish` print.
+export const verdictTag = (v) => (v.ownerWaived ? " (waived by owner)" : v.fixOnly ? ` (fix-only since reviewed ${v.reviewed.slice(0, 7)})` : v.waived ? " (waived)" : "");
+
+// A commit the fix-only rule lets through: a fix commit, or a clean update-branch merge.
+const isFixOrBaseMerge = (c) => (c.subject === FIX_SUBJECT && c.parents?.length === 1) || (c.parents?.length > 1 && c.mergesOnlyBase === true);
+
+// Fix-only rule: some standing review of an earlier commit R, and everything since R is a fix commit
+// or an update-branch merge. rangeSince(R) is the I/O: null when R is not an ancestor, a throw on any
+// git failure; both refuse, and a throw stops the search.
+function fixOnlySince(mine, head, rangeSince) {
+  for (const reviewed of [...new Set(mine.map((r) => r.commit_id))]) {
+    if (!reviewed || reviewed === head) continue;
+    let range;
+    try {
+      range = rangeSince(reviewed);
+    } catch {
+      return null; // fail closed: an unreadable range ends the evaluation, a later review never rescues it
+    }
+    const commits = range?.commits;
+    if (!Array.isArray(commits) || commits.length === 0) continue;
+    if (!commits.every(isFixOrBaseMerge)) continue;
+    const files = range.files ?? [];
+    const n = commits.length;
+    return { ok: true, fixOnly: true, reviewed, reason: `${n} commit${n === 1 ? "" : "s"} since Copilot reviewed ${reviewed}, all fix commits or update-branch merges; changed files: ${files.join(", ") || "none"}` };
+  }
+  return null;
+}
+
+function whyFixOnlyFailed(mine, head, rangeSince) {
+  for (const reviewed of [...new Set(mine.map((r) => r.commit_id))]) {
+    try {
+      const commits = rangeSince(reviewed)?.commits;
+      const bad = Array.isArray(commits) ? commits.find((c) => !isFixOrBaseMerge(c)) : undefined;
+      if (bad) return `commit ${bad.sha} since reviewed ${reviewed} is not a fix commit: "${bad.subject}"`;
+    } catch {
+      // unreadable: no detail to add
+    }
+  }
+  return null;
+}
+
 /**
  * @param {object} input
  * @param {object[]} input.reviews        REST `pulls/<n>/reviews`.
@@ -88,9 +132,12 @@ const standing = (reviews) => submittedByCopilot(reviews).filter((r) => r.state 
  * @param {object[]} [input.runs]         REST `actions/runs` for the head sha.
  * @param {object[]} [input.pushes]       REST `activity` for the PR's head branch.
  * @param {number} [input.pr]             The PR's number.
- * @returns {{ ok: boolean, waived?: boolean, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
+ * @param {(reviewed: string) => ({ commits: {sha: string, subject: string, parents: string[], mergesOnlyBase: boolean}[], files: string[] } | null)} [input.rangeSince]
+ *   Commits (newest first, first-parent) and changed files from a reviewed commit to the head; null if it is not an ancestor; may throw.
+ * @param {{ reason?: string, sha?: string, admin?: boolean }} [input.waive] Owner waiver: valid only for `sha`, and only for an admin.
+ * @returns {{ ok: boolean, waived?: boolean, ownerWaived?: boolean, waiverRefused?: boolean, fixOnly?: boolean, reviewed?: string, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
  */
-export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr }) {
+export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr, rangeSince, waive }) {
   if (!head) return { ok: false, reason: "no head sha to check" };
   if (expectedHead && expectedHead !== head) {
     return { ok: false, moved: true, reason: `head moved: cleared ${expectedHead}, PR is now at ${head}` };
@@ -106,23 +153,40 @@ export function copilotReviewVerdict({ reviews, head, expectedHead, headParents 
     return { ok: true, waived: true, reason: `${head} only merges main; Copilot reviewed ${headParents[0]}` };
   }
 
+  // Fix-only (adu-factory#75): the one manual review stands, and only fix commits came after it.
+  if (rangeSince) {
+    const fixOnly = fixOnlySince(mine, head, rangeSince);
+    if (fixOnly) return fixOnly;
+  }
+
+  // Owner waiver: never silent, never floating. It names the head it was given for and an admin gave it.
+  if (waive) {
+    if (!String(waive.reason ?? "").trim()) return { ok: false, waiverRefused: true, reason: "a review waiver needs a non-empty reason" };
+    if (waive.sha !== head) return { ok: false, waiverRefused: true, reason: `waiver was given for ${waive.sha ?? "no sha"}, but the PR head is ${head}` };
+    if (waive.admin !== true) return { ok: false, waiverRefused: true, reason: "only a repository admin can waive the Copilot review" };
+    return { ok: true, ownerWaived: true, reason: `owner waived the Copilot review of ${head}: ${waive.reason.trim()}` };
+  }
+
+  const why = rangeSince ? whyFixOnlyFailed(mine, head, rangeSince) : null;
+  const more = why ? `; ${why}` : "";
+
   // No review of this head: say whether one is pending, not coming, or unknown.
   if (timeline) {
     const requested = outstandingRequest({ reviews, head, pr, timeline, runs, pushes });
     if (requested === false) {
       const failedRun = copilotRunsFor(runs, head, pr).own.find(runFailed);
       if (failedRun) {
-        return { ok: false, requested, failed: true, reason: `Copilot's review run for head ${head} ended in ${failedRun.conclusion} and nothing newer is pending. Re-request once, then ask the owner; do not keep polling` };
+        return { ok: false, requested, failed: true, reason: `Copilot's review run for head ${head} ended in ${failedRun.conclusion} and nothing newer is pending. Re-request once, then ask the owner; do not keep polling${more}` };
       }
-      return { ok: false, requested, reason: `Copilot review never requested for head ${head}: no Copilot run for it and no unanswered request. Re-request once, then ask the owner; do not keep polling` };
+      return { ok: false, requested, reason: `Copilot review never requested for head ${head}: no Copilot run for it and no unanswered request. Re-request once, then ask the owner; do not keep polling${more}` };
     }
     if (requested === undefined) {
-      return { ok: false, reason: `cannot tell whether a Copilot review was requested for head ${head}: the timeline, push record and workflow runs do not settle it; keep waiting, then ask the owner` };
+      return { ok: false, reason: `cannot tell whether a Copilot review was requested for head ${head}: the timeline, push record and workflow runs do not settle it; keep waiting, then ask the owner${more}` };
     }
-    return { ok: false, requested, reason: `Copilot review requested for head ${head} but not yet submitted; keep waiting` };
+    return { ok: false, requested, reason: `Copilot review requested for head ${head} but not yet submitted; keep waiting${more}` };
   }
 
-  if (mine.length === 0) return { ok: false, reason: `no Copilot review on the PR; head is ${head}` };
+  if (mine.length === 0) return { ok: false, reason: `no Copilot review on the PR; head is ${head}${more}` };
   const seen = [...new Set(mine.map((r) => r.commit_id))].join(", ");
-  return { ok: false, reason: `Copilot reviewed older commits (${seen}), not head ${head}` };
+  return { ok: false, reason: `Copilot reviewed older commits (${seen}), not head ${head}${more}` };
 }

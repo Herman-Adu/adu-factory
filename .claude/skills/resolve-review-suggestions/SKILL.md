@@ -21,7 +21,7 @@ thread phases use the CCR routes. In local sessions the CCR routes return
 
 Threads only. Top-level PR comments have no resolve action; read them for
 context and summarise them in the report. Whether one is worth a code change is
-decided under "Wait for the review of the new head".
+decided under "Check the gate on the new head".
 
 **Be automated.** Ask only when no single PR can be identified, the
 worktree has unrelated dirty changes, a thread needs a product decision, or no
@@ -165,51 +165,40 @@ Copilot as a reviewer returns 200 and silently adds nobody.
 Never resolve a thread because it is inconvenient or you disagree. If it was
 not fixed or verified as already fixed, it stays open.
 
-## Wait for the review of the new head
+## Check the gate on the new head (no re-review)
 
-A fix push gets a new review, which can open new threads. After the push, wait
-for the review of the new head before handing on. With nothing pushed, the same
-check runs on the current head.
+The policy is one manual Copilot review per PR, on the final head
+(`docs/agents/copilot-review.md`). Do **not** wait for, or ask for, a re-review
+of a fix push: it is paid for and the gate does not need it. Phase 6 commits
+with the exact subject `fix: address PR review suggestions`; the gate accepts a
+head that only has such commits (and update-branch merges) after the reviewed
+one. With nothing pushed, the same check runs on the current head.
 
 ```bash
 node scripts/worktree.mjs gate <pr> <sha>   # <sha>: the full `git rev-parse HEAD`
 ```
 
-Exit `0` means the review is in. `ok (waived)` is also exit `0`: the head only
-merges main onto a reviewed commit, so say that in the report. On anything else,
-act on the gate's line as follows. Where this differs from the advice the line
-prints, follow this:
+Run it once. Exit `0` is one of `ok` (Copilot reviewed the head), `ok (waived)`
+(the head only merges main onto a reviewed commit) or
+`ok (fix-only since reviewed <sha>)`; say which in the report. On a refusal,
+do not poll and do not re-request Copilot. Report the head as not cleared,
+quote the gate's line, and let the user decide: a commit that is not a fix
+commit means the head needs its one review (the owner requests it), and a
+review that cannot run (no credits) is the owner's waiver
+(`docs/agents/copilot-review.md`), never yours.
 
-- `keep waiting` (pending, or `cannot tell`): poll every ~30 s.
-- `never requested`: in the first 5 minutes of the watch the run may not be
-  listed yet, so keep polling. After that, stop.
-- `ended in` (Copilot's run failed): stop.
-- `head moved`: GitHub can lag a push, so keep polling for those 5 minutes. If
-  the PR head is still another commit, someone else pushed: update the worktree
-  and start a new watch on that head.
-- Any other refusal or error: keep polling.
+Then read the submitted review summaries (`pulls/<n>/reviews`, `--paginate`:
+neither issue comments nor thread routes return their bodies), any new plain
+comment (`issues/<n>/comments`, `--paginate`) and the threads (Phase 3). Only
+read them: never request or wait for another review.
 
-**Deadline: 20 minutes from the start of the watch**, which you start on
-reaching this section. Run the poll
-as a background watch (the Monitor tool, `timeout_ms` `1500000`) whose command
-counts the deadline itself, and prints the gate's last line (`2>&1`: errors go to stderr) when it exits.
-
-When you stop without a review, do not hand on: report the head as unreviewed,
-quote the gate's line, and let the user decide. For `never requested` or
-`ended in`, ask them to re-request Copilot from the PR's Reviewers control, then
-start one new watch. A head with no review is never clean.
-
-When the review is in, load the threads (Phase 3) and read the review's summary
-and any new plain comment (`pulls/<n>/reviews`, `issues/<n>/comments`, both with `--paginate`):
-
-- **New unresolved threads**: run Phases 3 to 7 again, then wait for the next
-  head.
-- **Only threads you already left open**: report them and stop.
-- **No unresolved threads, only a summary note or plain comment**: don't change
-  code for it unless it could let a bad merge through, block a good one, or
-  happen in normal use. If it could, fix it through Phases 5 and 6 and wait for
-  the next head. If not, report what it said and why you left it, then hand on.
-- **No unresolved threads and no note**: hand on.
+- **Threads still open that you already left open**: report them and stop.
+- **A plain note with no thread**: don't change code for it unless it could let
+  a bad merge through, block a good one, or happen in normal use. If it could,
+  fix it through Phases 5 and 6, then run the gate once more on the new head
+  and report its line (no waiting, no re-request). If not, report what it said
+  and why you left it.
+- Never loop back for another review of your own fix push.
 
 ## Report
 
@@ -224,7 +213,7 @@ Needs user:
 Validation:
 - <command>: pass | fail | not run (<reason>)
 Pushed: <commit or "no changes">
-Review of head: <sha> in | none (<gate line>)
+Gate on head: <sha> ok | refused (<gate line>)
 Notes left:
 - <what it said> — <why no change>
 ```
@@ -233,7 +222,7 @@ Never merge the PR, mark a draft ready, or dismiss reviews: do not call `PUT ...
 
 ## Next station
 
-`finish-work` is next only once the review of the current head is in with no
+`finish-work` is next only once the gate clears the current head with no
 unresolved thread. Leave the PR a draft: `finish-work` marks it ready, which
 starts the `verify` check on GitHub, so this station runs only Phase 5's narrow
 checks. `/finish-work` stays user-invoked.

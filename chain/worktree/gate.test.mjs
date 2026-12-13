@@ -85,6 +85,127 @@ describe("copilotReviewVerdict", () => {
       expect(copilotReviewVerdict({ reviews: [review("prev", COPILOT, "DISMISSED")], head: HEAD, ...merge }).ok).toBe(false);
     });
   });
+  describe("owner waiver", () => {
+    const waive = { reason: "Copilot has no credits", sha: HEAD, admin: true };
+    const verdict = (extra = {}) => copilotReviewVerdict({ reviews: [], head: HEAD, expectedHead: HEAD, waive, ...extra });
+
+    it("passes for the sha it was given, and says so", () => {
+      const v = verdict();
+      expect(v.ok).toBe(true);
+      expect(v.ownerWaived).toBe(true);
+      expect(v.reason).toMatch(/Copilot has no credits/);
+      expect(v.reason).toMatch(new RegExp(HEAD));
+    });
+
+    it("refuses after a later push", () => {
+      const v = copilotReviewVerdict({ reviews: [], head: "later", expectedHead: HEAD, waive });
+      expect(v.ok).toBe(false);
+      expect(v.moved).toBe(true);
+    });
+
+    it("refuses when the waiver names another sha than the head", () => {
+      const v = verdict({ waive: { ...waive, sha: "other" } });
+      expect(v.ok).toBe(false);
+      expect(v.reason).toMatch(/other/);
+    });
+
+    it("refuses an empty or blank reason", () => {
+      for (const reason of ["", "   ", undefined]) expect(verdict({ waive: { ...waive, reason } }).ok).toBe(false);
+    });
+
+    it("refuses unless the user is an admin", () => {
+      for (const admin of [false, undefined]) {
+        const v = verdict({ waive: { ...waive, admin } });
+        expect(v.ok).toBe(false);
+        expect(v.reason).toMatch(/admin/);
+      }
+    });
+
+    it("marks a refused waiver, so finish stops at once instead of polling", () => {
+      for (const w of [{ ...waive, reason: "" }, { ...waive, admin: false }, { ...waive, sha: "other" }]) expect(verdict({ waive: w }).waiverRefused).toBe(true);
+    });
+
+    it("is not owner-waived when Copilot already reviewed the head", () => {
+      const v = verdict({ reviews: [review(HEAD)] });
+      expect(v.ok).toBe(true);
+      expect(v.ownerWaived === undefined).toBe(true);
+    });
+  });
+
+  describe("fix-only since the reviewed head", () => {
+    const FIX = "fix: address PR review suggestions";
+    const commit = (sha, subject = FIX, extra = {}) => ({ sha, subject, parents: ["p"], mergesOnlyBase: false, ...extra });
+    const range = (commits, files = ["a.mjs"]) => () => ({ commits, files });
+    const verdict = (rangeSince, reviews = [review("R1")]) => copilotReviewVerdict({ reviews, head: HEAD, rangeSince });
+
+    it("passes with only fix commits, listing the count and files", () => {
+      const v = verdict(range([commit("c2"), commit("c1")], ["a.mjs", "b.md"]));
+      expect(v.ok).toBe(true);
+      expect(v.fixOnly).toBe(true);
+      expect(v.reviewed).toBe("R1");
+      expect(v.reason).toMatch(/2 commits/);
+      expect(v.reason).toMatch(/a\.mjs, b\.md/);
+    });
+
+    it("passes an update-branch merge inside the range", () => {
+      const merge = commit("m", "Merge branch 'main'", { parents: ["c1", "t"], mergesOnlyBase: true });
+      expect(verdict(range([merge, commit("c1")])).ok).toBe(true);
+    });
+
+    it("refuses a non-fix commit in the range", () => {
+      const v = verdict(range([commit("c2", "feat: sneak in more"), commit("c1")]));
+      expect(v.ok).toBe(false);
+      expect(v.reason).toMatch(/c2/);
+    });
+
+    it("refuses a fix-subject merge that is not an update-branch merge", () => {
+      expect(verdict(range([commit("m", FIX, { parents: ["c1", "x"] })])).ok).toBe(false);
+    });
+
+    it("refuses a subject that only starts like the fix subject", () => {
+      expect(verdict(range([commit("c1", `${FIX} and more`)])).ok).toBe(false);
+    });
+
+    it("refuses an empty range, which says nothing", () => {
+      expect(verdict(range([])).ok).toBe(false);
+    });
+
+    it("fails closed when the reviewed commit is not an ancestor", () => {
+      expect(verdict(() => null).ok).toBe(false);
+    });
+
+    it("fails closed when git fails", () => {
+      expect(verdict(() => { throw new Error("git: bad object"); }).ok).toBe(false);
+    });
+
+    it("stops at a failed lookup even when a later review would qualify", () => {
+      const v = verdict((r) => {
+        if (r === "R1") throw new Error("git: bad object");
+        return { commits: [commit("c1")], files: ["a"] };
+      }, [review("R1"), review("R2")]);
+      expect(v.ok).toBe(false);
+    });
+
+    it("ignores dismissed and non-Copilot reviews as the reviewed commit", () => {
+      const asked = [];
+      const v = verdict((r) => { asked.push(r); return null; }, [review("R1", COPILOT, "DISMISSED"), review("R2", "someone")]);
+      expect(v.ok).toBe(false);
+      expect(asked).toEqual([]);
+    });
+
+    it("passes when any standing reviewed commit qualifies", () => {
+      const v = verdict((r) => (r === "R2" ? { commits: [commit("c1")], files: ["a"] } : null), [review("R1"), review("R2")]);
+      expect(v.ok).toBe(true);
+      expect(v.reviewed).toBe("R2");
+    });
+
+    it("still refuses on a pinned head that moved", () => {
+      const v = copilotReviewVerdict({ reviews: [review("R1")], head: HEAD, expectedHead: "x", rangeSince: range([commit("c1")]) });
+      expect(v.ok).toBe(false);
+      expect(v.moved).toBe(true);
+    });
+  });
+
   describe("never requested vs still running", () => {
     const at = (time) => `2026-12-05T${time}Z`;
     const ev = (event, time, extra = {}) => ({ event, created_at: at(time), ...extra });

@@ -3,7 +3,7 @@
 // node:test and node:assert. Test code is otherwise unchanged.
 // Limits: toMatchObject is a shallow per-key deepEqual (not a recursive subset),
 // toEqual is strict, it.each takes single values with one %s, and toThrow takes a
-// RegExp. Extend here before porting a test that needs more.
+// RegExp, and `.not` covers only toContain and toMatch. Extend here before porting a test that needs more.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it as nodeIt } from "node:test";
 
@@ -31,6 +31,7 @@ export function expect(actual) {
     toThrow: (re) => assert.throws(actual, re),
   };
   base.not = {
+    toMatch: (re) => assert.doesNotMatch(actual, re),
     toContain: (e) => assert.ok(!actual.includes(e), `expected ${JSON.stringify(actual)} not to contain ${JSON.stringify(e)}`),
   };
   return base;
