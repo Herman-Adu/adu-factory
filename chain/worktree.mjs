@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 
 import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
-import { makeRangeSince } from "./worktree/range.mjs";
+import { makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
@@ -312,22 +312,20 @@ function gateVerdict(pr, sha, waiver) {
   // A parent is already on the base when base...parent is "behind" or "identical".
   const onBase = (parent) => ["behind", "identical"].includes(gh([`repos/{owner}/{repo}/compare/${prData.base.ref}...${parent}`]).status);
   const run = (args) => execFileSync("git", args, { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "ignore"] }).trim();
-  // Ancestry alone does not prove the merge is clean: it must also equal what git
-  // produces merging the parents itself, so conflict edits or extra files refuse.
-  const isCleanMerge = (commit, parents) => {
-    try {
-      run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]);
-      const merged = run(["merge-tree", "--write-tree", "--no-messages", parents[0], parents[1]]).split("\n")[0];
-      return parents.length === 2 && merged === run(["rev-parse", `${commit}^{tree}`]);
-    } catch {
-      return false; // a conflict (merge-tree exits 1) or any git failure: no waiver
-    }
-  };
+  const fetchHead = () => run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]);
+  const isCleanMerge = makeCleanMerge({ run, fetchHead });
   const baseMerge = (commit, parents) => parents.length > 1 && parents.slice(1).every(onBase) && isCleanMerge(commit, parents);
-  const mergesOnlyBase = baseMerge(head, headParents);
+  // The head itself is tolerant: a git failure means no waiver. Historical merges are strict (see rangeSince).
+  const mergesOnlyBase = (() => {
+    try {
+      return baseMerge(head, headParents);
+    } catch {
+      return false;
+    }
+  })();
   // Fix-only rule: the first-parent commits from a reviewed commit to the head. null when it is not
   // an ancestor on that line; any git failure throws, and the verdict refuses.
-  const rangeSince = makeRangeSince({ run, baseMerge, head, fetchHead: () => run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]) });
+  const rangeSince = makeRangeSince({ run, baseMerge, head, fetchHead });
   // An owner waiver needs the admin bit of whoever is authenticated.
   const waive = waiver ? { reason: waiver.reason, sha: waiver.sha, admin: gh(["repos/{owner}/{repo}"]).permissions?.admin === true } : undefined;
   // Supplemental and best-effort: a failed lookup never changes ok, only the advice.

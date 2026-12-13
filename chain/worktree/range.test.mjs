@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 import { COPILOT, copilotReviewVerdict, FIX_SUBJECT } from "./gate.mjs";
-import { makeRangeSince } from "./range.mjs";
+import { makeCleanMerge, makeRangeSince } from "./range.mjs";
 
 // Real repositories, no mocks: the builder is nothing but git's own behaviour.
 let dir;
@@ -119,5 +119,59 @@ describe("makeRangeSince against real history", () => {
 
     const failing = makeRangeSince({ run: () => { throw new Error("git down"); }, baseMerge: () => false, head: feat });
     expect(copilotReviewVerdict({ reviews, head: feat, rangeSince: failing }).ok).toBe(false);
+  });
+});
+
+describe("makeCleanMerge against real history", () => {
+  const fork = () => {
+    commit("a.txt", "1", "base");
+    git("checkout", "-q", "-b", "feature");
+    const f = commit("f.txt", "f", "feat: reviewed");
+    git("checkout", "-q", "main");
+    const m = commit("m.txt", "m", "main moves");
+    return { f, m };
+  };
+  const clean = (run = (args) => git(...args)) => makeCleanMerge({ run, fetchHead: () => {} });
+
+  it("accepts a merge equal to what git produces, refuses one with an extra edit", () => {
+    const { f, m } = fork();
+    git("checkout", "-q", "feature");
+    git("merge", "-q", "--no-ff", "-m", "Merge main", "main");
+    expect(clean()(git("rev-parse", "HEAD"), [f, m])).toBe(true);
+    fs.writeFileSync(path.join(dir, "x.txt"), "x");
+    git("add", "x.txt");
+    git("commit", "-q", "--amend", "--no-edit");
+    expect(clean()(git("rev-parse", "HEAD"), [f, m])).toBe(false);
+  });
+
+  it("answers false for a conflict", () => {
+    commit("a.txt", "1", "base");
+    git("checkout", "-q", "-b", "feature");
+    const f = commit("a.txt", "feature", "feat: edits a");
+    git("checkout", "-q", "main");
+    const m = commit("a.txt", "main", "main edits a");
+    expect(clean()(f, [f, m])).toBe(false);
+  });
+
+  it("throws on an operational git failure instead of answering false", () => {
+    const { f, m } = fork();
+    const broken = (args) => {
+      if (args[0] === "merge-tree") throw Object.assign(new Error("git down"), { status: 128 });
+      return git(...args);
+    };
+    expect(() => clean(broken)(f, [f, m])).toThrow(/git down/);
+  });
+
+  it("makes the historical callback stop fixOnlySince's range instead of skipping the merge", () => {
+    const { f, m } = fork();
+    git("checkout", "-q", "feature");
+    git("merge", "-q", "--no-ff", "-m", "Merge main", "main");
+    const head = git("rev-parse", "HEAD");
+    const broken = (args) => {
+      if (args[0] === "merge-tree") throw Object.assign(new Error("git down"), { status: 128 });
+      return git(...args);
+    };
+    const since = makeRangeSince({ run: (a) => git(...a), baseMerge: clean(broken), head });
+    expect(() => since(f)).toThrow(/git down/);
   });
 });

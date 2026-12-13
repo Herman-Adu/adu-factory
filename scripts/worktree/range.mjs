@@ -31,3 +31,27 @@ export function makeRangeSince({ run, baseMerge, head, fetchHead = () => {} }) {
     return { commits, files };
   };
 }
+
+/**
+ * Ancestry alone does not prove an update-branch merge is clean: it must also equal what git
+ * produces merging the parents itself, so conflict edits or extra files refuse.
+ * @param {object} io
+ * @param {(args: string[]) => string} io.run  git, trimmed stdout; throws on a non-zero exit (error has `.status`).
+ * @param {() => void} io.fetchHead            makes sure the PR head is present locally.
+ * @returns {(commit: string, parents: string[]) => boolean}
+ *   false for a conflict (merge-tree exits 1) or a merge that differs; any other git failure throws.
+ */
+export function makeCleanMerge({ run, fetchHead }) {
+  return (commit, parents) => {
+    if (parents.length !== 2) return false;
+    fetchHead();
+    let merged;
+    try {
+      merged = run(["merge-tree", "--write-tree", "--no-messages", parents[0], parents[1]]).split("\n")[0];
+    } catch (e) {
+      if (e?.status === 1) return false;
+      throw e;
+    }
+    return merged === run(["rev-parse", `${commit}^{tree}`]);
+  };
+}
