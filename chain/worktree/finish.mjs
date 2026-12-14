@@ -207,10 +207,12 @@ export async function finish(issue, env, { waiver } = {}) {
   const via = verdictTag(reviewed.value);
   step("gate", `${reviewed.value.reason}${via}`);
 
-  // 6. Merge, pinned to the cleared head: GitHub refuses if it moved.
+  // 6. Merge, pinned to the cleared head: GitHub refuses if it moved. The title is read now: the owner may
+  // have corrected a rejected one while the checks ran, and the squash commit must carry the corrected title.
   let mergeSha;
   try {
-    mergeSha = env.merge(pr.number, pr.title, sha);
+    const title = env.api([`repos/{owner}/{repo}/pulls/${pr.number}`]).title;
+    mergeSha = env.merge(pr.number, title, sha);
   } catch (e) {
     throw new Stop(`GitHub refused the merge (${failure(e)})`, `if ${base} moved, ${again} brings the branch up to date and tries again`);
   }
