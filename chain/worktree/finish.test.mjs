@@ -270,6 +270,14 @@ describe("finish: merging and tearing down", () => {
     expect(lines.map((l) => l.split(/\s+/)[1])).toEqual(["checkout", "resolve", "local", "checks", "gate", "merge", "teardown", "sync", "deploy"]);
   });
 
+  it("merges with the title as it is at merge time, not as it was when the PR was read", async () => {
+    const { env, calls, w } = world();
+    // the owner corrects the title while finish waits on the checks
+    env.checks = (sha) => { calls.push(`checks ${sha.slice(0, 1)}`); w.pr = { ...w.pr, title: "fix: corrected" }; return { state: "ok", reason: "passed" }; };
+    await finish("7", env);
+    expect(calls.filter((c) => c.startsWith("merge"))).toEqual(["merge fix: corrected a"]);
+  });
+
   it("a PR that is already ready is not marked ready again", async () => {
     const { env, calls } = world({ pr: { ...PR, draft: false } });
     await finish("7", env);
