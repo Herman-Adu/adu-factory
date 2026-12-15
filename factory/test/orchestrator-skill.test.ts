@@ -16,11 +16,30 @@ const body = text.slice(text.indexOf("\n---\n", 4) + 5);
 const commands = [...body.matchAll(/```bash\n([\s\S]*?)```|`(node [^`]+)`/g)].flatMap((m) => (m[1] ?? m[2] ?? "").split("\n")).map((l) => l.trim()).filter((l) => l.startsWith("node "));
 
 describe("the factory skill", () => {
-  it("is user-invoked and has Bash and Read only: no tool that writes a file", () => {
+  it("is user-invoked, and pre-approves only the spine's scripts and Read: no tool that writes a file", () => {
     assert.match(front, /^name: factory$/m);
     assert.match(front, /^disable-model-invocation: true$/m);
-    assert.match(front, /^allowed-tools: Bash, Read$/m);
+    const tools = /^allowed-tools: (.*)$/m.exec(front)?.[1] ?? "";
+    assert.deepEqual(
+      tools.split(/,\s*/).sort(),
+      ["Bash(node factory/bin/gate.ts:*)", "Bash(node factory/bin/job.ts:*)", "Bash(node factory/bin/worktree.ts:*)", "Read"],
+    );
     assert.doesNotMatch(front, /Write|Edit|NotebookEdit/);
+  });
+
+  it("has no command line in any fenced block but the spine's scripts (and the usage lines)", () => {
+    const fences = [...body.matchAll(/```[a-z]*\n([\s\S]*?)```/g)];
+    assert.ok(fences.length >= 2, `found ${fences.length} fenced blocks`);
+    for (const f of fences) {
+      for (const line of f[1]!.split("\n").map((l) => l.trim()).filter((l) => l !== "")) {
+        assert.match(line, /^(node factory\/bin\/(job|gate|worktree)\.ts\b|\/factory run\b)/, `not a spine command: ${line}`);
+      }
+    }
+  });
+
+  it("names no shell command outside the spine, even in prose", () => {
+    const inline = [...body.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!);
+    for (const c of inline) assert.doesNotMatch(c, /^(cat|rm|mv|cp|tee|echo|sed|awk|touch|head|tail|git|gh|curl|npm|npx|python|bash|sh|printf)\b/, c);
   });
 
   it("documents /factory run and /factory run <n>", () => {
