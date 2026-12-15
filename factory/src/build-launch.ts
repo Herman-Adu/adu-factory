@@ -89,13 +89,16 @@ export function buildPrompt(i: BuildPromptInput): string {
   return `${lines.join("\n")}\n`;
 }
 
-/** Files in the job folder an earlier round left for this one, oldest first. */
+/** Files in the job folder an earlier round left for this one, oldest first: the gate output, then the reviews. */
 export function feedbackFiles(jobDir: string, round: number): string[] {
   if (round < 2 || !fs.existsSync(jobDir)) return [];
   const prefix = `round-${round - 1}-`;
   const files = fs.readdirSync(jobDir).filter((f) => f.startsWith(prefix) && f.endsWith(".md")).sort();
   const prev = fs.readdirSync(jobDir).filter((f) => /^build\.prev-\d+\.md$/.test(f)).sort((a, b) => num(a) - num(b)).slice(-1);
-  return [...prev, ...files].map((f) => path.join(jobDir, f));
+  // The reviews of that round are in its own folder; the diff beside them is not feedback.
+  const reviewDir = path.join(jobDir, `round-${round - 1}`);
+  const reviews = fs.existsSync(reviewDir) ? fs.readdirSync(reviewDir).filter((f) => /^review-.*\.md$/.test(f)).sort().map((f) => path.join(reviewDir, f)) : [];
+  return [...[...prev, ...files].map((f) => path.join(jobDir, f)), ...reviews];
 }
 
 const num = (f: string) => Number(/\d+/.exec(f)?.[0] ?? 0);

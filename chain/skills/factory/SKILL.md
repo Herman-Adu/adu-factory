@@ -58,10 +58,13 @@ same from the job's files.
 | `intake` | `node factory/bin/job.ts intake-run <n>` |
 | `build` | `node factory/bin/job.ts build-run <n>` |
 | `gate` | the gate step, below |
+| `review` | `node factory/bin/job.ts review-run <n>` |
 | `needs-info`, answered | `node factory/bin/job.ts advance <n> intake`, then `intake-run <n>` |
 | `needs-human`, PR merged | `node factory/bin/job.ts reconcile <n>` |
 
-`intake-run` and `build-run` record the verdict and move the job themselves.
+`intake-run`, `build-run` and `review-run` record the verdicts and move the job themselves.
+`review-run` runs every routed reviewer at once and waits for all of them; one it could not
+accept stays missing, and running it again asks only that one.
 After intake a job in `build` goes straight on to `build-run`.
 
 **Gate step.** Make or find the job's worktree, then run the gate in it:
@@ -75,7 +78,7 @@ node factory/bin/gate.ts <n> <that path>
 Exit 0: `node factory/bin/job.ts advance <n> review`. Exit 1:
 `node factory/bin/job.ts advance <n> build`; if that is refused because the
 last round was used, `advance <n> needs-human` instead. A job that reaches a
-stage the repo has no agent for (review, approve) shows as `wait` in the queue:
+stage the repo has no agent for (review without reviewers, approve) shows as `wait` in the queue:
 report it as waiting at that stage and move on.
 
 ## Resuming

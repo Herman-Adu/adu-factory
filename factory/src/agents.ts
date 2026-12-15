@@ -23,7 +23,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { Config } from "./schemas.ts";
+import type { Config, Risk } from "./schemas.ts";
 
 export const ROLES = ["intake", "builder", "reviewer", "approver"] as const;
 export type Role = (typeof ROLES)[number];
@@ -125,22 +125,30 @@ export function loadAgents(dir: string): Agent[] {
     .map((f) => parseAgent(f, fs.readFileSync(path.join(dir, f), "utf8")));
 }
 
-export function modelFor(agent: Agent, config: Config): string {
-  const tier = config.models[agent.role];
+/** The tier an agent runs on. A reviewer's depends on its name, then on the job's risk, then on models.reviewer. */
+export function tierFor(agent: Agent, config: Config, risk?: Risk | null): string {
+  if (agent.role !== "reviewer") return config.models[agent.role];
+  const t = config.reviewerTiers;
+  const byName = t?.byName !== undefined && Object.hasOwn(t.byName, agent.name) ? t.byName[agent.name] : undefined;
+  return byName ?? (risk ? t?.byRisk?.[risk] : undefined) ?? config.models.reviewer;
+}
+
+export function modelFor(agent: Agent, config: Config, risk?: Risk | null): string {
+  const tier = tierFor(agent, config, risk);
   // Own properties only: a tier named "constructor" or "toString" must not resolve to
   // something inherited from Object.prototype and sail through as a "model".
   const table = Object.assign(Object.create(null) as Record<string, unknown>, DEFAULT_TIERS, config.tiers ?? {});
   const alias = Object.hasOwn(table, tier) ? table[tier] : undefined;
   if (typeof alias !== "string" || alias === "") {
-    throw new Error(`${agent.name}: config.models.${agent.role} is "${tier}", which is not a known tier`);
+    throw new Error(`${agent.name}: resolves to tier "${tier}" (config.models.${agent.role}${agent.role === "reviewer" ? " or config.reviewerTiers" : ""}), which is not a known tier`);
   }
   return alias;
 }
 
 /** The object `claude --agents` takes: keyed by agent name. */
-export function cliAgents(agents: Agent[], config: Config): Record<string, { description: string; prompt: string; tools: string[]; model: string }> {
+export function cliAgents(agents: Agent[], config: Config, risk?: Risk | null): Record<string, { description: string; prompt: string; tools: string[]; model: string }> {
   return Object.fromEntries(
-    agents.map((a) => [a.name, { description: a.description, prompt: a.prompt, tools: a.tools, model: modelFor(a, config) }]),
+    agents.map((a) => [a.name, { description: a.description, prompt: a.prompt, tools: a.tools, model: modelFor(a, config, risk) }]),
   );
 }
 

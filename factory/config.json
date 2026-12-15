@@ -14,10 +14,14 @@
     "reviewer": "strong",
     "approver": "strong"
   },
+  "reviewerTiers": {
+    "byRisk": { "low": "standard", "medium": "strong", "high": "strong" },
+    "byName": { "reviewer-security": "strong" }
+  },
   "routing": {
     "always": ["reviewer-spec", "reviewer-standards"],
     "bySurface": {
-      "ui": ["reviewer-ui"],
+      "ui": ["reviewer-ui", "reviewer-ux"],
       "security": ["reviewer-security"],
       "strapi-schema": ["reviewer-schema"]
     },

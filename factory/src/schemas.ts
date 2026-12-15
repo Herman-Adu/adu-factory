@@ -92,6 +92,14 @@ export const ConfigSchema = z.object({
   models: z.object({
     intake: z.string(), builder: z.string(), reviewer: z.string(), approver: z.string(),
   }),
+  /**
+   * Optional: a reviewer's tier by the job's risk, and by the reviewer's name (which wins). A role with neither
+   * falls back to models.reviewer. See docs/reviewers.md.
+   */
+  reviewerTiers: z.object({
+    byRisk: z.partialRecord(Risk, z.string()).optional(),
+    byName: z.record(z.string(), z.string()).optional(),
+  }).optional(),
   /** Optional: tier name to Claude Code model alias, overriding src/agents.ts DEFAULT_TIERS. */
   tiers: z.record(z.string(), z.string()).optional(),
   routing: z.object({
