@@ -50,7 +50,7 @@ export function configVersionProblem(file: string): string | null {
 }
 
 export const jobId = (issue: number) => `issue-${issue}`;
-const jobDir = (root: string, id: string) => path.join(root, "factory/jobs", id);
+export const jobDir = (root: string, id: string) => path.join(root, "factory/jobs", id);
 const jobFile = (root: string, id: string) => path.join(jobDir(root, id), "job.json");
 
 export function readJob(root: string, id: string): Job {

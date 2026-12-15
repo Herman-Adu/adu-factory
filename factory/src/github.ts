@@ -106,6 +106,11 @@ export function closeIssue(repo: string, n: number, cwd?: string): void {
   api(["-X", "PATCH", `repos/${repo}/issues/${n}`, "-f", "state=closed", "-f", "state_reason=completed"], cwd);
 }
 
+/** Closes a pull request without merging it. */
+export function closePr(repo: string, pr: number, cwd?: string): void {
+  api(["-X", "PATCH", `repos/${repo}/pulls/${pr}`, "-f", "state=closed"], cwd);
+}
+
 /** Create-only: there is no edit and no delete here, so a posted comment is never rewritten. */
 export function postComment(repo: string, n: number, body: string, cwd?: string): void {
   api(["-X", "POST", `repos/${repo}/issues/${n}/comments`, "-f", `body=${body}`], cwd);

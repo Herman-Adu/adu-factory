@@ -46,9 +46,40 @@ export function noSlot(holders: Job[], config: Config): string | null {
   return holders.length >= config.concurrency ? `concurrency ${config.concurrency} reached; running: ${holders.map((j) => jobId(j.issue)).join(", ")}` : null;
 }
 
+/** Moves that bring a parked or finished job back to work: each takes a slot like a new job. */
+const TAKES_SLOT = new Set(["needs-info>intake", "needs-human>build", "rejected>intake"]);
+
+/** The refusal for a move that needs a free slot and has none, or null (no slot needed, or one is free). */
+export function slotRefusal(from: Stage, to: Stage, jobs: Job[], roles: ReadonlySet<Role>, config: Config): string | null {
+  return TAKES_SLOT.has(`${from}>${to}`) ? noSlot(slotHolders(jobs, roles), config) : null;
+}
+
 /** What a job has cost so far, from its verdicts. */
 export const costOf = (j: Job): number => j.verdicts.reduce((sum, v) => sum + (v.costUsd ?? 0), 0);
 
+const money = (n: number) => `$${n.toFixed(2)}`;
+
+function duration(ms: number): string {
+  const m = Math.floor(ms / 60_000);
+  if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
+  return m > 0 ? `${m}m` : `${Math.floor(ms / 1000)}s`;
+}
+
+/** One aligned table, a row per job, then a total. Cost is what the factory's agents cost at API prices, not a bill. */
+export function summaryTable(jobs: Job[]): string {
+  if (jobs.length === 0) return "no jobs";
+  const rows = [
+    ["job", "issue", "stage", "round", "PR", "cost", "time"],
+    ...jobs.map((j) => [
+      jobId(j.issue), String(j.issue), j.stage, String(j.round), j.pr === null ? "-" : `#${j.pr}`, money(costOf(j)),
+      duration(Date.parse(j.timings.finishedAt ?? j.timings.updatedAt) - Date.parse(j.timings.startedAt)),
+    ]),
+  ];
+  const width = rows[0]!.map((_, c) => Math.max(...rows.map((r) => (r[c] as string).length)));
+  const lines = rows.map((r) => r.map((cell, c) => cell.padEnd(width[c] as number)).join("  ").trimEnd());
+  const total = jobs.reduce((sum, j) => sum + costOf(j), 0);
+  return [...lines, `total ${money(total)}, API-equivalent cost of the factory's agents only`].join("\n");
+}
 
 /** Why `job create` must refuse, one line each; empty means go. */
 export function createRefusals(issue: IssueFacts, config: Config, jobs: Job[], roles: ReadonlySet<Role>): string[] {
@@ -117,7 +148,7 @@ export function planQueue(input: QueueInput): Row[] {
       else other.push(row("wait", issue.number, job, "waiting for the author"));
     } else if (job.stage === "needs-human") {
       if (job.pr !== null && input.prMerged(job)) reconcile.push(row("resume", issue.number, job, `PR #${job.pr} is merged: reconcile`));
-      else other.push(row("wait", issue.number, job, job.pr === null ? "a person must decide" : `merge PR #${job.pr}, or give feedback (not automated yet)`));
+      else other.push(row("wait", issue.number, job, job.pr === null ? "a person must decide" : `merge PR #${job.pr}, or run job feedback or job reject`));
     } else if (isTerminal(job.stage)) {
       other.push(row("skip", issue.number, job, job.stage));
     } else {
