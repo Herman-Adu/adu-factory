@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "../test-kit.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const STATIONS = ["start-work", "make-pr", "resolve-review-suggestions", "finish-work"];
+const STATIONS = ["start-work", "make-pr", "resolve-review-suggestions", "finish-work", "factory"];
 
 // What a repo that is not adu-dev would trip over: its verify steps, its routes, its hosts,
 // its ports, its repo-specific skills. A station says "the repo's verify steps" instead.

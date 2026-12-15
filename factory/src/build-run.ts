@@ -12,6 +12,7 @@ import { buildArgs, buildPrompt, feedbackFiles, type WorktreeInfo } from "./buil
 import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
 import { agentsJson, lastResult } from "./intake-launch.ts";
 import { launchAgent } from "./launch.ts";
+import { acquireLock } from "./lock.ts";
 import type { Config, Checks, Job } from "./schemas.ts";
 import { recordVerdict, refusal, transition } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
@@ -55,13 +56,9 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
   const jobDir = path.join(root, "factory/jobs", jobId(issue));
   if (!fs.existsSync(jobDir)) return { ok: false, reason: `no job folder ${jobDir}` };
   const lockFile = path.join(jobDir, "build.lock");
-  // One build run per job at a time. Exclusive create: a crash leaves it behind and a human deletes it.
-  try {
-    fs.writeFileSync(lockFile, `${JSON.stringify({ startedAt: now.toISOString(), pid: process.pid })}\n`, { flag: "wx" });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return { ok: false, reason: `another build run holds ${lockFile}; if it crashed, delete that file` };
-    throw e;
-  }
+  // One build run per job at a time. Exclusive create; a crash leaves it behind and the next run takes it over once its owner is gone (src/lock.ts).
+  const held = acquireLock(lockFile, now);
+  if (held !== null) return { ok: false, reason: held };
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "build-run-"));
   try {
     const launched = readJob(root, jobId(issue));

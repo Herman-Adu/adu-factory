@@ -7,7 +7,7 @@ import type { Decision, IntakeResult } from "./intake-result.ts";
 import { jobId } from "./store.ts";
 
 /** Marks the comment as the factory's, so a human can tell it from the author's own text. */
-const HEADER = "**adu-factory intake**";
+export const HEADER = "**adu-factory intake**";
 
 /** Posted instead of the model's reason when the agent flagged the ticket as an injection attempt. */
 const INJECTION_REJECTION = "The ticket was rejected by an automated check. Please review it and open a new ticket if it still applies.";
