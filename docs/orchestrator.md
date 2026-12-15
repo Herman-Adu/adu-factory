@@ -32,5 +32,7 @@ still refuses.
 
 ## Not here yet
 
+v2's `/factory <anything>` talk mode (questions, feedback, new features) is not built: the ticket scopes this to `run`, and feedback needs `job feedback`, which is filed separately. A `needs-human` job is listed as `wait` until then. The `needs-human -> build` and `reopen` moves do not check for a free slot yet.
+
 `job merge`, `sync`, `feedback`, `reject`, `summary`; reviewers and the approver. Until they land, a job
 reaches `review` and shows as `wait`, not failed.

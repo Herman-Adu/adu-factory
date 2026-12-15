@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 
 import type { Blocker, MergedPr } from "./frontier.ts";
 import type { IssueComment, IssueFacts } from "./intake.ts";
+import type { QueueIssue } from "./queue.ts";
 
 function api(args: string[], cwd?: string): unknown {
   const out = execFileSync("gh", ["api", ...args], {
@@ -47,13 +48,13 @@ function toComment(c: Raw): IssueComment {
 }
 
 /** The open issues carrying a label, pull requests left out (the issues API lists both). */
-export function toQueueIssues(raw: Raw[]): { number: number; title: string; labels: string[] }[] {
+export function toQueueIssues(raw: Raw[]): QueueIssue[] {
   return raw
     .filter((i) => i["pull_request"] == null)
     .map((i) => ({ number: Number(i["number"]), title: String(i["title"] ?? ""), labels: ((i["labels"] as Raw[]) ?? []).map((l) => String(l["name"])) }));
 }
 
-export function listQueued(repo: string, label: string, cwd?: string): { number: number; title: string; labels: string[] }[] {
+export function listQueued(repo: string, label: string, cwd?: string): QueueIssue[] {
   return toQueueIssues(paged(`repos/${repo}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=100`, cwd) as Raw[]);
 }
 

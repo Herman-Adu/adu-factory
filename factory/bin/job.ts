@@ -33,7 +33,7 @@ import { checkIntake, surfaceOf } from "../src/intake.ts";
 import { postIntakeComment } from "../src/intake-comment.ts";
 import { postRecordedIntake, runIntake } from "../src/intake-run.ts";
 import { recordIntake } from "../src/intake-result.ts";
-import { createRefusals, formatRow, hasReply, jobName, planQueue, slotHolders } from "../src/queue.ts";
+import { costOf, createRefusals, formatRow, hasReply, noSlot, planQueue, slotHolders } from "../src/queue.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
 import { loadAgents } from "../src/agents.ts";
@@ -57,8 +57,6 @@ function makeWorktree(root: string, issue: number): WorktreeInfo {
 
 /** The roles this repo has an agent for, from factory/agents. */
 const agentRoles = (root: string) => new Set(loadAgents(path.join(root, "factory/agents")).map((a) => a.role));
-
-const costOf = (j: { verdicts: { costUsd?: number | undefined }[] }) => j.verdicts.reduce((sum, v) => sum + (v.costUsd ?? 0), 0);
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(`--${name}`);
@@ -274,10 +272,8 @@ function main(argv: string[]): number {
       }
       // A job coming back to work takes a slot like a new one: concurrency is a rule of the spine, not of the skill.
       if (job.stage === "needs-info" && to === "intake") {
-        const holders = slotHolders(listJobs(root), agentRoles(root));
-        if (holders.length >= config.concurrency) {
-          throw new IllegalMove(job.stage, to, `concurrency ${config.concurrency} reached; running: ${holders.map((h) => jobName(h.issue)).join(", ")}`);
-        }
+        const full = noSlot(slotHolders(listJobs(root), agentRoles(root)), config);
+        if (full !== null) throw new IllegalMove(job.stage, to, full);
       }
       job = transition(job, to, config, flag(args, "by") ?? "orchestrator", now, facts);
       writeJob(root, job);

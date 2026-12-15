@@ -129,6 +129,10 @@ describe("hasReply", () => {
   const waiting = job(1, "needs-info", { history: [{ stage: "queued", at: "2026-12-01T00:00:00.000Z", by: "t" }, { stage: "needs-info", at: "2026-12-01T01:00:00.000Z", by: "intake" }] });
   const c = (createdAt: string, body: string, userType = "User") => ({ author: "a", association: "NONE", userType, body, createdAt });
 
+  it("compares instants: a reply in the same second as the move, with no milliseconds, is later", () => {
+    assert.equal(hasReply(waiting, [c("2026-12-01T01:00:00Z", "hi")]), false);
+    assert.equal(hasReply(waiting, [c("2026-12-01T01:00:01Z", "hi")]), true);
+  });
   it("is not fooled by the factory's own question, posted just after the move", () => {
     assert.equal(hasReply(waiting, [c("2026-12-01T01:00:05Z", "**adu-factory intake**: this ticket needs more information")]), false);
   });

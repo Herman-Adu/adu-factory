@@ -41,6 +41,14 @@ const isRunningStage = (s: Stage) => !isTerminal(s) && !PARKED.includes(s);
 export const slotHolders = (jobs: Job[], roles: ReadonlySet<Role>): Job[] =>
   jobs.filter((j) => isRunningStage(j.stage) && blockedReason(j, roles) === null);
 
+/** The refusal for a full house, shared by `job create` and the needs-info move. Null when a slot is free. */
+export function noSlot(holders: Job[], config: Config): string | null {
+  return holders.length >= config.concurrency ? `concurrency ${config.concurrency} reached; running: ${holders.map((j) => jobName(j.issue)).join(", ")}` : null;
+}
+
+/** What a job has cost so far, from its verdicts. */
+export const costOf = (j: Job): number => j.verdicts.reduce((sum, v) => sum + (v.costUsd ?? 0), 0);
+
 export const jobName = (issue: number) => `issue-${issue}`;
 
 /** Why `job create` must refuse, one line each; empty means go. */
@@ -54,10 +62,8 @@ export function createRefusals(issue: IssueFacts, config: Config, jobs: Job[], r
   if (surface === null || !config.surfaces.includes(surface)) {
     out.push(`needs exactly one valid surface:* label (one of ${config.surfaces.join(", ")}), found ${surfaces.length === 0 ? "none" : surfaces.join(", ")}`);
   }
-  const holders = slotHolders(jobs, roles);
-  if (holders.length >= config.concurrency) {
-    out.push(`concurrency ${config.concurrency} reached; running: ${holders.map((j) => jobName(j.issue)).join(", ")}`);
-  }
+  const full = noSlot(slotHolders(jobs, roles), config);
+  if (full !== null) out.push(full);
   return out;
 }
 
@@ -68,7 +74,8 @@ export function createRefusals(issue: IssueFacts, config: Config, jobs: Job[], r
 export function hasReply(job: Job, comments: IssueComment[]): boolean {
   const since = [...job.history].reverse().find((h) => h.stage === "needs-info")?.at;
   if (since === undefined) return false;
-  return comments.some((c) => c.createdAt > since && c.userType !== "Bot" && !c.body.startsWith(HEADER));
+  const after = Date.parse(since); // GitHub's timestamps have no milliseconds, ours do: compare instants, not strings
+  return comments.some((c) => Date.parse(c.createdAt) > after && c.userType !== "Bot" && !c.body.startsWith(HEADER));
 }
 
 export interface QueueIssue {
@@ -111,7 +118,7 @@ export function planQueue(input: QueueInput): Row[] {
       else other.push(row("wait", issue.number, job, "waiting for the author"));
     } else if (job.stage === "needs-human") {
       if (job.pr !== null && input.prMerged(job)) reconcile.push(row("resume", issue.number, job, `PR #${job.pr} is merged: reconcile`));
-      else other.push(row("wait", issue.number, job, job.pr === null ? "a person must decide" : `merge PR #${job.pr}, or comment to send it back to build`));
+      else other.push(row("wait", issue.number, job, job.pr === null ? "a person must decide" : `merge PR #${job.pr}, or give feedback (not automated yet)`));
     } else if (job.stage === "rejected" || job.stage === "merged") {
       other.push(row("skip", issue.number, job, job.stage));
     } else {
@@ -137,7 +144,7 @@ export function planQueue(input: QueueInput): Row[] {
   const exclusive = new Set(holders.filter((j) => config.exclusiveSurfaces.includes(j.surface)).map((j) => j.surface));
   used = Math.min(holders.length, config.concurrency);
   for (const c of candidates) {
-    if (c.surface !== null && exclusive.has(c.surface) && config.exclusiveSurfaces.includes(c.surface)) {
+    if (c.surface !== null && exclusive.has(c.surface)) {
       rows.push({ ...c.row, action: "hold", note: `surface ${c.surface} is exclusive and already running` });
     } else if (used >= config.concurrency) {
       rows.push({ ...c.row, action: "hold", note: `concurrency ${config.concurrency} reached` });
