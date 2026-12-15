@@ -2,7 +2,10 @@
 //
 // Runs the MAIN checkout's checks.json inside the job's worktree and records
 // the result on the job. Exit 0 pass, 1 fail, 2 usage.
-import { runGate } from "../src/gate.ts";
+import fs from "node:fs";
+import path from "node:path";
+
+import { gateReport, runGate } from "../src/gate.ts";
 import { recordGate } from "../src/stages.ts";
 import { jobId, loadChecks, loadConfig, loadWorktreeConfig, mainRoot, readJob, writeJob } from "../src/store.ts";
 
@@ -26,6 +29,8 @@ if (!/^[0-9]+$/.test(issueArg ?? "") || !worktree || (phase !== "pre-review" && 
       phase,
     });
     writeJob(root, recordGate(job, result, new Date()));
+    // job.gate is cleared when the job goes back to build, so the next round reads the failure from here.
+    fs.writeFileSync(path.join(root, "factory/jobs", jobId(job.issue), `round-${job.round}-gate.md`), gateReport(result));
     for (const r of result.results) console.log(`${r.exitCode === 0 ? "pass" : "FAIL"}  ${r.name}${r.timedOut ? " (timed out)" : ""}`);
     for (const v of result.protectedViolations) console.log(`FAIL  protected path touched: ${v}`);
     console.log(result.passed ? "gate: passed" : "gate: failed");

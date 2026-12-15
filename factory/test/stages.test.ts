@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import type { BuildFacts } from "../src/build.ts";
 import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
 import { IllegalMove, isTerminal, recordGate, recordVerdict, reopen, transition, verdictOf } from "../src/stages.ts";
 import { newJob } from "../src/store.ts";
@@ -10,7 +11,15 @@ import fs from "node:fs";
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
 const t0 = new Date("2026-11-30T10:00:00Z");
 
-const go = (job: Job, to: Parameters<typeof transition>[1]) => transition(job, to, config, "test", t0);
+const readyFacts: BuildFacts = {
+  report: { ok: true, status: "READY", summary: ["a", "b", "c"] },
+  pushed: true, pr: { number: 5, draft: true, closes: true }, treeClean: true,
+};
+/** A build -> gate move is what a READY builder earns; every other move goes straight through. */
+const go = (job: Job, to: Parameters<typeof transition>[1]) =>
+  job.stage === "build" && to === "gate"
+    ? transition(recordVerdict(job, "builder", "PROCEED", t0), to, config, "test", t0, { build: readyFacts })
+    : transition(job, to, config, "test", t0);
 const gate = (job: Job, over: Partial<GateResult> = {}): Job =>
   recordGate(job, {
     round: job.round, phase: "pre-review", passed: true, at: t0.toISOString(), protectedViolations: [], results: [], ...over,

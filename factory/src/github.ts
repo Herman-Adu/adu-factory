@@ -78,6 +78,14 @@ export function getMergedPrs(repo: string, base: string, cwd?: string): MergedPr
     .map((p) => ({ number: Number(p["number"]), headRef: String((p["head"] as Raw)["ref"]) }));
 }
 
+/** The open PR whose head is `owner:branch`, or null. The body is what its `Closes #n` line is read from. */
+export function findOpenPr(repo: string, branch: string, cwd?: string): { number: number; draft: boolean; body: string } | null {
+  const owner = repo.split("/")[0] as string;
+  const prs = api([`repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`], cwd) as Raw[] | null;
+  const pr = prs?.[0];
+  return pr ? { number: Number(pr["number"]), draft: pr["draft"] === true, body: String(pr["body"] ?? "") } : null;
+}
+
 export function isPrMerged(repo: string, pr: number, cwd?: string): boolean {
   return (api([`repos/${repo}/pulls/${pr}`], cwd) as Raw)["merged"] === true;
 }

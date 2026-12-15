@@ -18,11 +18,11 @@ import { jobId, readJob, writeJob } from "./store.ts";
 export const RAW_RESULT_FILE = "intake-raw.json";
 
 /** Writes the raw result to the first unused attempt file; never overwrites one. */
-function saveRawResult(dir: string, run: unknown): string {
+export function saveRawResult(dir: string, run: unknown, prefix = "intake"): string {
   const text = `${JSON.stringify(run, null, 2)}
 `;
   for (let n = 1; ; n++) {
-    const file = path.join(dir, n === 1 ? RAW_RESULT_FILE : `intake-raw-${n}.json`);
+    const file = path.join(dir, n === 1 ? `${prefix}-raw.json` : `${prefix}-raw-${n}.json`);
     try {
       fs.writeFileSync(file, text, { flag: "wx" });
       return file;
