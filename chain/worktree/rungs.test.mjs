@@ -61,8 +61,8 @@ describe("renderRungs", () => {
 
   it("has no verify rung: finish-work follows resolve, unticked until the merge", () => {
     const out = lines(resolvedState);
-    expect(out.length).toBe(7);
     expect(out[6]).toBe(FINISH);
+    expect(out).toContain("    cd C:\\repo\\adu-dev; node scripts/worktree.mjs finish 84");
   });
 
   it("merged and torn down: the whole block is ticked, with the path the worktree had", () => {
@@ -103,7 +103,7 @@ describe("renderRungs in local review mode", () => {
     const out = renderRungs(local);
     expect(out).not.toContain("resolve-review-suggestions");
     expect(out).toContain("← next: finish-work");
-    expect(out.split("\n").length).toBe(6);
+    expect(out.split("\n").length).toBe(7);
   });
 
   it("before a PR exists, next is make-pr and resolve is still absent", () => {
@@ -114,5 +114,26 @@ describe("renderRungs in local review mode", () => {
 
   it("copilot mode keeps the rung", () => {
     expect(renderRungs({ ...local, review: "copilot" })).toContain("resolve-review-suggestions #90");
+  });
+});
+
+describe("renderRungs finish commands", () => {
+  const SHA = "c1aee3d39b0deac30ee587e588b15dd1e114f171";
+  const open = { ...base, commitsAhead: 1, pr: 90, threads: { open: 0, resolved: 0 }, headSha: SHA };
+
+  it("copilot mode prints the waiver form with the live head sha", () => {
+    const out = lines(open);
+    expect(out).toContain(`    node scripts/worktree.mjs finish 84 --waive-review "<reason>" --head ${SHA}`);
+  });
+
+  it("local mode prints only the plain command", () => {
+    const out = renderRungs({ ...open, review: "local" });
+    expect(out).toContain("finish 84");
+    expect(out).not.toContain("--waive-review");
+  });
+
+  it("no waiver without a full head sha, and none once finished", () => {
+    expect(renderRungs({ ...open, headSha: null })).not.toContain("--waive-review");
+    expect(renderRungs({ ...open, merged: true, tornDown: true })).not.toContain("node scripts");
   });
 });

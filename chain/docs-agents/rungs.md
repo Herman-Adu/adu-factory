@@ -37,8 +37,13 @@ The flow (`copilot` mode; in `local` mode `make-pr` ends with `← next: finish-
 - **Numbers**: `start-work`, `implement` and `finish-work` take the ISSUE number;
   `resolve-review-suggestions` takes the PR number.
 - **Paths** are real: the worktree and the canonical root come from git, never a
-  bare skill name, a `cd`, or a branch switch.
-- Leading slashes are omitted on purpose: it is a format, not a command to run.
+  bare skill name or a branch switch.
+- Leading slashes are omitted on purpose: the station lines are a format, not
+  commands to run. The one exception is the indented command under an unticked
+  `finish-work`, which is meant to be pasted into a terminal: `cd <root>; node scripts/worktree.mjs finish <issue>`.
+  In `copilot` mode, while the PR is open and its head sha is known, a second
+  line shows the waiver form with the live 40-char head sha. Edit the `<reason>`
+  placeholder before running it; `local` mode prints no waiver line.
 - **After `finish-work`**: offer the next issue and give its `start-work #<m>`
   rung, then end with the block for the issue just finished.
 - `implement` is vendored and cannot carry this itself; the `CLAUDE.md` line

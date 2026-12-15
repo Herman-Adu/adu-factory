@@ -445,6 +445,7 @@ function rungsText(issue) {
     if (pr) {
       state.pr = pr.number;
       state.merged = Boolean(pr.merged_at);
+      state.headSha = pr.head.sha;
       if (!tree) {
         state.worktree = worktreeDir(root, pr.head.ref); // where it was, so the block reads as it did
         state.tornDown = !fs.existsSync(state.worktree); // unregistered is not deleted: cleanup can fail between the two
