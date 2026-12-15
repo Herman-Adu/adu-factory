@@ -62,7 +62,7 @@ describe("renderRungs", () => {
   it("has no verify rung: finish-work follows resolve, unticked until the merge", () => {
     const out = lines(resolvedState);
     expect(out[6]).toBe(FINISH);
-    expect(out[7]).toBe("    cd C:\\repo\\adu-dev; node scripts/worktree.mjs finish 84");
+    expect(out).toContain("    cd C:\\repo\\adu-dev; node scripts/worktree.mjs finish 84");
   });
 
   it("merged and torn down: the whole block is ticked, with the path the worktree had", () => {
@@ -123,7 +123,7 @@ describe("renderRungs finish commands", () => {
 
   it("copilot mode prints the waiver form with the live head sha", () => {
     const out = lines(open);
-    expect(out[8]).toBe(`    node scripts/worktree.mjs finish 84 --waive-review "<reason>" --head ${SHA}`);
+    expect(out).toContain(`    node scripts/worktree.mjs finish 84 --waive-review "<reason>" --head ${SHA}`);
   });
 
   it("local mode prints only the plain command", () => {

@@ -20,6 +20,18 @@
 const threadNote = (open, resolved) => (open > 0 ? `(blocked: ${open} unresolved review thread${open === 1 ? "" : "s"})` : resolved === 0 ? "(no threads)" : `(${resolved} resolved)`);
 
 /** @param {RungState} s */
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+/** What the owner pastes for finish-work: the plain command, and in copilot mode the waiver form with the live head sha. */
+function finishCommands(s, hasPr) {
+  const root = /\s/.test(s.root) ? `"${s.root}"` : s.root;
+  const cmds = [`cd ${root}; node scripts/worktree.mjs finish ${s.issue}`];
+  if (s.review !== "local" && hasPr && !s.merged && FULL_SHA.test(s.headSha ?? "")) {
+    cmds.push(`node scripts/worktree.mjs finish ${s.issue} --waive-review "<reason>" --head ${s.headSha}`);
+  }
+  return cmds;
+}
+
 export function renderRungs(s) {
   const wt = s.worktree ?? "<worktree path>";
   const hasPr = s.pr !== null && s.pr !== undefined;
@@ -58,15 +70,10 @@ export function renderRungs(s) {
     {
       name: "finish-work",
       done: s.tornDown,
+      cmds: finishCommands(s, hasPr),
       text: `finish-work #${s.issue} — Run from the canonical root ${s.root}, waits for Verify, merges, and tears down the worktree`,
     },
   ];
-  // The owner pastes these: the finish command, and in copilot mode the waiver form with the live head sha.
-  const finishCmds = [`cd ${/\s/.test(s.root) ? `"${s.root}"` : s.root}; node scripts/worktree.mjs finish ${s.issue}`];
-  if (s.review !== "local" && hasPr && !s.merged && /^[0-9a-f]{40}$/.test(s.headSha ?? "")) {
-    finishCmds.push(`node scripts/worktree.mjs finish ${s.issue} --waive-review "<reason>" --head ${s.headSha}`);
-  }
-  rungs[rungs.length - 1].cmds = finishCmds;
   const next = rungs.find((r) => !r.done)?.name ?? "none";
 
   const lines = rungs.map((r) => {
