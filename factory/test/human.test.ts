@@ -7,17 +7,19 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import type { Role } from "../src/agents.ts";
 import { feedback, rejectJob, REJECTION_FILE } from "../src/human.ts";
 import { slotRefusal, summaryTable } from "../src/queue.ts";
 import { IllegalMove } from "../src/stages.ts";
 import { ConfigSchema, type Job } from "../src/schemas.ts";
-import { createJob, newJob, readJob, writeJob } from "../src/store.ts";
+import { createJob, jobDir as storeJobDir, jobId, newJob, readJob, writeJob } from "../src/store.ts";
 
 const configPath = path.resolve(import.meta.dirname, "../config.json");
 const bin = path.resolve(import.meta.dirname, "../bin/job.ts");
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(configPath, "utf8")));
 const now = new Date("2026-12-14T10:00:00Z");
-const roles = new Set<never>();
+const roles: ReadonlySet<Role> = new Set<Role>();
+const jobDir = (root: string, n: number) => storeJobDir(root, jobId(n));
 
 function sandbox(concurrency = config.concurrency) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-human-"));
@@ -28,7 +30,6 @@ function sandbox(concurrency = config.concurrency) {
 const at = (root: string, issue: number, stage: Job["stage"], over: Partial<Job> = {}) => {
   createJob(root, { ...newJob(issue, "contract", now, "test"), stage, ...over });
 };
-const jobDir = (root: string, n: number) => path.join(root, "factory/jobs", `issue-${n}`);
 const cli = (root: string, args: string[], input = "") =>
   spawnSync(process.execPath, [bin, ...args], { env: { ...process.env, FACTORY_ROOT: root }, encoding: "utf8", input });
 
