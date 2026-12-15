@@ -12,6 +12,7 @@
  * @property {{ open: number, resolved: number }|null} threads  Review threads, null when no PR.
  * @property {boolean} reviewed      A submitted review exists on the PR; no review yet means resolve is still waiting.
  * @property {"copilot"|"local"} [review]  The repo's review mode; `local` has no resolve rung. Default copilot.
+ * @property {string|null} [headSha]  Full 40-char head sha of the PR, null when unknown; fills the waiver command.
  * @property {boolean} merged        The PR is merged, which settles every rung before finish-work.
  * @property {boolean} tornDown      The PR is merged and its worktree is gone.
  */
@@ -60,12 +61,19 @@ export function renderRungs(s) {
       text: `finish-work #${s.issue} — Run from the canonical root ${s.root}, waits for Verify, merges, and tears down the worktree`,
     },
   ];
+  // The owner pastes these: the finish command, and in copilot mode the waiver form with the live head sha.
+  const finishCmds = [`cd ${/\s/.test(s.root) ? `"${s.root}"` : s.root}; node scripts/worktree.mjs finish ${s.issue}`];
+  if (s.review !== "local" && hasPr && !s.merged && /^[0-9a-f]{40}$/.test(s.headSha ?? "")) {
+    finishCmds.push(`node scripts/worktree.mjs finish ${s.issue} --waive-review "<reason>" --head ${s.headSha}`);
+  }
+  rungs[rungs.length - 1].cmds = finishCmds;
   const next = rungs.find((r) => !r.done)?.name ?? "none";
 
   const lines = rungs.map((r) => {
     const mark = r.done ? "  ✔" : "";
     const note = r.note ? `  ${r.note}` : "";
-    return `${r.text}${mark}${note}`;
+    const cmds = r.cmds && !r.done ? r.cmds.map((c) => `\n    ${c}`).join("") : "";
+    return `${r.text}${mark}${note}${cmds}`;
   });
 
   return [`Rungs for Issue ${s.issue}   ← next: ${next}`, "", ...lines].join("\n");
