@@ -128,6 +128,17 @@ describe("the board model", () => {
     assert.match(problems[2]!.message, /issue/);
   });
 
+  it("shows routed reviewers as pending while the gate runs, and a banner for an unreadable job.json", () => {
+    const root = sandbox();
+    save(root, job(1, { stage: "gate", risk: "low" }));
+    fs.mkdirSync(path.join(folder(root, 2), "job.json"), { recursive: true }); // a directory where the file should be
+    const { jobs, problems } = readBoard(root, config, null);
+    const r = jobs[0]!.rounds[0]!;
+    assert.equal(r.gate.state, "pending");
+    assert.deepEqual(r.reviewers.map((c) => c.state), ["pending", "pending"]);
+    assert.match(problems[0]!.message, /cannot be read/);
+  });
+
   it("lifts older job versions through the spine", () => {
     const root = sandbox();
     put(root, 6, "job.json", JSON.stringify({ ...job(6), schemaVersion: 3 }));

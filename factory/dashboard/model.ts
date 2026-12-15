@@ -81,8 +81,10 @@ function roundsOf(job: Job, config: Config | null): RoundView[] {
     else if (reviewerVerdicts.length) gate = "PASS";
     else gate = n < job.round ? "FAIL" : "pending";
 
+    // Routed reviewers show once the gate has passed, and as pending while the gate is still
+    // running; a failed gate means nobody reviews that round.
     const reviewers: Chip[] = [];
-    if (gate === "PASS") {
+    if (gate === "PASS" || (gate === "pending" && n === job.round)) {
       const names = [...new Set([...routed, ...reviewerVerdicts.map((v) => v.agent)])];
       for (const agent of names) {
         const mine = reviewerVerdicts.filter((v) => v.agent === agent).at(-1);
@@ -151,7 +153,11 @@ export function readBoard(root: string, config: Config | null, repo: string | nu
     let text: string;
     try {
       text = fs.readFileSync(path.join(folder, "job.json"), "utf8");
-    } catch { continue; } // a folder with no job.json yet is a job being created
+    } catch (e) {
+      // No job.json yet is a job being created; any other failure is worth a banner.
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") problems.push({ file, message: `cannot be read (${(e as Error).message})` });
+      continue;
+    }
     let raw: unknown;
     try {
       raw = JSON.parse(text);
