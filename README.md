@@ -10,6 +10,7 @@ Design: `docs/factory/DESIGN.md` in `Herman-Adu/adu-dev`. This repo is the templ
 factory/
   src/        schemas (Zod, versioned), stage machine, store, frontier, intake, gate, router, stubs
   bin/        job, gate, worktree, check-conventions, install   (run with `node factory/bin/<name>.ts`)
+  dashboard/  the live, read-only job board: server (server-sent events), model, markdown, page.html
   test/       node:test, no framework
   config.json checks.json worktree.json     per-project; install never overwrites them (config.json is schemaVersion 2)
 chain/
@@ -103,7 +104,10 @@ node factory/bin/job.ts advance <issue> <stage>
 node factory/bin/job.ts resume <issue>
 node factory/bin/job.ts reopen <issue> --reason "<text>" --by <name>
 node factory/bin/install.ts <target-repo>
+node factory/bin/dashboard.ts [--port 4317]   # live read-only board of factory/jobs; prints its URL
 ```
+
+The dashboard watches `factory/jobs/*` and pushes every change to the open page (server-sent events, no polling). It reads jobs through the spine's schemas, never writes a job file and never calls `bin/job`; a file that fails its schema shows as a banner while the other jobs still render. Try it: `node factory/bin/job.ts init <n> <surface>`, start the dashboard, open the URL, then `job advance` from another terminal. Binds `127.0.0.1` only. A card's title comes from `issue.md` in the job folder when one exists, else `Issue #n`.
 
 `FACTORY_CRASH_AFTER=<stage>` kills `bin/job` the moment a job is persisted in that stage. It exists to prove resume-from-files.
 

@@ -1,6 +1,6 @@
 // bin/install <target-repo>: copy the spine into a project and pin the template SHA.
 //
-// Always refreshed: factory/src, factory/bin, and the work chain (scripts/, the station skills and Matt's pinned set in .claude/skills,
+// Always refreshed: factory/src, factory/bin, factory/dashboard, and the work chain (scripts/, the station skills and Matt's pinned set in .claude/skills,
 // the Stop hook in .claude/settings.json), each chain file hashed in the lock.
 // Never overwritten if present: factory/config.json, checks.json, worktree.json,
 // .github/workflows/conventions.yml (a project often has its own; the template's is
@@ -69,7 +69,7 @@ const sha = git(template, "rev-parse", "HEAD");
 const configProblem = configVersionProblem(path.join(target, "factory/config.json"));
 if (configProblem !== null) fail(configProblem);
 
-const refreshed = ["factory/src", "factory/bin"];
+const refreshed = ["factory/src", "factory/bin", "factory/dashboard"];
 const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/worktree.json", CONVENTIONS];
 
 // Everything copied must be real files in the pinned commit: a symlink would be copied
