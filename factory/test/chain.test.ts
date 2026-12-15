@@ -167,8 +167,8 @@ describe("repoOfRemote", () => {
 describe("what install copies is self-contained", () => {
   // install copies factory/src and factory/bin into a target and nothing from chain/, so a
   // relative import that leaves factory/ is unresolved there.
-  it("no file under factory/src or factory/bin imports from outside factory/", () => {
-    for (const dir of ["factory/src", "factory/bin"]) {
+  it("no file under factory/src, factory/bin or factory/dashboard imports from outside factory/", () => {
+    for (const dir of ["factory/src", "factory/bin", "factory/dashboard"]) {
       for (const name of fs.readdirSync(path.join(template, dir))) {
         const file = path.join(template, dir, name);
         for (const m of read(file).matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']*)["']/g)) {

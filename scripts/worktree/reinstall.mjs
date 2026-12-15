@@ -16,7 +16,7 @@ const LOCK = "factory.lock.json";
 /** Changed by every re-install or hand-off, never compared with the template. */
 const IGNORED = new Set([LOCK, "docs/STATE.md"]);
 /** Refreshed wholesale by install, byte for byte. */
-const COPIED_DIRS = ["factory/src", "factory/bin", "factory/agents"];
+const COPIED_DIRS = ["factory/src", "factory/bin", "factory/dashboard", "factory/agents"];
 
 const lf = (s) => s.replace(/\r\n/g, "\n");
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
