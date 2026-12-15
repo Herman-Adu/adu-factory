@@ -46,3 +46,25 @@ it, including after its code-review fixes.
 - CI exposes the check names `finish-work` waits for: job `verify` (ci.yml)
   and job `conventions` (conventions.yml). `factory/test/chain.test.ts` fails
   if either is renamed or if the branch rule drifts from the stations'.
+
+## The v2 baseline
+
+The factory is built on the zazencodes v2 software factory
+(`zazencodes/zazencodes-season-3`, `src/software-factory-claude-code-v2`), then
+made better. Keep a local checkout of it and read the matching file before you
+build or change any piece (dashboard, builder, orchestrator, reviewers,
+approver).
+
+- **Match, then beat.** List what the v2 piece does before writing ours. Ours
+  does all of it, then more. A v2 behaviour we drop is a regression: say so in
+  the PR and justify it.
+- **v2 decides first.** When a design question comes up, answer it from v2
+  before asking the owner. Ask only when v2 is silent or the choice is the
+  owner's (cost, licence, scope). Never ask a question whose answer moves us
+  away from the base.
+- **Keep what we already do better:** schema-versioned `job.json`, the intake
+  suite, local review mode, the worktree chain.
+- **Licence.** v2 is GPLv3 and this repo is public. Use its design and
+  structure; copy no file and no prompt text. Verbatim reuse needs their
+  commercial licence.
+- The Hermes factory in the same repo is a separate track, not a replacement.
