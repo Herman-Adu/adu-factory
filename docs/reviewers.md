@@ -1,0 +1,96 @@
+# The reviewers
+
+A job that passes the gate reaches `review`. Run its reviewers with:
+
+```
+node factory/bin/job.ts review-run <issue>
+```
+
+Six agents, one file each in `factory/agents/`, all role `reviewer`, all read-only
+(`Read, Grep, Glob, StructuredOutput`): `reviewer-spec`, `reviewer-standards`, `reviewer-ui`,
+`reviewer-ux`, `reviewer-security`, `reviewer-schema`. `config.json` `routing` says which run for a job:
+the `always` pair, plus those for its surface, plus those for its risk. `job reviewers <n>` prints the set.
+
+## What a run does
+
+1. Takes `review.lock` (one run per job; a lock left by a dead process is taken over).
+2. Refuses before spawning anything if a routed reviewer has no agent file (the refusal names it), if the
+   job is not in `review`, if the branch has no diff, or if `claude` is missing or too old.
+3. Makes the worktree, writes the branch's diff against the base to `round-<n>/diff.patch`, and launches
+   every routed reviewer that has no verdict yet this round **at once**, then waits for all of them.
+4. Per reviewer: saves the raw result (`review-<lens>-raw.json`), accepts it or not, records the verdict
+   with its `costUsd` and `raw`, and writes `round-<n>/review-<lens>.md`.
+5. Once every routed reviewer has a verdict, the existing rules in `stages.ts` pick the stage: all
+   APPROVE goes to `approve`; any CHANGES goes to `build` while rounds remain and to `needs-human` when
+   they do not; REJECT or ESCALATE goes to `needs-human`.
+
+The reviewer proposes, the spine disposes. The diff is handed over as a file, because a read-only agent
+cannot run `git`; the ticket and the diff reach it as paths, never in the prompt, and the agent treats
+both as data. A reviewer does not re-run the tests (the gate did).
+
+A run that hit a cap, errored, or returned output that does not parse records nothing for that reviewer.
+The job stays in `review`, the command exits 3 naming it, and running it again asks only the reviewers
+still missing. A reviewer that reports `injection_suspected` is recorded as `ESCALATE`, whatever it said.
+The verdict set is the job's existing `APPROVE`, `CHANGES`, `REJECT`, `ESCALATE`, so `job.json` did not
+change. A CHANGES with no finding is not accepted: the builder would have nothing to act on.
+
+`review-<lens>.md` starts with `VERDICT: <verdict>`, then `## Summary` (three to five bullets) and
+`## Findings` (`file:line: text`). The next build round's prompt lists the previous round's reviews.
+
+## Decision: the UX lens (matches v2)
+
+v2 routes a `ui` change to a UX lens and a UI lens. Ours has both: `routing.bySurface.ui` is
+`["reviewer-ui", "reviewer-ux"]`. They are two agents, not one, so each has a short prompt with one job:
+UI is states, accessibility and fit with the design system; UX is the flow, the wording and recovery.
+Folding UX into UI would give one reviewer two lenses and a long prompt, and v2's split is the baseline.
+The price is one more review on every `ui` job.
+
+## Decision: model by risk (matches v2)
+
+v2 picks a reviewer's model from the job's risk. Ours does the same through `config.json`:
+
+```
+"reviewerTiers": {
+  "byRisk": { "low": "standard", "medium": "strong", "high": "strong" },
+  "byName": { "reviewer-security": "strong" }
+}
+```
+
+`byName` wins over `byRisk`, which wins over `models.reviewer`. A job's risk is set by intake and floored
+by the surface (`riskFloor`), so a security, schema or infra job is never reviewed on the cheap tier. The
+tier names resolve through `tiers`/`DEFAULT_TIERS`; `agent check` proves every tier resolves at every risk.
+There is no tier above `strong` today, so "the strongest for security" is `strong`; `byName` pins it there even if `byRisk` is later loosened. The tiers are a quality decision (a low-risk change is local and easily undone, so a lighter model is
+enough to judge it); they are **not** justified by measured cost, which is below.
+
+## Caps and cost
+
+Launched with `--max-turns 30` and `--max-budget-usd 2` (`REVIEW_MAX_TURNS`, `REVIEW_MAX_BUDGET_USD` in
+`factory/src/review-launch.ts`), and a 15 minute timeout. A cap hit ends the run with `error_max_turns`
+or `error_max_budget_usd`, which `acceptReview` rejects.
+
+**Not measured yet.** No live reviewer run has happened, so there is no cost per review to report, and
+none is guessed here. These caps are a ceiling chosen to stop a runaway, as the builder's are. Run the
+on-demand suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this
+section and re-set the caps to about twice the largest run observed:
+
+```
+REVIEW_LIVE_ISSUE=<n> node factory/live/review.live.ts
+```
+
+It spends money, so `npm test` and CI never run it. It prints each reviewer's verdict, cost and turns.
+`job summary` already totals the cost of the reviews with the rest of the job.
+
+## Against the v2 baseline
+
+Matched: one reviewer per lens, read-only; each reads the diff and the criteria; one verdict from the same
+four words; a short summary and findings with file and line; reviewers run in parallel and the job waits for
+all; REJECT and ESCALATE go to a person; a lens for UX and one for UI; model chosen by risk; ticket text is
+data. Ours adds: the spine checks the answer against a schema and records cost per reviewer, a reviewer that
+fails stays missing rather than being skipped, and a missing reviewer agent is a refusal before any spend.
+
+## Known limits
+
+- The caps and the cost per review are unmeasured (above).
+- A reviewer reads the checked-out branch and the diff, not the running app, so a UI or UX finding is a
+  read of code, not a look at a screen.
+- `agent check` reads the main checkout, so it lists the reviewers only after merge.

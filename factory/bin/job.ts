@@ -11,6 +11,7 @@
 //   node factory/bin/job.ts intake-post <issue>     post again the comment for the recorded verdict (no agent, no stage change)
 //   node factory/bin/job.ts intake-run <issue>      launch the intake agent, record its verdict, move the job, comment
 //   node factory/bin/job.ts build-run <issue>       make the worktree, launch the builder, record its verdict and cost, move the job
+//   node factory/bin/job.ts review-run <issue>      run every routed reviewer in parallel, record each verdict and cost, move the job
 //   node factory/bin/job.ts stub <issue> <agent>         canned verdict (Phase 1)
 //   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n] [--worktree path]   (--worktree: required for build -> gate)
 //   node factory/bin/job.ts reviewers <issue>            the routed reviewers
@@ -22,7 +23,7 @@
 //   node factory/bin/job.ts reconcile <issue>            human merged the PR: close the issue
 //
 // Exit codes: 0 ok, 1 error, 2 usage, 3 refused (illegal move / blocked ticket).
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -31,6 +32,9 @@ import { BUILD_FILE, parseBuildMd } from "../src/build.ts";
 import { observeBranch } from "../src/build-observe.ts";
 import { BUILD_TIMEOUT_MS, type WorktreeInfo } from "../src/build-launch.ts";
 import { runBuild } from "../src/build-run.ts";
+import { REVIEW_TIMEOUT_MS } from "../src/review-launch.ts";
+import { branchDiff } from "../src/review-observe.ts";
+import { runReviews } from "../src/review-run.ts";
 import { classifyBlockers, isUnblocked } from "../src/frontier.ts";
 import * as gh from "../src/github.ts";
 import { checkIntake, surfaceOf } from "../src/intake.ts";
@@ -76,7 +80,7 @@ function issueArg(s: string | undefined): number {
 /** Who is at the keyboard, for the note a human leaves. */
 const operator = (): string => os.userInfo().username;
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   const [cmd, ...args] = argv;
   const root = mainRoot();
   const config = loadConfig(root);
@@ -232,6 +236,36 @@ function main(argv: string[]): number {
       return 0;
     }
 
+    case "review-run": {
+      const n = issueArg(args[0]);
+      const r = await runReviews(root, n, config, {
+        readVersion: () => {
+          const p = spawnSync("claude", ["--version"], { encoding: "utf8" });
+          return p.error || p.status !== 0 ? null : p.stdout;
+        },
+        worktree: (issue) => makeWorktree(root, issue),
+        diff: branchDiff,
+        // Async, so the reviewers run side by side; a non-zero exit or a timeout fails closed.
+        runClaude: (cargs, prompt, cwd) => new Promise((resolve) => {
+          const child = spawn("claude", cargs, { cwd, stdio: ["pipe", "pipe", "ignore"], timeout: REVIEW_TIMEOUT_MS });
+          const out: Buffer[] = [];
+          child.stdout.on("data", (d: Buffer) => out.push(d));
+          child.on("error", () => resolve(null));
+          child.on("close", (code) => resolve(code === 0 ? Buffer.concat(out).toString("utf8") : null));
+          child.stdin.on("error", () => { /* the child exited before reading the prompt: close reports it */ });
+          child.stdin.end(prompt);
+        }),
+      }, now);
+      if (!r.ok) {
+        console.error(`review run refused, nothing recorded: ${r.reason}`);
+        return 3;
+      }
+      for (const v of r.reviews) console.log(`${v.agent}: ${v.verdict}${v.costUsd === null ? "" : `, cost $${v.costUsd}`}`);
+      for (const f of r.failed) console.error(`${f.agent}: not recorded: ${f.reason}`);
+      console.log(`${jobId(n)} is now ${r.stage}`);
+      return r.failed.length === 0 ? 0 : 3;
+    }
+
     case "show":
       console.log(JSON.stringify(readJob(root, jobId(issueArg(args[0]))), null, 2));
       return 0;
@@ -359,12 +393,12 @@ function main(argv: string[]): number {
     }
 
     default:
-      throw new Usage("usage: init | create | queue | intake | intake-record | intake-run | intake-post | show | list | verdict | stub | advance | reviewers | resume | feedback | reject | summary | reopen | reconcile");
+      throw new Usage("usage: init | create | queue | intake | intake-record | intake-run | intake-post | build-run | review-run | show | list | verdict | stub | advance | reviewers | resume | feedback | reject | summary | reopen | reconcile");
   }
 }
 
 try {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 } catch (e) {
   if (e instanceof Usage) {
     console.error(`job: ${e.message}`);

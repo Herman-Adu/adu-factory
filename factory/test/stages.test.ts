@@ -188,7 +188,7 @@ describe("rounds", () => {
 describe("routing", () => {
   it("adds reviewers by surface and by risk, without duplicates", () => {
     assert.deepEqual(route("contract", "low", config).reviewers, ["reviewer-spec", "reviewer-standards"]);
-    assert.deepEqual(route("ui", "low", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-ui"]);
+    assert.deepEqual(route("ui", "low", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux"]);
     assert.deepEqual(route("security", "high", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-security"]);
   });
 });

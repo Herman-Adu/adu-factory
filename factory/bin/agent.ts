@@ -20,6 +20,7 @@ function main(): number {
     const agents = loadAgents(dir); // throws on the first invalid agent
     const config = loadConfig(root);
     cliAgents(agents, config); // proves every role resolves to a model
+    for (const risk of ["low", "medium", "high"] as const) cliAgents(agents, config, risk); // and every reviewer tier, at each risk
     const problems: string[] = [];
     const lockFile = path.join(root, "factory.lock.json");
     if (fs.existsSync(lockFile)) {

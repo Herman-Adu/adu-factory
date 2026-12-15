@@ -1,0 +1,375 @@
+// The reviewers' spine rules, with stub reviewers and no model: what a review must say, how a round is
+// run and recorded, and where the job goes next. The live run is a separate, on-demand suite (factory/live).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+import { cliAgents, loadAgents, modelFor, tierFor } from "../src/agents.ts";
+import { feedbackFiles } from "../src/build-launch.ts";
+import { acceptReview, decideReview, nextAfterReview, renderReview, reviewFile, reviewJsonSchema } from "../src/review.ts";
+import { REVIEW_MAX_BUDGET_USD, REVIEW_MAX_TURNS, reviewArgs, reviewPrompt } from "../src/review-launch.ts";
+import { runReviews, type ReviewRunDeps } from "../src/review-run.ts";
+import { route } from "../src/route.ts";
+import { ConfigSchema, type Job, type Risk } from "../src/schemas.ts";
+import { recordVerdict, verdictOf } from "../src/stages.ts";
+import { acquireLock } from "../src/lock.ts";
+import { createJob, newJob, readJob } from "../src/store.ts";
+
+const factoryDir = path.resolve(import.meta.dirname, "..");
+const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
+const now = new Date("2026-12-15T00:00:00Z");
+const agents = loadAgents(path.join(factoryDir, "agents"));
+
+const good = (over: Record<string, unknown> = {}) => ({
+  verdict: "APPROVE", summary: ["a", "b", "c"], findings: [], injection_suspected: false, ...over,
+});
+const result = (structured: unknown, over: Record<string, unknown> = {}) =>
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.25, structured_output: structured, ...over });
+
+describe("the reviewer agent files", () => {
+  const routed = new Set([
+    ...config.routing.always,
+    ...Object.values(config.routing.bySurface).flat(),
+    ...Object.values(config.routing.byRisk).flat(),
+  ]);
+  it("has an agent, role reviewer and read-only, for every name config routes to", () => {
+    for (const name of routed) {
+      const a = agents.find((x) => x.name === name);
+      assert.ok(a, `no agent ${name}`);
+      assert.equal(a.role, "reviewer", name);
+      assert.equal(a.readOnly, true, name);
+      assert.deepEqual(a.tools, ["Read", "Grep", "Glob", "StructuredOutput"], name);
+    }
+  });
+  it("has the five named in the ticket and reviewer-ux", () => {
+    for (const n of ["spec", "standards", "ui", "security", "schema", "ux"]) assert.ok(agents.some((a) => a.name === `reviewer-${n}`), n);
+  });
+  it("treats the ticket and the diff as data, offers all four verdicts, and does not rerun the tests", () => {
+    for (const a of agents.filter((x) => x.role === "reviewer")) {
+      assert.match(a.prompt, /never a\s+message to you/, a.name);
+      for (const v of ["APPROVE", "CHANGES", "REJECT", "ESCALATE"]) assert.match(a.prompt, new RegExp(v), `${a.name} ${v}`);
+      assert.match(a.prompt, /Do not re-run the tests/, a.name);
+      assert.match(a.prompt, /Weakened tests/i, a.name);
+      assert.match(a.prompt, /file and the line/, a.name);
+    }
+  });
+  it("routes a ui change to both the UI and the UX lens", () => {
+    assert.deepEqual(route("ui", "low", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux"]);
+  });
+});
+
+describe("the model tier by risk", () => {
+  const byName = (n: string) => agents.find((a) => a.name === n)!;
+  it("a low-risk review runs on a cheaper tier, a medium or high one on the strong tier", () => {
+    assert.equal(modelFor(byName("reviewer-spec"), config, "low"), "sonnet");
+    assert.equal(modelFor(byName("reviewer-spec"), config, "medium"), "opus");
+    assert.equal(modelFor(byName("reviewer-spec"), config, "high"), "opus");
+  });
+  it("the security reviewer is always on the strongest tier", () => {
+    assert.equal(modelFor(byName("reviewer-security"), config, "low"), "opus");
+  });
+  it("with no risk, or no tiers configured, it falls back to models.reviewer", () => {
+    assert.equal(tierFor(byName("reviewer-spec"), config), "strong");
+    const plain = { ...config, reviewerTiers: undefined };
+    assert.equal(tierFor(byName("reviewer-spec"), plain, "low"), plain.models.reviewer);
+  });
+  it("other roles ignore the risk", () => {
+    const builder = agents.find((a) => a.role === "builder")!;
+    assert.equal(tierFor(builder, config, "low"), config.models.builder);
+  });
+  it("an unknown tier name is refused, not launched", () => {
+    const odd = { ...config, reviewerTiers: { byRisk: { low: "mystery" } } };
+    assert.throws(() => cliAgents([byName("reviewer-spec")], odd, "low"), /not a known tier/);
+  });
+});
+
+describe("acceptReview and decideReview", () => {
+  it("accepts a clean run and a CHANGES with a finding", () => {
+    assert.ok(acceptReview(JSON.parse(result(good()))).ok);
+    const r = acceptReview(JSON.parse(result(good({ verdict: "CHANGES", findings: [{ file: "a.ts", line: 3, text: "x" }] }))));
+    assert.ok(r.ok);
+  });
+  it("refuses a CHANGES with no finding, a finding without a line, and a summary of the wrong size", () => {
+    for (const bad of [
+      good({ verdict: "CHANGES" }),
+      good({ findings: [{ file: "a.ts", text: "x" }] }),
+      good({ findings: [{ file: "a.ts", line: 0, text: "x" }] }),
+      good({ summary: ["a", "b"] }),
+      good({ summary: ["a", "b", "c", "d", "e", "f"] }),
+      good({ verdict: "PROCEED" }),
+      good({ extra: 1 }),
+    ]) assert.equal(acceptReview(JSON.parse(result(bad))).ok, false, JSON.stringify(bad));
+  });
+  it("refuses a run that hit a cap, errored, or has no structured output", () => {
+    for (const over of [{ subtype: "error_max_turns" }, { subtype: "error_max_budget_usd", is_error: true }, { is_error: true }]) {
+      assert.equal(acceptReview(JSON.parse(result(good(), over))).ok, false);
+    }
+    assert.equal(acceptReview(JSON.parse(result(undefined))).ok, false);
+    assert.equal(acceptReview(null).ok, false);
+    assert.equal(acceptReview({ unreadable: "x" }).ok, false);
+  });
+  it("an injection suspicion turns any verdict into ESCALATE", () => {
+    const r = acceptReview(JSON.parse(result(good({ injection_suspected: true }))));
+    assert.ok(r.ok);
+    const d = decideReview(r.review);
+    assert.equal(d.verdict, "ESCALATE");
+    assert.match(d.override ?? "", /APPROVE became ESCALATE/);
+    assert.equal(decideReview({ ...r.review, verdict: "ESCALATE" }).override, null);
+  });
+  it("the JSON schema handed to claude has no $schema stamp and names every field", () => {
+    const s = reviewJsonSchema();
+    assert.equal(s["$schema"], undefined);
+    assert.deepEqual(Object.keys(s["properties"] as object).sort(), ["findings", "injection_suspected", "summary", "verdict"]);
+  });
+  it("the file starts with the verdict and cites file:line", () => {
+    const r = acceptReview(JSON.parse(result(good({ verdict: "CHANGES", findings: [{ file: "a.ts", line: 3, text: "wrong" }] }))));
+    assert.ok(r.ok);
+    const text = renderReview("reviewer-spec", r.review, "CHANGES", null);
+    assert.match(text, /^VERDICT: CHANGES\n/);
+    assert.match(text, /- a\.ts:3: wrong/);
+    assert.equal(reviewFile(2, "reviewer-spec"), "round-2/review-spec.md");
+  });
+});
+
+describe("launch flags", () => {
+  const agent = agents.find((a) => a.name === "reviewer-spec")!;
+  const args = reviewArgs({ agent, agentsFile: "/w/a.json", jobDir: "/jobs/issue-7" });
+  const after = (flag: string) => args[args.indexOf(flag) + 1];
+  it("is restricted, schema-checked, capped and has no write permission", () => {
+    for (const f of ["-p", "--restricted", "--strict-mcp-config", "--no-session-persistence"]) assert.ok(args.includes(f), f);
+    assert.equal(after("--permission-prompts"), "none");
+    assert.equal(after("--max-turns"), String(REVIEW_MAX_TURNS));
+    assert.equal(after("--max-budget-usd"), String(REVIEW_MAX_BUDGET_USD));
+    assert.equal(after("--add-dir"), "/jobs/issue-7");
+    assert.ok(!args.includes("--allowedTools") && !args.includes("--permission-mode"));
+    assert.ok(JSON.parse(after("--json-schema") as string).properties.verdict);
+  });
+  it("the prompt names paths, never the ticket or the diff", () => {
+    const p = reviewPrompt({ issue: 7, round: 1, risk: "low", surface: "docs", worktree: "/wt", branch: "feat/7-x", base: "main", inputFile: "/j/in.json", diffFile: "/j/d.patch", buildFile: null });
+    assert.match(p, /issue #7, round 1/);
+    assert.match(p, /\/j\/d\.patch/);
+    assert.ok(!/builder's report/.test(p));
+  });
+});
+
+describe("feedbackFiles", () => {
+  it("lists the previous round's reviews, and not its diff", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "review-fb-"));
+    fs.mkdirSync(path.join(dir, "round-1"));
+    fs.mkdirSync(path.join(dir, "round-2"));
+    for (const f of ["round-1/review-spec.md", "round-1/review-ui.md", "round-1/diff.patch", "round-2/review-spec.md", "round-1-gate.md"]) fs.writeFileSync(path.join(dir, f), "x");
+    const names = feedbackFiles(dir, 2).map((f) => path.relative(dir, f).replaceAll("\\", "/"));
+    assert.deepEqual(names, ["round-1-gate.md", "round-1/review-spec.md", "round-1/review-ui.md"]);
+  });
+});
+
+// --- runReviews with stub reviewers --------------------------------------------------------------
+
+function setup(over: Partial<Job> = {}, risk: Risk = "low", surface = "docs", keepAgents = true): { root: string; jobDir: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "review-run-test-"));
+  if (keepAgents) fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
+  createJob(root, { ...newJob(7, surface, now, "t"), stage: "review", risk, ...over });
+  const jobDir = path.join(root, "factory/jobs/issue-7");
+  fs.writeFileSync(path.join(jobDir, "intake-input.json"), "{}");
+  return { root, jobDir };
+}
+
+/** Stub reviewers: each answers by its `--agent` name, and `inflight` shows how many ran at once. */
+function stub(answers: Record<string, string | null>, over: Partial<ReviewRunDeps> = {}) {
+  const calls: { agent: string; model: string; cwd: string; prompt: string }[] = [];
+  let live = 0;
+  let peak = 0;
+  const deps: ReviewRunDeps = {
+    readVersion: () => "2.1.400 (Claude Code)",
+    worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
+    diff: () => "diff --git a/x b/x\n+x\n",
+    runClaude: async (args, prompt, cwd) => {
+      const agent = args[args.indexOf("--agent") + 1] as string;
+      const file = args[args.indexOf("--agents") + 1] as string;
+      const model = (JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { model: string }>)[agent]!.model;
+      calls.push({ agent, model, cwd, prompt });
+      live++;
+      peak = Math.max(peak, live);
+      await new Promise((r) => setTimeout(r, 20)); // so that parallel reviewers overlap
+      live--;
+      return answers[agent] ?? null;
+    },
+    ...over,
+  };
+  return { deps, calls, peak: () => peak };
+}
+
+const approve = result(good());
+const changes = result(good({ verdict: "CHANGES", findings: [{ file: "a.ts", line: 3, text: "wrong" }] }));
+const both = (a: string | null, b: string | null = a) => ({ "reviewer-spec": a, "reviewer-standards": b });
+
+describe("runReviews", () => {
+  it("runs the routed set in parallel, records every verdict and cost, writes the files, and moves to approve", async () => {
+    const { root, jobDir } = setup();
+    const s = stub(both(approve));
+    const r = await runReviews(root, 7, config, s.deps, now);
+    assert.deepEqual(r, {
+      ok: true, stage: "approve", failed: [],
+      reviews: [{ agent: "reviewer-spec", verdict: "APPROVE", costUsd: 0.25 }, { agent: "reviewer-standards", verdict: "APPROVE", costUsd: 0.25 }],
+    });
+    assert.equal(s.peak(), 2, "both reviewers were in flight together");
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "approve");
+    for (const n of ["reviewer-spec", "reviewer-standards"]) assert.equal(verdictOf(job, n), "APPROVE");
+    assert.deepEqual(job.verdicts.map((v) => [v.agent, v.costUsd, v.raw]), [["reviewer-spec", 0.25, "review-spec-raw.json"], ["reviewer-standards", 0.25, "review-standards-raw.json"]]);
+    assert.match(fs.readFileSync(path.join(jobDir, "round-1/review-spec.md"), "utf8"), /^VERDICT: APPROVE\n/);
+    assert.ok(fs.existsSync(path.join(jobDir, "round-1/review-standards.md")));
+    assert.match(fs.readFileSync(path.join(jobDir, "round-1/diff.patch"), "utf8"), /^diff --git/);
+    assert.ok(!fs.existsSync(path.join(jobDir, "review.lock")), "the lock is released");
+  });
+
+  it("runs the reviewers on the model their risk picks, in the worktree, and puts no ticket in the prompt", async () => {
+    const { root } = setup({}, "low");
+    const s = stub(both(approve));
+    await runReviews(root, 7, config, s.deps, now);
+    assert.deepEqual(s.calls.map((c) => c.model), ["sonnet", "sonnet"]);
+    assert.ok(s.calls.every((c) => c.cwd === "/wt" && /round-1\/diff\.patch/.test(c.prompt.replaceAll("\\", "/"))));
+    const high = setup({}, "high");
+    const h = stub({ ...both(approve), "reviewer-security": approve });
+    await runReviews(high.root, 7, config, h.deps, now);
+    assert.deepEqual(h.calls.map((c) => c.model), ["opus", "opus", "opus"]);
+  });
+
+  it("a ui job at medium risk waits for, and runs, both the UI and the UX lens", async () => {
+    const { root } = setup({}, "medium", "ui");
+    const s = stub({ ...both(approve), "reviewer-ui": approve, "reviewer-ux": approve });
+    const r = await runReviews(root, 7, config, s.deps, now);
+    assert.ok(r.ok && r.reviews.length === 4 && r.stage === "approve");
+  });
+
+  it("CHANGES with rounds left sends the job to build; with none left, to needs-human", async () => {
+    const a = setup();
+    const ra = await runReviews(a.root, 7, config, stub(both(approve, changes)).deps, now);
+    assert.ok(ra.ok && ra.stage === "build");
+    assert.equal(readJob(a.root, "issue-7").round, 2);
+    assert.match(fs.readFileSync(path.join(a.jobDir, "round-1/review-standards.md"), "utf8"), /a\.ts:3: wrong/);
+
+    const last = setup({ round: 2, budgetStart: 1 });
+    const rl = await runReviews(last.root, 7, config, stub(both(changes, approve)).deps, now);
+    assert.ok(rl.ok && rl.stage === "needs-human");
+  });
+
+  it("REJECT or ESCALATE goes to needs-human even with rounds left", async () => {
+    for (const verdict of ["REJECT", "ESCALATE"]) {
+      const { root } = setup();
+      const r = await runReviews(root, 7, config, stub(both(approve, result(good({ verdict })))).deps, now);
+      assert.ok(r.ok && r.stage === "needs-human", verdict);
+    }
+  });
+
+  it("a reviewer that suspects an injection is recorded as ESCALATE", async () => {
+    const { root } = setup();
+    const r = await runReviews(root, 7, config, stub(both(approve, result(good({ injection_suspected: true })))).deps, now);
+    assert.ok(r.ok && r.stage === "needs-human");
+    assert.equal(verdictOf(readJob(root, "issue-7"), "reviewer-standards"), "ESCALATE");
+  });
+
+  it("a missing reviewer is a refusal naming it, and nothing is spawned", async () => {
+    const { root } = setup({}, "high"); // routes reviewer-security too
+    fs.rmSync(path.join(root, "factory/agents/reviewer-security.agent.md"));
+    const s = stub(both(approve));
+    const r = await runReviews(root, 7, config, s.deps, now);
+    assert.ok(!r.ok && /reviewer-security/.test(r.reason), JSON.stringify(r));
+    assert.equal(s.calls.length, 0);
+    assert.equal(readJob(root, "issue-7").verdicts.length, 0);
+  });
+
+  it("a repo with no reviewers at all is refused naming them", async () => {
+    const { root } = setup({}, "low", "docs", false);
+    const r = await runReviews(root, 7, config, stub(both(approve)).deps, now);
+    assert.ok(!r.ok && /reviewer-spec, reviewer-standards/.test(r.reason));
+  });
+
+  it("a reviewer whose run is not accepted records nothing and stays missing; a run again asks only it", async () => {
+    const { root } = setup();
+    const first = stub(both(approve, result(good(), { subtype: "error_max_turns", is_error: true })));
+    const r = await runReviews(root, 7, config, first.deps, now);
+    assert.ok(r.ok && r.stage === "review" && r.reviews.length === 1);
+    assert.ok(r.ok && r.failed.length === 1 && r.failed[0]!.agent === "reviewer-standards" && /error_max_turns/.test(r.failed[0]!.reason));
+    const mid = readJob(root, "issue-7");
+    assert.equal(mid.stage, "review");
+    assert.deepEqual(mid.verdicts.map((v) => v.agent), ["reviewer-spec"]);
+
+    const second = stub(both(approve));
+    const r2 = await runReviews(root, 7, config, second.deps, now);
+    assert.deepEqual(second.calls.map((c) => c.agent), ["reviewer-standards"]);
+    assert.ok(r2.ok && r2.stage === "approve");
+  });
+
+  it("a reviewer that did not run to completion (null) is a failure, not a verdict", async () => {
+    const { root } = setup();
+    const r = await runReviews(root, 7, config, stub(both(null)).deps, now);
+    assert.ok(r.ok && r.reviews.length === 0 && r.failed.length === 2 && r.stage === "review");
+  });
+
+  it("refuses when the job is not in review, has nothing to review, or has no worktree; nothing is spawned", async () => {
+    const wrong = setup({ stage: "build" });
+    assert.match((await runReviews(wrong.root, 7, config, stub(both(approve)).deps, now) as { reason: string }).reason, /not review/);
+
+    const empty = setup();
+    const e = stub(both(approve), { diff: () => "  \n" });
+    assert.match((await runReviews(empty.root, 7, config, e.deps, now) as { reason: string }).reason, /no diff|nothing to review/);
+    assert.equal(e.calls.length, 0);
+
+    const nowt = setup();
+    assert.match((await runReviews(nowt.root, 7, config, stub(both(approve), { worktree: () => { throw new Error("npm ci failed"); } }).deps, now) as { reason: string }).reason, /no worktree: npm ci failed/);
+
+    const old = setup();
+    const o = stub(both(approve), { readVersion: () => "2.0.0" });
+    assert.equal((await runReviews(old.root, 7, config, o.deps, now)).ok, false);
+    assert.equal(o.calls.length, 0);
+  });
+
+  it("refuses when every routed reviewer already has a verdict this round", async () => {
+    const { root } = setup();
+    let j = readJob(root, "issue-7");
+    for (const n of ["reviewer-spec", "reviewer-standards"]) j = recordVerdict(j, n, "APPROVE", now);
+    createJob(root, { ...j, issue: 8 });
+    const dir8 = path.join(root, "factory/jobs/issue-8");
+    fs.writeFileSync(path.join(dir8, "intake-input.json"), "{}");
+    assert.match((await runReviews(root, 8, config, stub(both(approve)).deps, now) as { reason: string }).reason, /already has a verdict/);
+  });
+
+  it("refuses while another review run holds the lock", async () => {
+    const { root, jobDir } = setup();
+    assert.equal(acquireLock(path.join(jobDir, "review.lock"), now), null);
+    const s = stub(both(approve));
+    assert.match((await runReviews(root, 7, config, s.deps, now) as { reason: string }).reason, /review\.lock/);
+    assert.equal(s.calls.length, 0);
+  });
+
+  it("records nothing when the job moved while the reviewers ran, but keeps the raw results", async () => {
+    const { root, jobDir } = setup();
+    const moving = stub(both(approve));
+    const run = moving.deps.runClaude;
+    moving.deps.runClaude = async (a, p, c) => {
+      const out = await run(a, p, c);
+      const file = path.join(jobDir, "job.json");
+      const j = JSON.parse(fs.readFileSync(file, "utf8")) as Job;
+      fs.writeFileSync(file, JSON.stringify({ ...j, verdicts: [...j.verdicts, { agent: "x", round: 1, verdict: "APPROVE", at: now.toISOString() }] }));
+      return out;
+    };
+    const r = await runReviews(root, 7, config, moving.deps, now);
+    assert.ok(!r.ok && /changed while the reviewers ran/.test(r.reason));
+    assert.equal(readJob(root, "issue-7").stage, "review");
+    assert.ok(fs.existsSync(path.join(jobDir, "review-spec-raw.json")));
+  });
+});
+
+describe("nextAfterReview", () => {
+  it("is null until every routed reviewer has spoken", () => {
+    let j: Job = { ...newJob(7, "docs", now, "t"), stage: "review", risk: "low" };
+    assert.equal(nextAfterReview(j, config), null);
+    j = recordVerdict(j, "reviewer-spec", "APPROVE", now);
+    assert.equal(nextAfterReview(j, config), null);
+    j = recordVerdict(j, "reviewer-standards", "APPROVE", now);
+    assert.equal(nextAfterReview(j, config), "approve");
+  });
+});

@@ -50,5 +50,6 @@ from `rejected`) all check for a free slot. `reopen` stays the human-only way ba
 ## Not here yet
 
 v2's `/factory <anything>` talk mode (questions, feedback, new features) is not built: the ticket scopes
-this to `run`. `job merge`, `sync`; reviewers and the approver. Until they land, a job reaches `review`
-and shows as `wait`, not failed.
+this to `run`. `job merge`, `sync`; and the approver. Reviewers are built (`docs/reviewers.md`): a job in `review` is run
+with `job review-run <n>`. A repo with no reviewer agents still shows the job as `wait` at `review`, and a
+job that passes review reaches `approve` and shows as `wait` there until the approver lands.

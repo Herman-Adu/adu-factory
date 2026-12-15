@@ -4,7 +4,7 @@
 import type { Agent } from "./agents.ts";
 import { cliAgents } from "./agents.ts";
 import { acceptRun, decideIntake, intakeJsonSchema } from "./intake-result.ts";
-import type { Config, Verdict } from "./schemas.ts";
+import type { Config, Risk, Verdict } from "./schemas.ts";
 
 /** The runaway guards, recorded in docs/intake-suite.md. */
 export const INTAKE_MAX_TURNS = 8;
@@ -41,7 +41,7 @@ export function intakeArgs(opts: { agent: Agent; config: Config; agentsFile: str
   ];
 }
 
-export const agentsJson = (agent: Agent, config: Config): string => JSON.stringify(cliAgents([agent], config), null, 2);
+export const agentsJson = (agent: Agent, config: Config, risk?: Risk): string => JSON.stringify(cliAgents([agent], config, risk), null, 2);
 
 /** The prompt carries only the path of the input file, never the ticket text. */
 export const intakePrompt = (inputFile: string): string => `Read the ticket at ${inputFile} and return your verdict.`;
