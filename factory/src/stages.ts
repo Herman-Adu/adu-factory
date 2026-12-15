@@ -24,8 +24,8 @@ const EDGES: Record<Stage, Stage[]> = {
   approve: ["merging", "needs-human"],
   merging: ["merged", "gate", "needs-human"],
   merged: [],
-  "needs-info": ["intake"],
-  "needs-human": ["build", "merged"],
+  "needs-info": ["intake", "rejected"],
+  "needs-human": ["build", "merged", "rejected"],
   rejected: [],
 };
 
@@ -51,6 +51,8 @@ export interface Facts {
   prMerged?: boolean;
   /** What the builder left behind: its report, the pushed branch, the draft PR, the tree. Needed for build -> gate. */
   build?: BuildFacts;
+  /** Why a person ended the job. Required for needs-info/needs-human -> rejected; kept in the history entry. */
+  reason?: string;
 }
 
 /** Returns why the move is refused, or null when it is legal. */
@@ -131,6 +133,9 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
     case "merging>merged":
       if (!facts.prMerged) return "the PR is not merged on the git host";
       return gatePassed(job.gate, job, "pre-merge") ? null : "merged requires a passing pre-merge gate";
+    case "needs-info>rejected":
+    case "needs-human>rejected":
+      return (facts.reason ?? "").trim() === "" ? "a reason is required" : null;
     case "needs-human>merged":
       return facts.prMerged ? null : "the PR is not merged on the git host";
     case "merging>gate":
@@ -157,7 +162,7 @@ export function transition(job: Job, to: Stage, config: Config, by: string, now:
     // A human resuming a job is new information: the builder gets a fresh budget.
     budgetStart: job.stage === "needs-human" && to === "build" ? job.round + 1 : job.budgetStart,
     gate: to === "build" ? null : job.gate,
-    history: [...job.history, { stage: to, at, by }],
+    history: [...job.history, { stage: to, at, by, ...(facts.reason === undefined ? {} : { reason: facts.reason }) }],
     timings: { ...job.timings, updatedAt: at, finishedAt: done ? at : job.timings.finishedAt },
   };
 }

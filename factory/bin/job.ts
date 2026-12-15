@@ -16,10 +16,14 @@
 //   node factory/bin/job.ts reviewers <issue>            the routed reviewers
 //   node factory/bin/job.ts resume <issue>               what to do next, from files
 //   node factory/bin/job.ts reopen <issue> --reason "<text>" --by <name>   human only: rejected -> intake
+//   node factory/bin/job.ts feedback <issue> [--by who]   needs-human -> build; the text is on stdin
+//   node factory/bin/job.ts reject <issue> [--by who]      needs-info|needs-human -> rejected; the reason is on stdin, posted on the issue, the PR closed
+//   node factory/bin/job.ts summary [<issue>...]           one table: job, issue, stage, round, PR, cost, time, and a total
 //   node factory/bin/job.ts reconcile <issue>            human merged the PR: close the issue
 //
 // Exit codes: 0 ok, 1 error, 2 usage, 3 refused (illegal move / blocked ticket).
 import { spawnSync } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 
@@ -33,7 +37,8 @@ import { checkIntake, surfaceOf } from "../src/intake.ts";
 import { postIntakeComment } from "../src/intake-comment.ts";
 import { postRecordedIntake, runIntake } from "../src/intake-run.ts";
 import { recordIntake } from "../src/intake-result.ts";
-import { costOf, createRefusals, formatRow, hasReply, noSlot, planQueue, slotHolders } from "../src/queue.ts";
+import { feedback, rejectJob } from "../src/human.ts";
+import { costOf, createRefusals, formatRow, hasReply, planQueue, slotRefusal, summaryTable } from "../src/queue.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
 import { loadAgents } from "../src/agents.ts";
@@ -67,6 +72,9 @@ function issueArg(s: string | undefined): number {
   if (!/^[0-9]+$/.test(s ?? "")) throw new Usage("an issue number is required");
   return Number(s);
 }
+
+/** Who is at the keyboard, for the note a human leaves. */
+const operator = (): string => os.userInfo().username;
 
 function main(argv: string[]): number {
   const [cmd, ...args] = argv;
@@ -271,10 +279,8 @@ function main(argv: string[]): number {
         facts.build = { ...observeBranch(wt, branch, n, gh.repoOf(root)), report };
       }
       // A job coming back to work takes a slot like a new one: concurrency is a rule of the spine, not of the skill.
-      if (job.stage === "needs-info" && to === "intake") {
-        const full = noSlot(slotHolders(listJobs(root), agentRoles(root)), config);
-        if (full !== null) throw new IllegalMove(job.stage, to, full);
-      }
+      const full = slotRefusal(job.stage, to, listJobs(root), agentRoles(root), config);
+      if (full !== null) throw new IllegalMove(job.stage, to, full);
       job = transition(job, to, config, flag(args, "by") ?? "orchestrator", now, facts);
       writeJob(root, job);
       console.log(`${jobId(n)}: ${job.stage} (round ${job.round})`);
@@ -312,19 +318,48 @@ function main(argv: string[]): number {
       return 0;
     }
 
+    case "feedback": {
+      const n = issueArg(args[0]);
+      const job = feedback(root, n, fs.readFileSync(0, "utf8"), flag(args, "by") ?? operator(), config, agentRoles(root), now);
+      console.log(`${jobId(n)}: build (round ${job.round}), feedback saved`);
+      return 0;
+    }
+
+    case "reject": {
+      const n = issueArg(args[0]);
+      const repo = gh.repoOf(root);
+      const r = rejectJob(root, n, fs.readFileSync(0, "utf8"), flag(args, "by") ?? operator(), config, {
+        postComment: (body) => gh.postComment(repo, n, body, root),
+        closePr: (pr) => gh.closePr(repo, pr, root),
+      }, now);
+      console.log(`${jobId(n)}: rejected`);
+      for (const p of r.problems) console.error(`${p}; do it by hand`);
+      return r.problems.length === 0 ? 0 : 1;
+    }
+
+    case "summary": {
+      const wanted = args.map((a) => issueArg(a));
+      const jobs = listJobs(root).filter((j) => wanted.length === 0 || wanted.includes(j.issue)).sort((a, b) => a.issue - b.issue);
+      console.log(summaryTable(jobs));
+      return 0;
+    }
+
     case "reopen": {
       const n = issueArg(args[0]);
       const reason = flag(args, "reason");
       const by = flag(args, "by");
       if (!reason || !by || reason.startsWith("--") || by.startsWith("--")) throw new Usage('reopen needs --reason "<text>" and --by <name>');
-      const job = reopen(readJob(root, jobId(n)), reason, by, now);
+      const before = readJob(root, jobId(n));
+      const full = slotRefusal(before.stage, "intake", listJobs(root), agentRoles(root), config);
+      if (full !== null) throw new IllegalMove(before.stage, "intake", full);
+      const job = reopen(before, reason, by, now);
       writeJob(root, job);
       console.log(`${jobId(n)}: reopened to ${job.stage} by ${by}`);
       return 0;
     }
 
     default:
-      throw new Usage("usage: init | create | queue | intake | intake-record | intake-run | intake-post | show | list | verdict | stub | advance | reviewers | resume | reopen | reconcile");
+      throw new Usage("usage: init | create | queue | intake | intake-record | intake-run | intake-post | show | list | verdict | stub | advance | reviewers | resume | feedback | reject | summary | reopen | reconcile");
   }
 }
 

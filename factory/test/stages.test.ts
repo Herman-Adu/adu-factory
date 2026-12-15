@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import type { BuildFacts } from "../src/build.ts";
 import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
-import { IllegalMove, isTerminal, recordGate, recordVerdict, reopen, transition, verdictOf } from "../src/stages.ts";
+import { IllegalMove, isTerminal, recordGate, recordVerdict, refusal, reopen, transition, verdictOf } from "../src/stages.ts";
 import { newJob } from "../src/store.ts";
 import { route } from "../src/route.ts";
 import fs from "node:fs";
@@ -264,5 +264,48 @@ describe("reopen: the human-only way back from rejected", () => {
     j = reopen(j, "second", "herman", t1);
     assert.equal(j.stage, "intake");
     assert.equal(j.history.filter((h) => h.reason).length, 2);
+  });
+});
+
+describe("reject: a person ends a parked job", () => {
+  const parked = (stage: "needs-info" | "needs-human"): Job => ({ ...atBuild(), stage });
+  const reject = (j: Job, reason?: string) => transition(j, "rejected", config, "herman", t0, reason === undefined ? {} : { reason });
+
+  for (const stage of ["needs-info", "needs-human"] as const) {
+    it(`${stage} -> rejected with a reason, kept in the history`, () => {
+      const j = reject(parked(stage), "out of scope");
+      assert.equal(j.stage, "rejected");
+      assert.deepEqual(j.history.at(-1), { stage: "rejected", at: t0.toISOString(), by: "herman", reason: "out of scope" });
+      assert.notEqual(j.timings.finishedAt, null);
+    });
+
+    it(`${stage} -> rejected refuses a missing or blank reason`, () => {
+      assert.throws(() => reject(parked(stage)), /reason is required/);
+      assert.throws(() => reject(parked(stage), "  \n"), /reason is required/);
+    });
+  }
+
+  it("every other edge is unchanged", () => {
+    const allowed: Record<string, string[]> = {
+      queued: ["intake"],
+      intake: ["build", "needs-info", "rejected"],
+      build: ["gate", "needs-human"],
+      gate: ["review", "build", "needs-human", "merging"],
+      review: ["approve", "build", "needs-human"],
+      approve: ["merging", "needs-human"],
+      merging: ["merged", "gate", "needs-human"],
+      merged: [],
+      "needs-info": ["intake", "rejected"],
+      "needs-human": ["build", "merged", "rejected"],
+      rejected: [],
+    };
+    for (const [from, tos] of Object.entries(allowed)) {
+      for (const to of Object.keys(allowed)) {
+        const j = { ...atBuild(), stage: from } as Job;
+        const why = refusal(j, to as never, config, { reason: "r", prMerged: true });
+        if (tos.includes(to)) assert.doesNotMatch(why ?? "", /no such edge/, `${from} -> ${to} should be an edge`);
+        else assert.match(why ?? "", /no such edge/, `${from} -> ${to} should not be an edge`);
+      }
+    }
   });
 });

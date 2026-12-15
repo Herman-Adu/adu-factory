@@ -1,0 +1,59 @@
+// The human loop of the spine: a person sends a parked job back to build, or ends it. Pure of the
+// network: the GitHub side effects of a rejection are passed in, so tests stub them.
+import fs from "node:fs";
+import path from "node:path";
+
+import type { Role } from "./agents.ts";
+import { slotRefusal } from "./queue.ts";
+import type { Config, Job } from "./schemas.ts";
+import { IllegalMove, transition } from "./stages.ts";
+import { jobId, listJobs, readJob, writeJob } from "./store.ts";
+
+export const REJECTION_FILE = "rejection.md";
+const FEEDBACK = /^feedback-(\d+)\.md$/;
+
+const jobDir = (root: string, issue: number) => path.join(root, "factory/jobs", jobId(issue));
+
+/** `needs-human` -> `build`. The text is saved as the next `feedback-<k>.md`; every refusal comes before any write. */
+export function feedback(root: string, issue: number, text: string, by: string, config: Config, roles: ReadonlySet<Role>, now: Date): Job {
+  const job = readJob(root, jobId(issue));
+  if (job.stage !== "needs-human") throw new IllegalMove(job.stage, "build", `feedback is for a job in needs-human, this one is ${job.stage}`);
+  if (text.trim() === "") throw new IllegalMove(job.stage, "build", "feedback text is required (give it on stdin)");
+  const full = slotRefusal(job.stage, "build", listJobs(root), roles, config);
+  if (full !== null) throw new IllegalMove(job.stage, "build", full);
+  const next = transition(job, "build", config, by, now);
+
+  const dir = jobDir(root, issue);
+  const k = Math.max(0, ...fs.readdirSync(dir).map((f) => Number(FEEDBACK.exec(f)?.[1] ?? 0))) + 1;
+  // `wx`: a numbered file is never overwritten. The note first, then the move, so a job in build always has its feedback.
+  fs.writeFileSync(path.join(dir, `feedback-${k}.md`), `# Feedback ${k}\n\nFrom: ${by}\nAt: ${now.toISOString()}\n\n${text.trim()}\n`, { flag: "wx" });
+  writeJob(root, next);
+  return next;
+}
+
+/** What a rejection does on the git host. Injected so tests stub it. */
+export interface RejectGithub {
+  postComment(body: string): void;
+  closePr(pr: number): void;
+}
+
+export interface Rejected {
+  job: Job;
+  /** Side effects that failed. The job is rejected regardless; these are for the person to finish by hand. */
+  problems: string[];
+}
+
+/** `needs-info` or `needs-human` -> `rejected`, for a reason. The job is moved first, then GitHub is told. */
+export function rejectJob(root: string, issue: number, reason: string, by: string, config: Config, github: RejectGithub, now: Date): Rejected {
+  const job = transition(readJob(root, jobId(issue)), "rejected", config, by, now, { reason: reason.trim() });
+  fs.writeFileSync(path.join(jobDir(root, issue), REJECTION_FILE), `# Rejected\n\nBy: ${by}\nAt: ${now.toISOString()}\n\n${reason.trim()}\n`);
+  writeJob(root, job);
+
+  const problems: string[] = [];
+  const attempt = (what: string, f: () => void) => {
+    try { f(); } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); }
+  };
+  attempt(`could not post the reason on #${issue}`, () => github.postComment(`Rejected by ${by}.\n\n${reason.trim()}`));
+  if (job.pr !== null) attempt(`could not close PR #${job.pr}`, () => github.closePr(job.pr as number));
+  return { job, problems };
+}
