@@ -23,6 +23,7 @@ import fs from "node:fs";
 
 import { BUILD_FILE, parseBuildMd } from "../src/build.ts";
 import { observeBranch } from "../src/build-observe.ts";
+import { BUILD_TIMEOUT_MS, type WorktreeInfo } from "../src/build-launch.ts";
 import { runBuild } from "../src/build-run.ts";
 import { classifyBlockers, isUnblocked } from "../src/frontier.ts";
 import * as gh from "../src/github.ts";
@@ -39,7 +40,7 @@ import { stubVerdict } from "../src/stubs.ts";
 class Usage extends Error {}
 
 /** The branch and path for an issue, made by the repo's own worktree script, never by hand. */
-function makeWorktree(root: string, issue: number): { path: string; branch: string; base: string } {
+function makeWorktree(root: string, issue: number): WorktreeInfo {
   const script = path.join(root, "factory/bin/worktree.ts");
   const run = (...a: string[]) => {
     const p = spawnSync(process.execPath, [script, ...a], { cwd: root, encoding: "utf8" });
@@ -171,7 +172,7 @@ function main(argv: string[]): number {
         },
         worktree: (issue) => makeWorktree(root, issue),
         runClaude: (cargs, prompt, cwd) => {
-          const p = spawnSync("claude", cargs, { cwd, input: prompt, encoding: "utf8", timeout: 45 * 60_000, maxBuffer: 64 * 1024 * 1024 });
+          const p = spawnSync("claude", cargs, { cwd, input: prompt, encoding: "utf8", timeout: BUILD_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
           return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit
         },
         observe: (wt, branch, issue) => observeBranch(wt, branch, issue, repo),

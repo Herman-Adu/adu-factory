@@ -10,6 +10,12 @@ import type { Checks, Config } from "./schemas.ts";
 export const BUILD_MAX_TURNS = 80;
 export const BUILD_MAX_BUDGET_USD = 6;
 
+/** How long one build run may take before it is abandoned, in milliseconds. */
+export const BUILD_TIMEOUT_MS = 45 * 60_000;
+
+/** A job's worktree, made by the repo's worktree script. */
+export interface WorktreeInfo { path: string; branch: string; base: string }
+
 /** The Bash commands the builder may run. Everything else that would prompt is denied. */
 export const BUILD_BASH = ["git", "gh", "npm", "npx", "node"] as const;
 

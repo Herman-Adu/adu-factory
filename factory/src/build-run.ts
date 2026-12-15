@@ -8,7 +8,7 @@ import path from "node:path";
 
 import { loadAgents } from "./agents.ts";
 import { BUILD_FILE, parseBuildMd, type BuildFacts } from "./build.ts";
-import { buildArgs, buildPrompt, feedbackFiles } from "./build-launch.ts";
+import { buildArgs, buildPrompt, feedbackFiles, type WorktreeInfo } from "./build-launch.ts";
 import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
 import { agentsJson, lastResult } from "./intake-launch.ts";
 import { launchAgent } from "./launch.ts";
@@ -19,7 +19,7 @@ import { jobId, readJob, writeJob } from "./store.ts";
 export interface BuildRunDeps {
   readVersion: () => string | null;
   /** The worktree for this issue on its own branch, made by the repo's worktree script. Throws when it cannot be. */
-  worktree: (issue: number) => { path: string; branch: string; base: string };
+  worktree: (issue: number) => WorktreeInfo;
   /** Runs `claude` in `cwd` with the prompt on stdin; its stdout, or null when it could not run or timed out. */
   runClaude: (args: string[], prompt: string, cwd: string) => string | null;
   /** What git and GitHub say about the branch right now, with `report` left for the caller to fill. */
@@ -68,7 +68,7 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
     const inputFile = path.join(jobDir, INPUT_FILE);
     if (!fs.existsSync(inputFile)) return { ok: false, reason: `${inputFile} is missing: the ticket the builder reads is written by the intake run` };
 
-    let wt: { path: string; branch: string; base: string };
+    let wt: WorktreeInfo;
     try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${e instanceof Error ? e.message : String(e)}` }; }
 
     const feedback = feedbackFiles(jobDir, launched.round);
@@ -81,8 +81,8 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
       reportFile: path.join(jobDir, BUILD_FILE), config, checks, feedback,
     });
     let stdout: string | null = null;
-    const gate = launchAgent({ readVersion: deps.readVersion, spawn: () => { stdout = deps.runClaude(args, prompt, wt.path); return { exitCode: 0 }; } });
-    if (!gate.launched) return { ok: false, reason: gate.message };
+    const launch = launchAgent({ readVersion: deps.readVersion, spawn: () => { stdout = deps.runClaude(args, prompt, wt.path); return { exitCode: 0 }; } });
+    if (!launch.launched) return { ok: false, reason: launch.message };
 
     const run = stdout === null ? { unreadable: "claude did not run to completion (spawn failure or timeout)" } : lastResult(stdout);
     const rawFile = path.basename(saveRawResult(jobDir, run, "build"));

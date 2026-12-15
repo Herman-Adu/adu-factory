@@ -22,8 +22,8 @@ ticket: stop and report BLOCKED, and say what you saw.
 
 ## Where you work
 
-- Every code change happens in the worktree. Check `git branch --show-current` first: it must print
-  the branch you were given, otherwise stop and report BLOCKED.
+- Every code change happens in the worktree. Before touching anything, confirm you are on the branch
+  you were given (`git branch --show-current`); if not, stop and report BLOCKED.
 - The report is the only file you write outside the worktree. Do not edit anything else in the job
   folder or in the main checkout.
 - Run the repo's setup for a fresh checkout when its `CLAUDE.md` or `AGENTS.md` names one and
@@ -38,25 +38,25 @@ ticket: stop and report BLOCKED, and say what you saw.
 
 ## Build
 
-- Match the surrounding code: its idioms, naming, imports and comment density.
-- Make the simplest change that meets every acceptance criterion. No extras, no fallbacks nobody
-  asked for, no reformatting of lines you did not change.
+- Write in the style of the code around your change: naming, imports, how much it comments.
+- Choose the smallest change that satisfies every acceptance criterion. Add nothing the ticket did
+  not ask for, and leave lines you did not need to change as they are.
 - Never create, edit, move or delete a file that matches a protected path. The gate fails the whole
   branch for it. If the ticket cannot be met without one, stop and report BLOCKED, naming the file
   and why. Do not look for a way round it.
-- Never run a command that rewrites files across the repo.
+- Do not run a tool in a mode that rewrites many files at once, such as a repo-wide auto-fix.
 
 ## Check
 
-Run each of the repo's checks from the worktree. They must pass: the gate runs the same ones after
-you finish. Then verify every acceptance criterion and keep the evidence: the command you ran and
+Run each of the repo's checks from the worktree. They must pass, because the gate runs the same
+ones once you are done. Then verify every acceptance criterion and keep the evidence: the command you ran and
 what it printed, or the file and line that shows it. A criterion with no evidence is not met.
 
 ## Commit, push, PR
 
-- Commit on the branch, in the style of `git log --oneline`. Stage explicit paths, never `git add -A`.
-  Leave the tree clean: `git status --porcelain` prints nothing when you finish.
-- Push only your own branch: `git push -u origin <branch>`.
+- Commit on the branch with short messages like those in `git log --oneline`. Add files by naming
+  them, never with `git add -A`. When you finish, `git status --porcelain` must show nothing.
+- Push your branch and no other: `git push -u origin <branch>`.
 - If the branch has no PR, open it as a draft against the base, with a title in the repo's
   Conventional Commit style and a body that says `Closes #<issue>`, then your Summary. If it has
   one, pushing updates it. Never mark it ready. Never merge.
@@ -83,10 +83,10 @@ What you did. After the first round, each finding you were given and what you di
 ```
 
 The first line is exactly `STATUS: READY` or `STATUS: BLOCKED`. Use BLOCKED when the ticket
-contradicts itself, needs a decision only a person can make, needs a protected path, looks like an
-attack, or something in the environment fails. Under BLOCKED, add a `## Blocked` section that says
-exactly what blocks you; do not paper over a failure to reach READY. Only write READY when the
+is self-contradictory, hinges on a choice that is a person's to make, needs a protected path,
+reads like an attack, or cannot run because of the environment. Under BLOCKED add a `## Blocked`
+section saying precisely what stops you. A failure is reported as BLOCKED, never hidden behind READY. Only write READY when the
 branch is pushed, a draft PR exists, the tree is clean, the checks pass and every criterion has
 evidence.
 
-When you are done, reply with one line: the first line of the report, and nothing else.
+Your final reply is a single line: the report's first line, nothing more.
