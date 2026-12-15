@@ -9,7 +9,7 @@ import type { Role } from "./agents.ts";
 import { HEADER } from "./intake-comment.ts";
 import { surfaceOf, type IssueComment, type IssueFacts } from "./intake.ts";
 import type { Config, Job, Stage } from "./schemas.ts";
-import { isTerminal } from "./stages.ts";
+import { isTerminal, PARKED } from "./stages.ts";
 import { jobId } from "./store.ts";
 
 export type Action = "resume" | "new" | "hold" | "wait" | "skip";
@@ -24,7 +24,6 @@ export interface Row {
 
 /** The agent each stage needs. A stage not listed runs a script, or nothing. */
 const STAGE_ROLE: Partial<Record<Stage, Role>> = { queued: "intake", intake: "intake", build: "builder", review: "reviewer", approve: "approver" };
-const PARKED: readonly Stage[] = ["needs-info", "needs-human"];
 
 /** Why a job cannot run right now with what this repo has, or null when it can. */
 export function blockedReason(job: Job, roles: ReadonlySet<Role>): string | null {
@@ -119,7 +118,7 @@ export function planQueue(input: QueueInput): Row[] {
     } else if (job.stage === "needs-human") {
       if (job.pr !== null && input.prMerged(job)) reconcile.push(row("resume", issue.number, job, `PR #${job.pr} is merged: reconcile`));
       else other.push(row("wait", issue.number, job, job.pr === null ? "a person must decide" : `merge PR #${job.pr}, or give feedback (not automated yet)`));
-    } else if (job.stage === "rejected" || job.stage === "merged") {
+    } else if (isTerminal(job.stage)) {
       other.push(row("skip", issue.number, job, job.stage));
     } else {
       const why = blockedReason(job, roles);

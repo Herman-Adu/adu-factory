@@ -31,6 +31,9 @@ const EDGES: Record<Stage, Stage[]> = {
 
 export const isTerminal = (s: Stage) => EDGES[s].length === 0;
 
+/** Stages where the job waits for a person, not for work: they hold no concurrency slot. */
+export const PARKED: readonly Stage[] = ["needs-info", "needs-human"];
+
 /** The latest verdict this agent gave in the given round (default: the current one). */
 export function verdictOf(job: Job, agent: string, round = job.round): Verdict | null {
   const mine = job.verdicts.filter((v) => v.agent === agent && v.round === round);

@@ -31,13 +31,28 @@ export function acquireLock(file: string, now: Date, alive: (pid: number) => boo
   if (owner === null || alive(owner)) {
     return `another run holds ${file}${owner === null ? " (unreadable)" : ` (pid ${owner} is alive)`}; if it crashed, delete that file`;
   }
-  // The owner is gone. Removing then creating exclusively: of two processes doing this at once, one create fails and refuses.
-  fs.rmSync(file, { force: true });
+  // The owner looks gone. Takeovers are serialised by an exclusive claim file, and the owner is read again
+  // under it: while the stale file exists nobody else can create the lock, so only a takeover removes it,
+  // and only one takeover at a time. A claim left by a crash refuses (safe side) until it is deleted.
+  const claim = `${file}.takeover`;
   try {
+    fs.writeFileSync(claim, `${process.pid}\n`, { flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return `another run is taking over ${file}; if it crashed, delete ${claim}`;
+    throw e;
+  }
+  try {
+    if (fs.existsSync(file)) {
+      const now2 = ownerOf(file);
+      if (now2 === null || alive(now2)) return `another run holds ${file}${now2 === null ? " (unreadable)" : ` (pid ${now2} is alive)`}; if it crashed, delete that file`;
+      fs.rmSync(file, { force: true });
+    }
     write(file, now);
     return null;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return `another run took ${file} just now`;
     throw e;
+  } finally {
+    fs.rmSync(claim, { force: true });
   }
 }

@@ -1,13 +1,17 @@
 // The queue and create rules, with no model, no network and no clock.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import type { Role } from "../src/agents.ts";
 import { toQueueIssues } from "../src/github.ts";
 import type { IssueFacts } from "../src/intake.ts";
+import { acquireLock } from "../src/lock.ts";
 import { createRefusals, formatRow, hasReply, planQueue, type QueueIssue, type Row } from "../src/queue.ts";
-import { ConfigSchema, type Job, type Stage } from "../src/schemas.ts";
+import { ConfigSchema, STAGES, type Job, type Stage } from "../src/schemas.ts";
+import { isTerminal, PARKED } from "../src/stages.ts";
 import { newJob } from "../src/store.ts";
 
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
@@ -64,6 +68,35 @@ describe("planQueue", () => {
 
   it("a gate-stage job is run by a script, so it needs no agent", () => {
     assert.deepEqual(actions(plan([issue(1)], [job(1, "gate")])), ["resume:1"]);
+  });
+
+  it("every stage gets an action: running stages resume at their own stage, the rest wait or are skipped", () => {
+    const everyRole: ReadonlySet<Role> = new Set<Role>(["intake", "builder", "reviewer", "approver"]);
+    for (const stage of STAGES) {
+      const rows = plan([issue(1)], [job(1, stage, { pr: 9 })], { roles: everyRole });
+      assert.equal(rows.length, 1, stage);
+      const r = rows[0]!;
+      if (isTerminal(stage)) assert.equal(r.action, "skip", stage);
+      else if (PARKED.includes(stage)) assert.equal(r.action, "wait", stage);
+      else if (stage === "merging") assert.equal(r.action, "wait", "no merge command in this repo yet");
+      else {
+        assert.equal(r.action, "resume", stage);
+        assert.equal(r.stage, stage, "resumes from the recorded stage, not from the start");
+      }
+    }
+  });
+
+  it("a killed run resumes: a job left mid-step is handed out, and its dead owner's lock can be taken", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "resume-"));
+    for (const stage of ["intake", "build", "gate"] as const) {
+      const lock = path.join(dir, `${stage}.lock`);
+      fs.writeFileSync(lock, JSON.stringify({ startedAt: "x", pid: 99999999 }));
+      const rows = plan([issue(1)], [job(1, stage)]);
+      assert.deepEqual(actions(rows), ["resume:1"], stage);
+      assert.equal(rows[0]!.stage, stage);
+      assert.equal(acquireLock(lock, t0, () => false), null, "the dead owner's lock is taken over");
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("a queued job resumes at intake", () => {
