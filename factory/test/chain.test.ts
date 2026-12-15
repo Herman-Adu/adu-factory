@@ -47,6 +47,42 @@ describe("installChain", () => {
     assert.match(out, /match mattpocock\/skills@/);
   });
 
+  describe("skills:check covers the chain's own files too", () => {
+    const check = () => {
+      try {
+        return { code: 0, out: execFileSync("node", ["scripts/skills-vendor.mjs", "check"], { cwd: target, encoding: "utf8", stdio: "pipe" }) };
+      } catch (e) {
+        const err = e as { status: number; stderr: string };
+        return { code: err.status, out: err.stderr };
+      }
+    };
+    const install = () => {
+      const r = installChain(template, target, undefined, null);
+      fs.writeFileSync(path.join(target, "factory.lock.json"), JSON.stringify({ schemaVersion: 1, chain: r.files }));
+    };
+
+    it("passes when every chain file is as installed", () => {
+      install();
+      assert.equal(check().code, 0);
+    });
+
+    it("fails naming an edited station skill", () => {
+      install();
+      fs.appendFileSync(path.join(target, ".claude/skills/make-pr/SKILL.md"), "\nlocal edit\n");
+      const r = check();
+      assert.equal(r.code, 1);
+      assert.match(r.out, /\.claude\/skills\/make-pr\/SKILL\.md: changed/);
+    });
+
+    it("fails naming a deleted station skill", () => {
+      install();
+      fs.rmSync(path.join(target, ".claude/skills/finish-work"), { recursive: true });
+      const r = check();
+      assert.equal(r.code, 1);
+      assert.match(r.out, /\.claude\/skills\/finish-work\/SKILL\.md: missing/);
+    });
+  });
+
   it("never overwrites a project's own starters, and says so", () => {
     fs.writeFileSync(path.join(target, "CLAUDE.md"), "mine\n");
     fs.writeFileSync(path.join(target, "worktree.config.json"), "{\"mine\":true}\n");

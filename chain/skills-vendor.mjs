@@ -3,6 +3,8 @@
 //   node scripts/skills-vendor.mjs check
 //       Recompute every vendored skill's hash and compare it with
 //       .claude/skills/vendor.lock.json. Exits 1 on any drift. CI runs this.
+//       In an installed repo it also compares every chain file (the station
+//       skills, the engine) with the `chain` hashes in factory.lock.json.
 //
 //   node scripts/skills-vendor.mjs pull <tag>
 //       Download mattpocock/skills at <tag> (via `gh`), replace the vendored
@@ -42,6 +44,8 @@ const LOCK = join(SKILLS, "vendor.lock.json");
 const SOURCE = "mattpocock/skills";
 const GROUPS = ["engineering", "productivity"];
 const LICENSE_FILE = "LICENSE.mattpocock-skills";
+// Written by the installer; absent in the template, which chain:check covers instead.
+const FACTORY_LOCK = join(ROOT, "factory.lock.json");
 
 function filesUnder(dir) {
   const out = [];
@@ -64,6 +68,24 @@ function hashOf(path) {
   return hash.digest("hex");
 }
 
+// The files the installer owns and hashed in factory.lock.json `chain`: station
+// skills, engine, this script. Same LF-normalised hash the installer recorded.
+function chainDrift() {
+  if (!existsSync(FACTORY_LOCK)) return [];
+  const chain = JSON.parse(readFileSync(FACTORY_LOCK, "utf8")).chain ?? {};
+  const drift = [];
+  for (const [rel, sha256] of Object.entries(chain)) {
+    const file = join(ROOT, ...rel.split("/"));
+    if (!existsSync(file)) drift.push(`${rel}: missing`);
+    else if (hashOfText(file) !== sha256) drift.push(`${rel}: changed`);
+  }
+  return drift;
+}
+
+function hashOfText(file) {
+  return createHash("sha256").update(readFileSync(file, "utf8").replace(/\r\n/g, "\n")).digest("hex");
+}
+
 function check() {
   if (!existsSync(LOCK)) {
     console.error(`No ${relative(ROOT, LOCK)}. Run: npm run skills:pull -- <tag>`);
@@ -79,6 +101,15 @@ function check() {
   const license = join(SKILLS, LICENSE_FILE);
   if (!existsSync(license) || hashOf(license) !== lock.license.sha256) {
     drift.push(`${LICENSE_FILE}: missing or changed`);
+  }
+  const chainChanges = chainDrift();
+  if (chainChanges.length > 0) {
+    console.error(
+      `Chain files differ from the install pinned in factory.lock.json:\n` +
+        chainChanges.map((d) => `  - ${d}`).join("\n") +
+        `\n\nChain files are not edited in place. Re-run the template's install to restore them.`,
+    );
+    process.exit(1);
   }
   if (drift.length > 0) {
     console.error(
