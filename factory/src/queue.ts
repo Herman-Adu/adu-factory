@@ -10,6 +10,7 @@ import { HEADER } from "./intake-comment.ts";
 import { surfaceOf, type IssueComment, type IssueFacts } from "./intake.ts";
 import type { Config, Job, Stage } from "./schemas.ts";
 import { isTerminal } from "./stages.ts";
+import { jobId } from "./store.ts";
 
 export type Action = "resume" | "new" | "hold" | "wait" | "skip";
 export interface Row {
@@ -43,13 +44,12 @@ export const slotHolders = (jobs: Job[], roles: ReadonlySet<Role>): Job[] =>
 
 /** The refusal for a full house, shared by `job create` and the needs-info move. Null when a slot is free. */
 export function noSlot(holders: Job[], config: Config): string | null {
-  return holders.length >= config.concurrency ? `concurrency ${config.concurrency} reached; running: ${holders.map((j) => jobName(j.issue)).join(", ")}` : null;
+  return holders.length >= config.concurrency ? `concurrency ${config.concurrency} reached; running: ${holders.map((j) => jobId(j.issue)).join(", ")}` : null;
 }
 
 /** What a job has cost so far, from its verdicts. */
 export const costOf = (j: Job): number => j.verdicts.reduce((sum, v) => sum + (v.costUsd ?? 0), 0);
 
-export const jobName = (issue: number) => `issue-${issue}`;
 
 /** Why `job create` must refuse, one line each; empty means go. */
 export function createRefusals(issue: IssueFacts, config: Config, jobs: Job[], roles: ReadonlySet<Role>): string[] {
@@ -98,7 +98,7 @@ export interface QueueInput {
 
 export function planQueue(input: QueueInput): Row[] {
   const { config, roles } = input;
-  const row = (action: Action, issue: number, job: Job | null, note: string): Row => ({ action, issue, job: job ? jobName(job.issue) : "-", stage: job ? job.stage : "-", note });
+  const row = (action: Action, issue: number, job: Job | null, note: string): Row => ({ action, issue, job: job ? jobId(job.issue) : "-", stage: job ? job.stage : "-", note });
   const byIssue = new Map(input.jobs.map((j) => [j.issue, j]));
   const listed = new Set(input.issues.map((i) => i.number));
   const holders = slotHolders(input.jobs, roles);
