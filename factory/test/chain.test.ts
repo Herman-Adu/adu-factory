@@ -74,6 +74,31 @@ describe("installChain", () => {
       assert.match(r.out, /\.claude\/skills\/make-pr\/SKILL\.md: changed/);
     });
 
+    it("passes with no factory.lock.json, or one without a chain section", () => {
+      installChain(template, target, undefined, null);
+      assert.equal(check().code, 0);
+      fs.writeFileSync(path.join(target, "factory.lock.json"), JSON.stringify({ schemaVersion: 1 }));
+      assert.equal(check().code, 0);
+    });
+
+    it("reports chain and vendored drift together", () => {
+      install();
+      fs.appendFileSync(path.join(target, ".claude/skills/make-pr/SKILL.md"), "\nlocal edit\n");
+      fs.appendFileSync(path.join(target, ".claude/skills/tdd/SKILL.md"), "\nlocal edit\n");
+      const r = check();
+      assert.equal(r.code, 1);
+      assert.match(r.out, /make-pr\/SKILL\.md: changed/);
+      assert.match(r.out, /tdd: changed/);
+    });
+
+    it("fails clearly on an unreadable lock or a path that leaves the repo", () => {
+      installChain(template, target, undefined, null);
+      fs.writeFileSync(path.join(target, "factory.lock.json"), "{not json");
+      assert.match(check().out, /factory\.lock\.json: unreadable/);
+      fs.writeFileSync(path.join(target, "factory.lock.json"), JSON.stringify({ chain: { "../outside.txt": "x" } }));
+      assert.match(check().out, /\.\.\/outside\.txt: outside the repo/);
+    });
+
     it("fails naming a deleted station skill", () => {
       install();
       fs.rmSync(path.join(target, ".claude/skills/finish-work"), { recursive: true });
