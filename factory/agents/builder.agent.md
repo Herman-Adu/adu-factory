@@ -57,7 +57,8 @@ what it printed, or the file and line that shows it. A criterion with no evidenc
 - Commit on the branch with short messages like those in `git log --oneline`. Add files by naming
   them, never with `git add -A`. When you finish, `git status --porcelain` must show nothing.
 - Push your branch and no other: `git push -u origin <branch>`.
-- Check for a PR with `gh pr view <branch>` (`gh pr list` is not allowed). If the branch has none, open it as a
+- Check for a PR with `gh pr view <branch>` (it exits non-zero when there is none; `gh pr list` is
+  not allowed). If the branch has none, open it as a
   draft against the base, with a title in the repo's Conventional Commit style and a body that says
   `Closes #<issue>`, then your Summary. Write the body to a file in the job folder and pass it with
   `gh pr create --draft --base <base> --head <branch> --title "<title>" --body-file <file>`: a multi-line

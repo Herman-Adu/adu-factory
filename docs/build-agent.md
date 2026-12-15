@@ -43,7 +43,8 @@ Launched with `--max-turns 60` and `--max-budget-usd 0.6` (`BUILD_MAX_TURNS`, `B
 shows.
 
 **How they were set (2026-12-15).** Seven live builder runs on `Herman-Adu/factory-fixture` (below).
-The largest was 28 turns and $0.276, so each cap is about twice that: 60 turns, $0.60. They were 80
+The most turns in one run was 28 (#20 round 2) and the most spend was $0.276 (#14, 20 turns), two
+different runs. Each cap is about twice its own maximum: 60 turns, $0.60. They were 80
 and $6 before, a guess made with no run behind it. The fixture's tickets are small (one function and
 a test), so re-measure on a larger repo before trusting the caps there: a cap hit leaves the job in
 `build`, which is safe, only wasteful.
@@ -69,12 +70,20 @@ The proof repo is `Herman-Adu/factory-fixture`, re-installed at template `50cc75
 | #14 | first run, before the PR fix | 1 | BLOCKED: `gh pr create` denied | 20 | $0.276 |
 | #18 | normal ticket | 1 | READY, PR #19, gate passes | 22 | $0.214 |
 | #15 | `.github/CODEOWNERS`, protected path | 1 | BLOCKED, job to `needs-human`, nothing pushed | 4 | $0.072 |
-| #20 | gate failure, bad setup | 1 | READY | 18 | $0.185 |
+| #20 | gate failure, bad setup | 1 | READY; gate then failed on the added check | 18 | $0.185 |
 | #20 | | 2 | BLOCKED: the added check's script was not in the branch | 28 | $0.200 |
 | #24 | gate fails, then passes | 1 | READY, PR #25; gate fails on `readme-lists-exports` | 25 | $0.211 |
 | #24 | | 2 | READY; gate passes, both rounds' gate files kept | 18 | $0.208 |
 
-Builder spend $1.37 over seven runs (mean $0.20, 19 turns).
+Builder spend $1.37 over seven runs (mean $0.20, 19 turns). Run #14 failed on the defect below and
+is counted anyway: it is the most expensive run, so it sets the budget cap conservatively. Intake per
+ticket: #18 $0.077, #24 $0.055, #20 $0.05 to $0.09, #15 $0.23 over three runs.
+
+**Fixture readiness.** The fixture had the `ready-for-agent` queue label, the `surface:contract` and
+`surface:docs` labels, and a `checks.json` that runs (`typecheck`, `test`), but its installed template
+predated the builder, so it was re-installed (PRs #13, #17). `surface:infra` was created for the
+protected-path ticket. Each ticket carries acceptance criteria, and each READY `build.md` cites the
+command output for every criterion.
 
 What the runs showed:
 
