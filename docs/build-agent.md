@@ -80,3 +80,14 @@ reply, a log kept per round. Differences:
   it the previous report and the failing gate output as files.
 - v2 has a spec-writer step before the builder. Ours has none: tickets from `/to-tickets` carry
   acceptance criteria. Revisit if intake lets thin tickets through.
+
+## Known limits
+
+- The Bash allowlist narrows `git` and `gh` to the builder's own branch, but `npm`, `npx` and `node`
+  stay open because the builder must run the repo's checks. They can run arbitrary code inside the
+  worktree. The `--restricted` launch and the gate (protected paths, branch, PR, clean tree) are the
+  backstop, not the allowlist alone.
+- A protected-path edit is caught by the gate after the run, not stopped mid-run.
+- The caps are not yet measured, and the adu-dev#130 demo run has not been done. `factory/live/build.live.ts`
+  is the on-demand suite for it.
+- `node factory/bin/agent.ts check` reads the main checkout, so it lists the builder only after merge.
