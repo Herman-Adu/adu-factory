@@ -4,6 +4,7 @@
 //
 // Only this module decides what a legal move is. Agents ask the orchestrator,
 // the orchestrator calls bin/job, bin/job calls transition().
+import { buildRefusal, type BuildFacts } from "./build.ts";
 import { route } from "./route.ts";
 import type { Config, GateResult, Job, Risk, Stage, Verdict } from "./schemas.ts";
 
@@ -17,7 +18,7 @@ export class IllegalMove extends Error {
 const EDGES: Record<Stage, Stage[]> = {
   queued: ["intake"],
   intake: ["build", "needs-info", "rejected"],
-  build: ["gate"],
+  build: ["gate", "needs-human"],
   gate: ["review", "build", "needs-human", "merging"],
   review: ["approve", "build", "needs-human"],
   approve: ["merging", "needs-human"],
@@ -45,6 +46,8 @@ const gateFailed = (g: GateResult | null, job: Job) => g !== null && !g.passed &
 export interface Facts {
   /** The job's PR is merged on the git host (a human merged it: auto-merge is off). */
   prMerged?: boolean;
+  /** What the builder left behind: its report, the pushed branch, the draft PR, the tree. Needed for build -> gate. */
+  build?: BuildFacts;
 }
 
 /** Returns why the move is refused, or null when it is legal. */
@@ -68,7 +71,12 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
       return verdictOf(job, "intake") === "REJECT" ? null : "intake has not given REJECT";
 
     case "build>gate":
-      return null; // the builder has committed; the gate is what judges it
+      // The builder reports for this round, and the world agrees with it. The gate judges the code.
+      if (verdictOf(job, "builder") !== "PROCEED") return "the builder has not reported READY for this round";
+      return facts.build ? buildRefusal(facts.build) : "the build was not observed (no branch, PR or tree facts)";
+    case "build>needs-human":
+      // BLOCKED is recorded as ESCALATE, the same word the approver uses for "a person must decide".
+      return verdictOf(job, "builder") === "ESCALATE" ? null : "the builder has not reported BLOCKED";
 
     case "gate>review":
       return gatePassed(job.gate, job, "pre-review") ? null : "review requires a passing gate for this round";

@@ -8,8 +8,9 @@
 //   node factory/bin/job.ts intake-record <issue> <run.json>   the intake agent's `claude -p` result: the spine decides
 //   node factory/bin/job.ts intake-post <issue>     post again the comment for the recorded verdict (no agent, no stage change)
 //   node factory/bin/job.ts intake-run <issue>      launch the intake agent, record its verdict, move the job, comment
+//   node factory/bin/job.ts build-run <issue>       make the worktree, launch the builder, record its verdict and cost, move the job
 //   node factory/bin/job.ts stub <issue> <agent>         canned verdict (Phase 1)
-//   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n]
+//   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n] [--worktree path]   (--worktree: required for build -> gate)
 //   node factory/bin/job.ts reviewers <issue>            the routed reviewers
 //   node factory/bin/job.ts resume <issue>               what to do next, from files
 //   node factory/bin/job.ts reopen <issue> --reason "<text>" --by <name>   human only: rejected -> intake
@@ -17,8 +18,12 @@
 //
 // Exit codes: 0 ok, 1 error, 2 usage, 3 refused (illegal move / blocked ticket).
 import { spawnSync } from "node:child_process";
+import path from "node:path";
 import fs from "node:fs";
 
+import { BUILD_FILE, parseBuildMd } from "../src/build.ts";
+import { observeBranch } from "../src/build-observe.ts";
+import { runBuild } from "../src/build-run.ts";
 import { classifyBlockers, isUnblocked } from "../src/frontier.ts";
 import * as gh from "../src/github.ts";
 import { checkIntake, surfaceOf } from "../src/intake.ts";
@@ -27,11 +32,23 @@ import { postRecordedIntake, runIntake } from "../src/intake-run.ts";
 import { recordIntake } from "../src/intake-result.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
-import { IllegalMove, recordVerdict, reopen, transition } from "../src/stages.ts";
-import { JobExists, createJob, jobExists, jobId, listJobs, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
+import { IllegalMove, recordVerdict, reopen, transition, type Facts } from "../src/stages.ts";
+import { JobExists, createJob, jobExists, jobId, listJobs, loadChecks, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 import { stubVerdict } from "../src/stubs.ts";
 
 class Usage extends Error {}
+
+/** The branch and path for an issue, made by the repo's own worktree script, never by hand. */
+function makeWorktree(root: string, issue: number): { path: string; branch: string; base: string } {
+  const script = path.join(root, "factory/bin/worktree.ts");
+  const run = (...a: string[]) => {
+    const p = spawnSync(process.execPath, [script, ...a], { cwd: root, encoding: "utf8" });
+    if (p.status !== 0) throw new Error(`worktree ${a[0]} failed: ${(p.stderr || p.stdout).trim()}`);
+    return p.stdout.trim().split(/\r?\n/).at(-1) as string;
+  };
+  const branch = run("name", String(issue));
+  return { path: run("create", branch), branch, base: loadWorktreeConfig(root).base };
+}
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(`--${name}`);
@@ -144,6 +161,33 @@ function main(argv: string[]): number {
       return c.posted ? 0 : 3;
     }
 
+    case "build-run": {
+      const n = issueArg(args[0]);
+      const repo = gh.repoOf(root);
+      const r = runBuild(root, n, config, loadChecks(root), {
+        readVersion: () => {
+          const p = spawnSync("claude", ["--version"], { encoding: "utf8" });
+          return p.error || p.status !== 0 ? null : p.stdout;
+        },
+        worktree: (issue) => makeWorktree(root, issue),
+        runClaude: (cargs, prompt, cwd) => {
+          const p = spawnSync("claude", cargs, { cwd, input: prompt, encoding: "utf8", timeout: 45 * 60_000, maxBuffer: 64 * 1024 * 1024 });
+          return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit
+        },
+        observe: (wt, branch, issue) => observeBranch(wt, branch, issue, repo),
+      }, now);
+      if (!r.ok) {
+        console.error(`build run refused, nothing recorded: ${r.reason}`);
+        return 3;
+      }
+      console.log(`build: STATUS ${r.status}, ${jobId(n)} is now ${r.stage}${r.costUsd === null ? "" : `, cost $${r.costUsd}`}`);
+      if (r.refused !== null) {
+        console.error(`not moved to gate: ${r.refused}`);
+        return 3;
+      }
+      return 0;
+    }
+
     case "show":
       console.log(JSON.stringify(readJob(root, jobId(issueArg(args[0]))), null, 2));
       return 0;
@@ -180,7 +224,15 @@ function main(argv: string[]): number {
       const prFlag = flag(args, "pr");
       if (prFlag) job = { ...job, pr: Number(prFlag) };
       // The one fact the spine has to look up itself: has a human merged the PR?
-      const facts = to === "merged" && job.pr !== null ? { prMerged: gh.isPrMerged(gh.repoOf(root), job.pr, root) } : {};
+      const facts: Facts = to === "merged" && job.pr !== null ? { prMerged: gh.isPrMerged(gh.repoOf(root), job.pr, root) } : {};
+      if (job.stage === "build" && to === "gate") {
+        const wt = flag(args, "worktree");
+        if (!wt) throw new Usage("build -> gate needs --worktree <path>: the spine looks at the branch, the PR and the tree itself");
+        const file = path.join(root, "factory/jobs", jobId(n), BUILD_FILE);
+        const report = fs.existsSync(file) ? parseBuildMd(fs.readFileSync(file, "utf8")) : null;
+        const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: wt, encoding: "utf8" }).stdout.trim();
+        facts.build = { ...observeBranch(wt, branch, n, gh.repoOf(root)), report };
+      }
       job = transition(job, to, config, flag(args, "by") ?? "orchestrator", now, facts);
       writeJob(root, job);
       console.log(`${jobId(n)}: ${job.stage} (round ${job.round})`);

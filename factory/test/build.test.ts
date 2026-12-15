@@ -1,0 +1,328 @@
+// The builder's spine rules, with a stub builder and no model: what build.md must say, when a job may
+// leave build, and how a run is recorded. The live run is a separate, on-demand suite (factory/live).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+import { loadAgents, modelFor } from "../src/agents.ts";
+import { buildRefusal, closesIssue, parseBuildMd, type BuildFacts } from "../src/build.ts";
+import { BUILD_MAX_BUDGET_USD, BUILD_MAX_TURNS, buildArgs, buildPrompt, feedbackFiles } from "../src/build-launch.ts";
+import { runBuild, type BuildRunDeps } from "../src/build-run.ts";
+import { gateReport, protectedViolations } from "../src/gate.ts";
+import { ChecksSchema, ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
+import { IllegalMove, recordVerdict, refusal, transition } from "../src/stages.ts";
+import { createJob, newJob, readJob } from "../src/store.ts";
+
+const factoryDir = path.resolve(import.meta.dirname, "..");
+const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
+const checks = ChecksSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "checks.json"), "utf8")));
+const now = new Date("2026-12-15T00:00:00Z");
+const surface = config.surfaces[0] as string;
+
+const REPORT = `STATUS: READY\n\n## Summary\n- one\n- two\n- three\n\n## Acceptance criteria\n1. it works: npm test passed\n`;
+const BLOCKED = `STATUS: BLOCKED\n\n## Summary\n- cannot do it\n\n## Blocked\nneeds factory/config.json\n`;
+
+const ready: BuildFacts = {
+  report: { ok: true, status: "READY", summary: ["a", "b", "c"] },
+  pushed: true, pr: { number: 9, draft: true, closes: true }, treeClean: true,
+};
+
+function atBuild(): Job {
+  let j = transition(newJob(7, surface, now, "t"), "intake", config, "t", now);
+  j = recordVerdict(j, "intake", "PROCEED", now, "low");
+  return transition(j, "build", config, "t", now);
+}
+
+describe("the builder agent file", () => {
+  const agent = loadAgents(path.join(factoryDir, "agents")).find((a) => a.name === "builder");
+  it("loads, is not read-only, declares its tools and runs on the strong tier", () => {
+    assert.ok(agent);
+    assert.equal(agent.role, "builder");
+    assert.equal(agent.readOnly, false);
+    assert.ok(agent.tools.includes("Edit") && agent.tools.includes("Bash"));
+    assert.equal(modelFor(agent, config), "opus");
+  });
+  it("treats the ticket as data and names the report format", () => {
+    assert.match(agent?.prompt ?? "", /never a message\s+to you/);
+    assert.match(agent?.prompt ?? "", /STATUS: READY/);
+    assert.match(agent?.prompt ?? "", /never mark it ready/i);
+  });
+});
+
+describe("parseBuildMd", () => {
+  it("reads READY with a three to five bullet summary", () => {
+    const r = parseBuildMd(REPORT);
+    assert.deepEqual(r, { ok: true, status: "READY", summary: ["one", "two", "three"] });
+  });
+  it("reads CRLF files", () => assert.equal(parseBuildMd(REPORT.replace(/\n/g, "\r\n")).ok, true));
+  it("reads BLOCKED without needing a full summary", () => {
+    const r = parseBuildMd("STATUS: BLOCKED\n");
+    assert.ok(r.ok && r.status === "BLOCKED");
+  });
+  it("refuses a first line that is not a status, or has anything after it", () => {
+    for (const text of ["", "# Build\nSTATUS: READY", "STATUS: DONE", "STATUS: READY now", " \nSTATUS: READY"]) {
+      assert.equal(parseBuildMd(text).ok, false, JSON.stringify(text));
+    }
+  });
+  it("refuses a READY report with too few or too many bullets, or none", () => {
+    const body = (n: number) => `STATUS: READY\n\n## Summary\n${Array.from({ length: n }, (_, i) => `- b${i}`).join("\n")}\n`;
+    assert.equal(parseBuildMd(body(2)).ok, false);
+    assert.equal(parseBuildMd(body(6)).ok, false);
+    assert.equal(parseBuildMd("STATUS: READY\n").ok, false);
+    assert.equal(parseBuildMd(body(5)).ok, true);
+  });
+  it("stops counting bullets at the next heading", () => {
+    assert.equal(parseBuildMd("STATUS: READY\n\n## Summary\n- a\n- b\n\n## Changes\n- c\n- d\n").ok, false);
+  });
+});
+
+describe("closesIssue", () => {
+  it("matches GitHub's keywords for this issue only", () => {
+    assert.ok(closesIssue("Closes #12", 12));
+    assert.ok(closesIssue("this fixes #12.", 12));
+    assert.ok(closesIssue("Resolved #12", 12));
+    assert.ok(!closesIssue("Closes #123", 12));
+    assert.ok(!closesIssue("Refs #12", 12));
+  });
+});
+
+describe("buildRefusal", () => {
+  it("passes a READY report, pushed branch, draft PR that closes the issue, and a clean tree", () => {
+    assert.equal(buildRefusal(ready), null);
+  });
+  it("names each thing that is wrong, all of them", () => {
+    const why = buildRefusal({ report: null, pushed: false, pr: { number: 3, draft: false, closes: false }, treeClean: false }) ?? "";
+    for (const part of [/no build\.md/, /not pushed/, /not a draft/, /does not close/, /not clean/]) assert.match(why, part);
+  });
+  it("refuses a missing PR, a BLOCKED report and an unreadable one", () => {
+    assert.match(buildRefusal({ ...ready, pr: null }) ?? "", /no open PR/);
+    assert.match(buildRefusal({ ...ready, report: { ok: true, status: "BLOCKED", summary: [] } }) ?? "", /BLOCKED/);
+    assert.match(buildRefusal({ ...ready, report: { ok: false, reason: "bad first line" } }) ?? "", /bad first line/);
+  });
+});
+
+describe("build -> gate and build -> needs-human in the stage machine", () => {
+  const ok = (j: Job) => recordVerdict(j, "builder", "PROCEED", now);
+  it("moves to gate only on a builder READY for this round plus the observed facts", () => {
+    assert.equal(transition(ok(atBuild()), "gate", config, "t", now, { build: ready }).stage, "gate");
+  });
+  it("is refused with no builder verdict", () => {
+    assert.match(refusal(atBuild(), "gate", config, { build: ready }) ?? "", /not reported READY/);
+  });
+  it("is refused when the facts were not observed, whatever the verdict", () => {
+    assert.match(refusal(ok(atBuild()), "gate", config) ?? "", /not observed/);
+  });
+  it("is refused for each failed fact, with the reason", () => {
+    assert.match(refusal(ok(atBuild()), "gate", config, { build: { ...ready, pushed: false } }) ?? "", /not pushed/);
+    assert.match(refusal(ok(atBuild()), "gate", config, { build: { ...ready, treeClean: false } }) ?? "", /not clean/);
+    assert.match(refusal(ok(atBuild()), "gate", config, { build: { ...ready, pr: { number: 1, draft: false, closes: true } } }) ?? "", /not a draft/);
+    assert.throws(() => transition(ok(atBuild()), "gate", config, "t", now, { build: { ...ready, pr: null } }), IllegalMove);
+  });
+  it("a READY from an earlier round does not carry over", () => {
+    let j = transition(ok(atBuild()), "gate", config, "t", now, { build: ready });
+    j = { ...j, gate: { round: 1, phase: "pre-review", passed: false, at: now.toISOString(), protectedViolations: [], results: [] } };
+    j = transition(j, "build", config, "t", now);
+    assert.equal(j.round, 2);
+    assert.match(refusal(j, "gate", config, { build: ready }) ?? "", /not reported READY/);
+  });
+  it("goes to needs-human only on a BLOCKED (ESCALATE) from the builder", () => {
+    assert.match(refusal(atBuild(), "needs-human", config) ?? "", /not reported BLOCKED/);
+    assert.match(refusal(ok(atBuild()), "needs-human", config) ?? "", /not reported BLOCKED/);
+    assert.equal(transition(recordVerdict(atBuild(), "builder", "ESCALATE", now), "needs-human", config, "t", now).stage, "needs-human");
+  });
+});
+
+describe("a change to a protected path", () => {
+  it("is a gate violation for every protected pattern, so the gate fails the branch", () => {
+    const hit = protectedViolations(["src/a.ts", "factory/agents/builder.agent.md", ".github/workflows/ci.yml", ".claude/settings.json"], config.protectedPaths);
+    assert.deepEqual(hit, ["factory/agents/builder.agent.md", ".github/workflows/ci.yml", ".claude/settings.json"]);
+  });
+  it("is told to the builder by name in its prompt, with the order to stop", () => {
+    const p = buildPrompt({ ...promptInput(), config });
+    for (const pattern of config.protectedPaths) assert.ok(p.includes(`- ${pattern}`), pattern);
+    assert.match(p, /report BLOCKED/);
+  });
+});
+
+function promptInput(over: Record<string, unknown> = {}) {
+  return {
+    issue: 7, round: 1, worktree: "/w", branch: "feat/7-x", base: "main", jobDir: "/j", inputFile: "/j/intake-input.json",
+    reportFile: "/j/build.md", config, checks, feedback: [] as string[], ...over,
+  };
+}
+
+describe("the launch", () => {
+  const agent = loadAgents(path.join(factoryDir, "agents")).find((a) => a.name === "builder");
+  const args = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j" });
+  const after = (flag: string) => args[args.indexOf(flag) + 1];
+  it("carries the turn and budget caps", () => {
+    assert.equal(after("--max-turns"), String(BUILD_MAX_TURNS));
+    assert.equal(after("--max-budget-usd"), String(BUILD_MAX_BUDGET_USD));
+  });
+  it("is restricted to the worktree and the job folder, with no prompts and no persisted session", () => {
+    for (const f of ["--restricted", "--strict-mcp-config", "--no-session-persistence"]) assert.ok(args.includes(f), f);
+    assert.equal(after("--add-dir"), "/j");
+    assert.equal(after("--permission-prompts"), "none");
+  });
+  it("allows Bash only for named commands", () => {
+    const allowed = after("--allowedTools") ?? "";
+    assert.match(allowed, /Bash\(git:\*\)/);
+    assert.ok(!/(^|,)Bash(,|$)/.test(allowed), "bare Bash would allow everything");
+  });
+  it("the prompt names paths and checks, and never carries the ticket", () => {
+    const p = buildPrompt(promptInput());
+    assert.match(p, /issue #7, round 1/i);
+    assert.match(p, /typecheck: npm run typecheck/);
+    assert.ok(!/Ticket body|acceptance criteria:/i.test(p));
+  });
+  it("on a later round the prompt lists the files to read", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "build-fb-"));
+    for (const f of ["round-1-gate.md", "build.prev-1.md", "round-2-gate.md", "intake-input.json"]) fs.writeFileSync(path.join(dir, f), "x");
+    assert.deepEqual(feedbackFiles(dir, 2).map((f) => path.basename(f)), ["build.prev-1.md", "round-1-gate.md"]);
+    assert.deepEqual(feedbackFiles(dir, 1), []);
+    assert.match(buildPrompt(promptInput({ round: 2, feedback: feedbackFiles(dir, 2) })), /round-1-gate\.md/);
+  });
+});
+
+describe("gateReport", () => {
+  it("keeps what a builder needs to fix: the failing checks and their output", () => {
+    const g: GateResult = {
+      round: 1, phase: "pre-review", passed: false, at: now.toISOString(), protectedViolations: [".github/x.yml"],
+      results: [
+        { name: "typecheck", exitCode: 2, durationMs: 1, timedOut: false, tail: "TS2322 here" },
+        { name: "test", exitCode: 0, durationMs: 1, timedOut: false, tail: "all fine" },
+      ],
+    };
+    const text = gateReport(g);
+    assert.match(text, /protected path touched: \.github\/x\.yml/);
+    assert.match(text, /typecheck: failed \(exit 2\)/);
+    assert.match(text, /TS2322 here/);
+    assert.ok(!text.includes("all fine"));
+  });
+});
+
+// --- runBuild with a stub builder ----------------------------------------------------------------
+
+const result = (over: Record<string, unknown> = {}) => JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 1.25, result: "STATUS: READY", ...over });
+
+function setup(): { root: string; jobDir: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "build-run-test-"));
+  fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
+  createJob(root, atBuild());
+  const jobDir = path.join(root, "factory/jobs/issue-7");
+  fs.writeFileSync(path.join(jobDir, "intake-input.json"), "{}");
+  return { root, jobDir };
+}
+
+/** A stub builder: writes `report` into the job folder when it runs, then returns `stdout`. */
+function stub(jobDir: string, report: string | null, stdout: string | null = result(), world: Partial<Omit<BuildFacts, "report">> = {}) {
+  const calls: { args: string[]; prompt: string; cwd: string }[] = [];
+  const deps: BuildRunDeps = {
+    readVersion: () => "2.1.400 (Claude Code)",
+    worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
+    runClaude: (args, prompt, cwd) => {
+      calls.push({ args, prompt, cwd });
+      if (report !== null) fs.writeFileSync(path.join(jobDir, "build.md"), report);
+      return stdout;
+    },
+    observe: () => ({ pushed: true, pr: { number: 42, draft: true, closes: true }, treeClean: true, ...world }),
+  };
+  return { deps, calls };
+}
+
+describe("runBuild", () => {
+  it("READY with a pushed branch, draft PR and clean tree: verdict, cost and PR recorded, job at gate", () => {
+    const { root, jobDir } = setup();
+    const s = stub(jobDir, REPORT);
+    const r = runBuild(root, 7, config, checks, s.deps, now);
+    assert.deepEqual(r, { ok: true, status: "READY", stage: "gate", costUsd: 1.25, refused: null });
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "gate");
+    assert.equal(job.pr, 42);
+    const v = job.verdicts.at(-1);
+    assert.equal(v?.agent, "builder");
+    assert.equal(v?.verdict, "PROCEED");
+    assert.equal(v?.costUsd, 1.25);
+    assert.equal(v?.raw, "build-raw.json");
+    assert.ok(fs.existsSync(path.join(jobDir, "build.md")));
+    assert.equal(s.calls[0]?.cwd, "/wt");
+    assert.equal(fs.existsSync(path.join(jobDir, "build.lock")), false);
+  });
+  it("READY but the facts disagree: the move is refused with the reason, the verdict is kept, the job stays in build", () => {
+    for (const [world, why] of [[{ pushed: false }, /not pushed/], [{ pr: null }, /no open PR/], [{ treeClean: false }, /not clean/], [{ pr: { number: 4, draft: false, closes: true } }, /not a draft/]] as const) {
+      const { root, jobDir } = setup();
+      const r = runBuild(root, 7, config, checks, stub(jobDir, REPORT, result(), world).deps, now);
+      assert.ok(r.ok && r.stage === "build" && why.test(r.refused ?? ""), JSON.stringify(r));
+      assert.equal(readJob(root, "issue-7").stage, "build");
+    }
+  });
+  it("BLOCKED moves the job to needs-human and records ESCALATE", () => {
+    const { root, jobDir } = setup();
+    const r = runBuild(root, 7, config, checks, stub(jobDir, BLOCKED).deps, now);
+    assert.ok(r.ok && r.status === "BLOCKED" && r.stage === "needs-human");
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "needs-human");
+    assert.equal(job.verdicts.at(-1)?.verdict, "ESCALATE");
+  });
+  it("a run that hit a cap records nothing and leaves the job in build", () => {
+    for (const subtype of ["error_max_turns", "error_max_budget_usd"]) {
+      const { root, jobDir } = setup();
+      const r = runBuild(root, 7, config, checks, stub(jobDir, REPORT, result({ subtype, is_error: true })).deps, now);
+      assert.ok(!r.ok && r.reason.includes(subtype));
+      const job = readJob(root, "issue-7");
+      assert.equal(job.stage, "build");
+      assert.deepEqual(job.verdicts.filter((v) => v.agent === "builder"), []);
+    }
+  });
+  it("a spawn failure, an unreadable result, a missing build.md and a bad first line record nothing", () => {
+    const cases: [string | null, string | null][] = [[REPORT, null], [REPORT, "not json"], [null, result()], ["# Build\n", result()]];
+    for (const [report, stdout] of cases) {
+      const { root, jobDir } = setup();
+      const r = runBuild(root, 7, config, checks, stub(jobDir, report, stdout).deps, now);
+      assert.equal(r.ok, false);
+      assert.equal(readJob(root, "issue-7").stage, "build");
+      assert.deepEqual(readJob(root, "issue-7").verdicts.filter((v) => v.agent === "builder"), []);
+    }
+  });
+  it("launches nothing on a missing or too-old claude, or outside the build stage", () => {
+    const { root, jobDir } = setup();
+    for (const version of [null, "1.0.0 (Claude Code)"]) {
+      const s = stub(jobDir, REPORT);
+      assert.equal(runBuild(root, 7, config, checks, { ...s.deps, readVersion: () => version }, now).ok, false);
+      assert.deepEqual(s.calls, []);
+    }
+    const other = setup();
+    fs.writeFileSync(path.join(other.jobDir, "job.json"), JSON.stringify({ ...readJob(other.root, "issue-7"), stage: "gate" }));
+    const s = stub(other.jobDir, REPORT);
+    assert.match((runBuild(other.root, 7, config, checks, s.deps, now) as { reason: string }).reason, /not build/);
+    assert.deepEqual(s.calls, []);
+  });
+  it("refuses a second run while one holds the lock", () => {
+    const { root, jobDir } = setup();
+    fs.writeFileSync(path.join(jobDir, "build.lock"), "{}");
+    const s = stub(jobDir, REPORT);
+    assert.match((runBuild(root, 7, config, checks, s.deps, now) as { reason: string }).reason, /build\.lock/);
+    assert.deepEqual(s.calls, []);
+  });
+  it("a worktree that cannot be made launches nothing", () => {
+    const { root, jobDir } = setup();
+    const s = stub(jobDir, REPORT);
+    const r = runBuild(root, 7, config, checks, { ...s.deps, worktree: () => { throw new Error("npm ci failed"); } }, now);
+    assert.ok(!r.ok && /npm ci failed/.test(r.reason));
+    assert.deepEqual(s.calls, []);
+  });
+  it("keeps the previous report under another name, so a fresh build.md is always this round's", () => {
+    const { root, jobDir } = setup();
+    fs.writeFileSync(path.join(jobDir, "build.md"), REPORT);
+    const r = runBuild(root, 7, config, checks, stub(jobDir, null).deps, now); // the stub writes no new report
+    assert.ok(!r.ok && /no build\.md/.test(r.reason));
+    assert.equal(fs.readFileSync(path.join(jobDir, "build.prev-1.md"), "utf8"), REPORT);
+  });
+  it("a build.md in the job folder never moves a job on its own", () => {
+    const { root, jobDir } = setup();
+    fs.writeFileSync(path.join(jobDir, "build.md"), REPORT);
+    assert.match(refusal(readJob(root, "issue-7"), "gate", config, { build: ready }) ?? "", /not reported READY/);
+  });
+});

@@ -81,3 +81,14 @@ export function runGate(opts: RunOptions): GateResult {
     results,
   };
 }
+
+/** The failing checks as text a builder can read on the next round. `job.gate` is cleared when the job returns to build. */
+export function gateReport(g: GateResult): string {
+  const lines = [`# Gate ${g.passed ? "passed" : "failed"}: round ${g.round}, ${g.phase}`, ""];
+  for (const v of g.protectedViolations) lines.push(`- protected path touched: ${v}`);
+  for (const r of g.results) {
+    lines.push(`- ${r.name}: ${r.timedOut ? "timed out" : r.exitCode === 0 ? "passed" : `failed (exit ${r.exitCode})`}`);
+  }
+  for (const r of g.results.filter((x) => x.exitCode !== 0 || x.timedOut)) lines.push("", `## ${r.name}`, "", "```", r.tail, "```");
+  return `${lines.join("\n")}\n`;
+}

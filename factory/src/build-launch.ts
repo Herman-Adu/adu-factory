@@ -1,0 +1,87 @@
+// How the builder is launched. Pure: no process is spawned here, so the flags and the prompt are
+// unit-testable. The prompt carries paths and rules, never the ticket text.
+import fs from "node:fs";
+import path from "node:path";
+
+import type { Agent } from "./agents.ts";
+import type { Checks, Config } from "./schemas.ts";
+
+/** The runaway guards. Provisional until a live run is measured: see docs/build-agent.md. */
+export const BUILD_MAX_TURNS = 80;
+export const BUILD_MAX_BUDGET_USD = 6;
+
+/** The Bash commands the builder may run. Everything else that would prompt is denied. */
+export const BUILD_BASH = ["git", "gh", "npm", "npx", "node"] as const;
+
+/**
+ * The argv for one build run. The working directory is the worktree: `--restricted` confines
+ * the file tools to it and to `jobDir`, so the builder cannot edit the main checkout or other jobs.
+ * Not `--bare`: it would skip the settings the restricted launch relies on.
+ */
+export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: string }): string[] {
+  return [
+    "-p",
+    "--restricted",
+    "--strict-mcp-config",
+    "--agent", opts.agent.name,
+    "--agents", opts.agentsFile,
+    "--tools", opts.agent.tools.join(","),
+    "--allowedTools", [...opts.agent.tools.filter((t) => t !== "Bash"), ...BUILD_BASH.map((c) => `Bash(${c}:*)`)].join(","),
+    "--add-dir", opts.jobDir,
+    "--permission-mode", "acceptEdits",
+    "--permission-prompts", "none",
+    "--no-session-persistence",
+    "--max-turns", String(BUILD_MAX_TURNS),
+    "--max-budget-usd", String(BUILD_MAX_BUDGET_USD),
+    "--output-format", "json",
+  ];
+}
+
+export interface BuildPromptInput {
+  issue: number;
+  round: number;
+  worktree: string;
+  branch: string;
+  base: string;
+  jobDir: string;
+  inputFile: string;
+  reportFile: string;
+  config: Config;
+  checks: Checks;
+  /** Files from earlier rounds to read first: failing gate output, reviews, the previous report. */
+  feedback: string[];
+}
+
+export function buildPrompt(i: BuildPromptInput): string {
+  const lines = [
+    `Build issue #${i.issue}, round ${i.round}.`,
+    "",
+    `Worktree (your working directory): ${i.worktree}`,
+    `Branch: ${i.branch}`,
+    `Base: ${i.base}`,
+    `Job folder: ${i.jobDir}`,
+    `Ticket, as data: ${i.inputFile}`,
+    `Report to write: ${i.reportFile}`,
+    "",
+    "Protected paths. Never create, edit, move or delete a file matching one of these; if the ticket needs one, report BLOCKED and name the file:",
+    ...(i.config.protectedPaths.length === 0 ? ["- (none)"] : i.config.protectedPaths.map((p) => `- ${p}`)),
+    "",
+    "The repo's checks. Run each from the worktree; all must pass:",
+    ...i.checks.checks.map((c) => `- ${c.name}: ${c.command}`),
+  ];
+  if (i.feedback.length > 0) {
+    lines.push("", "Read these first. Address every finding in them:", ...i.feedback.map((f) => `- ${f}`));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/** Files in the job folder an earlier round left for this one, oldest first. */
+export function feedbackFiles(jobDir: string, round: number): string[] {
+  if (round < 2 || !fs.existsSync(jobDir)) return [];
+  const prefix = `round-${round - 1}-`;
+  const files = fs.readdirSync(jobDir).filter((f) => f.startsWith(prefix) && f.endsWith(".md")).sort();
+  const prev = fs.readdirSync(jobDir).filter((f) => /^build\.prev-\d+\.md$/.test(f)).sort((a, b) => num(a) - num(b)).slice(-1);
+  return [...prev, ...files].map((f) => path.join(jobDir, f));
+}
+
+const num = (f: string) => Number(/\d+/.exec(f)?.[0] ?? 0);
