@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "base": "main",
+  "review": "local",
   "copy": [],
   "postSetup": [["npm", "ci", "--prefer-offline"]],
   "verify": {
