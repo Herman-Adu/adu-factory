@@ -23,6 +23,7 @@ export function reviewArgs(opts: { agent: Agent; agentsFile: string; jobDir: str
     "--strict-mcp-config",
     "--agent", opts.agent.name,
     "--agents", opts.agentsFile,
+    "--tools", opts.agent.tools.join(","),
     "--add-dir", opts.jobDir,
     "--permission-prompts", "none",
     "--no-session-persistence",

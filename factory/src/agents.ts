@@ -140,7 +140,7 @@ export function modelFor(agent: Agent, config: Config, risk?: Risk | null): stri
   const table = Object.assign(Object.create(null) as Record<string, unknown>, DEFAULT_TIERS, config.tiers ?? {});
   const alias = Object.hasOwn(table, tier) ? table[tier] : undefined;
   if (typeof alias !== "string" || alias === "") {
-    throw new Error(`${agent.name}: ${agent.name} resolves to tier "${tier}" (config.models.${agent.role}${agent.role === "reviewer" ? " or config.reviewerTiers" : ""}), which is not a known tier`);
+    throw new Error(`${agent.name}: resolves to tier "${tier}" (config.models.${agent.role}${agent.role === "reviewer" ? " or config.reviewerTiers" : ""}), which is not a known tier`);
   }
   return alias;
 }

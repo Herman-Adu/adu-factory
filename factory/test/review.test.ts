@@ -143,6 +143,7 @@ describe("launch flags", () => {
     assert.equal(after("--max-turns"), String(REVIEW_MAX_TURNS));
     assert.equal(after("--max-budget-usd"), String(REVIEW_MAX_BUDGET_USD));
     assert.equal(after("--add-dir"), "/jobs/issue-7");
+    assert.deepEqual(after("--tools")?.split(","), agent.tools);
     assert.ok(!args.includes("--allowedTools") && !args.includes("--permission-mode"));
     assert.ok(JSON.parse(after("--json-schema") as string).properties.verdict);
   });
