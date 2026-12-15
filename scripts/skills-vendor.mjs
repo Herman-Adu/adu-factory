@@ -3,6 +3,8 @@
 //   node scripts/skills-vendor.mjs check
 //       Recompute every vendored skill's hash and compare it with
 //       .claude/skills/vendor.lock.json. Exits 1 on any drift. CI runs this.
+//       In an installed repo it also compares every chain file (the station
+//       skills, the engine) with the `chain` hashes in factory.lock.json.
 //
 //   node scripts/skills-vendor.mjs pull <tag>
 //       Download mattpocock/skills at <tag> (via `gh`), replace the vendored
@@ -30,7 +32,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
@@ -42,6 +44,8 @@ const LOCK = join(SKILLS, "vendor.lock.json");
 const SOURCE = "mattpocock/skills";
 const GROUPS = ["engineering", "productivity"];
 const LICENSE_FILE = "LICENSE.mattpocock-skills";
+// Written by the installer; absent in the template, which chain:check covers instead.
+const FACTORY_LOCK = join(ROOT, "factory.lock.json");
 
 function filesUnder(dir) {
   const out = [];
@@ -64,6 +68,35 @@ function hashOf(path) {
   return hash.digest("hex");
 }
 
+// The files the installer owns and hashed in factory.lock.json `chain`: station
+// skills, engine, this script. Same LF-normalised hash the installer recorded
+// (factory/src/chain.ts); this script ships alone, so it cannot import that.
+function chainDrift() {
+  if (!existsSync(FACTORY_LOCK)) return [];
+  let chain;
+  try {
+    chain = JSON.parse(readFileSync(FACTORY_LOCK, "utf8")).chain ?? {};
+  } catch (e) {
+    return [`factory.lock.json: unreadable (${e.message})`];
+  }
+  if (typeof chain !== "object" || chain === null || Array.isArray(chain)) {
+    return ["factory.lock.json: `chain` is not an object"];
+  }
+  const drift = [];
+  for (const [rel, sha256] of Object.entries(chain)) {
+    const file = resolve(ROOT, rel);
+    // The lock is data: a path that leaves the repo is not ours to read.
+    if (isAbsolute(rel) || relative(ROOT, file).split(sep).includes("..")) drift.push(`${rel}: outside the repo`);
+    else if (!existsSync(file) || !statSync(file).isFile()) drift.push(`${rel}: missing`);
+    else if (hashOfText(file) !== sha256) drift.push(`${rel}: changed`);
+  }
+  return drift;
+}
+
+function hashOfText(file) {
+  return createHash("sha256").update(readFileSync(file, "utf8").replace(/\r\n/g, "\n")).digest("hex");
+}
+
 function check() {
   if (!existsSync(LOCK)) {
     console.error(`No ${relative(ROOT, LOCK)}. Run: npm run skills:pull -- <tag>`);
@@ -80,6 +113,14 @@ function check() {
   if (!existsSync(license) || hashOf(license) !== lock.license.sha256) {
     drift.push(`${LICENSE_FILE}: missing or changed`);
   }
+  const chainChanges = chainDrift();
+  if (chainChanges.length > 0) {
+    console.error(
+      `Chain files differ from the install pinned in factory.lock.json:\n` +
+        chainChanges.map((d) => `  - ${d}`).join("\n") +
+        `\n\nChain files are not edited in place. Re-run the template's install to restore them.\n`,
+    );
+  }
   if (drift.length > 0) {
     console.error(
       `Vendored skills differ from ${lock.source}@${lock.ref} (${lock.commit.slice(0, 7)}):\n` +
@@ -88,8 +129,8 @@ function check() {
         `  npm run skills:pull -- <tag>\n` +
         `and review the diff. A deliberate local patch needs its own lock entry and a note in .claude/skills/README.md.`,
     );
-    process.exit(1);
   }
+  if (drift.length > 0 || chainChanges.length > 0) process.exit(1);
   console.log(
     `Vendored skills: ${Object.keys(lock.skills).length} match ${lock.source}@${lock.ref} (${lock.commit.slice(0, 7)}).`,
   );
