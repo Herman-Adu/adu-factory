@@ -95,3 +95,24 @@ describe("renderRungs", () => {
     expect(next({ ...base, worktree: null })).toBe("start-work");
   });
 });
+
+describe("renderRungs in local review mode", () => {
+  const local = { ...base, review: "local", commitsAhead: 1, pr: 90, reviewed: false, threads: { open: 0, resolved: 0 } };
+
+  it("never lists resolve-review-suggestions, and next points at finish-work after make-pr", () => {
+    const out = renderRungs(local);
+    expect(out).not.toContain("resolve-review-suggestions");
+    expect(out).toContain("← next: finish-work");
+    expect(out.split("\n").length).toBe(6);
+  });
+
+  it("before a PR exists, next is make-pr and resolve is still absent", () => {
+    const out = renderRungs({ ...local, pr: null, threads: null });
+    expect(out).toContain("← next: make-pr");
+    expect(out).not.toContain("resolve-review-suggestions");
+  });
+
+  it("copilot mode keeps the rung", () => {
+    expect(renderRungs({ ...local, review: "copilot" })).toContain("resolve-review-suggestions #90");
+  });
+});

@@ -26,9 +26,11 @@ station turn whose final message lacks the `Rungs for Issue` header.
 | `resolve-review-suggestions` | a PR exists, a review has landed on it, and zero review threads are unresolved (`(no threads)` or `(<n> resolved)`). Before any review it reads `(awaiting review)`; open threads name the blocker |
 | `finish-work` | the PR is merged and its worktree is gone |
 
+With `"review": "local"` in `worktree.config.json` there is no `resolve-review-suggestions` rung at all, so `← next:` goes from `make-pr` to `finish-work` (`docs/agents/copilot-review.md`).
+
 `← next:` marks the first unticked rung, and reads `none` once all are ticked. A merged PR ticks every rung before `finish-work`; with the worktree gone the script finds that PR by its branch name, so the block still prints after teardown. Thread state needs GraphQL; where that is blocked (cloud sessions) the rung reads `(review threads unreadable)` and stays unticked until the merge, failing closed.
 
-The flow: `make-pr` opens the PR as a draft and ends with `← next: resolve-review-suggestions` (awaiting review). The resolve station fixes threads, waits for the review of the new head, leaves the PR a draft, and with no thread left open hands to `finish-work`. If it stops without handing on, it says why. `finish-work` is one command, `node scripts/worktree.mjs finish <issue>`, which the owner can run in a terminal with no agent: it marks the PR ready, which starts the `verify` check on GitHub, waits for it and the review, then merges and tears down. It prints the rung block last, also when it refuses.
+The flow (`copilot` mode; in `local` mode `make-pr` ends with `← next: finish-work`): `make-pr` opens the PR as a draft and ends with `← next: resolve-review-suggestions` (awaiting review). The resolve station fixes threads, waits for the review of the new head, leaves the PR a draft, and with no thread left open hands to `finish-work`. If it stops without handing on, it says why. `finish-work` is one command, `node scripts/worktree.mjs finish <issue>`, which the owner can run in a terminal with no agent: it marks the PR ready, which starts the `verify` check on GitHub, waits for it and the review, then merges and tears down. It prints the rung block last, also when it refuses.
 
 ## Rules
 

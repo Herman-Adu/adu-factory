@@ -422,3 +422,27 @@ describe("copilotReviewVerdict", () => {
     });
   });
 });
+
+describe("copilotReviewVerdict in local review mode", () => {
+  it("passes with no Copilot review at all, and says which head", () => {
+    const v = copilotReviewVerdict({ reviews: [], head: HEAD, review: "local" });
+    expect(v.ok).toBe(true);
+    expect(v.localReview).toBe(true);
+    expect(v.head).toBe(HEAD);
+  });
+
+  it("still refuses a head that moved since it was cleared", () => {
+    const v = copilotReviewVerdict({ reviews: [], head: HEAD, expectedHead: "other", review: "local" });
+    expect(v.ok).toBe(false);
+    expect(v.moved).toBe(true);
+  });
+
+  it("still refuses without a head sha", () => {
+    expect(copilotReviewVerdict({ reviews: [], head: "", review: "local" }).ok).toBe(false);
+  });
+
+  it("copilot mode, the default, still waits", () => {
+    expect(copilotReviewVerdict({ reviews: [], head: HEAD, review: "copilot" }).ok).toBe(false);
+    expect(copilotReviewVerdict({ reviews: [], head: HEAD }).ok).toBe(false);
+  });
+});

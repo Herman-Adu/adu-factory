@@ -4,7 +4,30 @@ Copilot code review is paid per review. The policy is **one manual Copilot
 review per PR, on the final head, and no paid re-review after
 `/resolve-review-suggestions` fixes.**
 
-## What the gate accepts
+## Review mode: `copilot` or `local`
+
+One owner setting in `worktree.config.json`: `"review": "copilot" | "local"`.
+Absent means `copilot`, today's behaviour. The owner sets it once; agents never
+change it and never waive per PR.
+
+- `copilot`: everything below applies.
+- `local`: for a repo with Copilot review switched off. `make-pr` ends by running
+  `/code-review` and any repo-specific review skill its `CLAUDE.md` names, and ticking the PR
+  checklist, and asks for no Copilot review. `gate` and `finish` wait for none:
+  `finish <n>` merges once `verify` and `conventions` pass, with no
+  `--waive-review` or `--head`. The gate prints `ok (local review)` and posts one
+  PR comment per head naming the user and sha; if it cannot post it, the gate
+  refuses. `resolve-review-suggestions` is not needed, and the rung block has no
+  rung for it, so `next` goes from `make-pr` to `finish-work`. Open threads from
+  a human still block `finish`.
+
+A local review is not independent of the author: the same agent that wrote the
+change ran it. In the PR template, a repo in `local` mode should reword the
+"independent review" checkbox to say the review was local (for example "Local
+review run (`/code-review`); not independent of the author"), and tick it only
+for that.
+
+## What the gate accepts (`copilot` mode)
 
 `node scripts/worktree.mjs gate <pr> <sha>` (run by `finish-work`) passes when:
 
@@ -19,7 +42,7 @@ review per PR, on the final head, and no paid re-review after
   Known limit: anyone can type that subject. `finish-work` still waits for
   `verify` on the final head.
 
-## No review watch in make-pr
+## No review watch in make-pr (`copilot` mode)
 
 `make-pr` pushes a draft and stops: no Monitor, no polling, no deadline, and the
 Stop hook asks only for the rung block. Copilot does not review on push, and a
