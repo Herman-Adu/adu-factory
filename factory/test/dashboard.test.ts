@@ -256,7 +256,7 @@ describe("the dashboard server", () => {
 
   it("serves the page and prints a localhost url", async () => {
     const d = await start(sandbox());
-    assert.match(d.url, /^http:\/\/localhost:\d+\/$/);
+    assert.match(d.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
     const res = await request(d.port, { path: "/" });
     assert.equal(res.status, 200);
     assert.match(res.headers["content-type"]!, /text\/html/);

@@ -163,7 +163,7 @@ export function startDashboard(opts: DashboardOptions): Promise<Dashboard> {
     server.listen(opts.port ?? 0, "127.0.0.1", () => {
       const port = (server.address() as { port: number }).port;
       resolve({
-        url: `http://localhost:${port}/`,
+        url: `http://127.0.0.1:${port}/`,
         port,
         close: () =>
           new Promise<void>((done) => {
