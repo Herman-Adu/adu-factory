@@ -53,6 +53,7 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
   const agent = loadAgents(path.join(root, "factory/agents")).find((a) => a.name === "builder");
   if (!agent) return { ok: false, reason: "no builder agent in factory/agents" };
   const jobDir = path.join(root, "factory/jobs", jobId(issue));
+  if (!fs.existsSync(jobDir)) return { ok: false, reason: `no job folder ${jobDir}` };
   const lockFile = path.join(jobDir, "build.lock");
   // One build run per job at a time. Exclusive create: a crash leaves it behind and a human deletes it.
   try {
@@ -72,16 +73,15 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
     try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${e instanceof Error ? e.message : String(e)}` }; }
 
     const feedback = feedbackFiles(jobDir, launched.round);
-    archivePrevious(jobDir);
     const agentsFile = path.join(work, "agents.json");
     fs.writeFileSync(agentsFile, agentsJson(agent, config));
-    const args = buildArgs({ agent, agentsFile, jobDir });
+    const args = buildArgs({ agent, agentsFile, jobDir, branch: wt.branch });
     const prompt = buildPrompt({
       issue, round: launched.round, worktree: wt.path, branch: wt.branch, base: wt.base, jobDir, inputFile,
       reportFile: path.join(jobDir, BUILD_FILE), config, checks, feedback,
     });
     let stdout: string | null = null;
-    const launch = launchAgent({ readVersion: deps.readVersion, spawn: () => { stdout = deps.runClaude(args, prompt, wt.path); return { exitCode: 0 }; } });
+    const launch = launchAgent({ readVersion: deps.readVersion, spawn: () => { archivePrevious(jobDir); stdout = deps.runClaude(args, prompt, wt.path); return { exitCode: 0 }; } });
     if (!launch.launched) return { ok: false, reason: launch.message };
 
     const run = stdout === null ? { unreadable: "claude did not run to completion (spawn failure or timeout)" } : lastResult(stdout);

@@ -155,7 +155,7 @@ function promptInput(over: Record<string, unknown> = {}) {
 
 describe("the launch", () => {
   const agent = loadAgents(path.join(factoryDir, "agents")).find((a) => a.name === "builder");
-  const args = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j" });
+  const args = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x" });
   const after = (flag: string) => args[args.indexOf(flag) + 1];
   it("carries the turn and budget caps", () => {
     assert.equal(after("--max-turns"), String(BUILD_MAX_TURNS));
@@ -166,9 +166,10 @@ describe("the launch", () => {
     assert.equal(after("--add-dir"), "/j");
     assert.equal(after("--permission-prompts"), "none");
   });
-  it("allows Bash only for named commands", () => {
+  it("allows Bash only for named commands, and pushes only its own branch", () => {
     const allowed = after("--allowedTools") ?? "";
-    assert.match(allowed, /Bash\(git:\*\)/);
+    assert.match(allowed, /Bash\(git push -u origin feat\/7-x:\*\)/);
+    for (const banned of ["gh pr ready", "gh pr merge", "Bash(git push:*)", "Bash(gh:*)"]) assert.ok(!allowed.includes(banned), banned);
     assert.ok(!/(^|,)Bash(,|$)/.test(allowed), "bare Bash would allow everything");
   });
   it("the prompt names paths and checks, and never carries the ticket", () => {

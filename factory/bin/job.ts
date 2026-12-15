@@ -232,6 +232,7 @@ function main(argv: string[]): number {
         const file = path.join(root, "factory/jobs", jobId(n), BUILD_FILE);
         const report = fs.existsSync(file) ? parseBuildMd(fs.readFileSync(file, "utf8")) : null;
         const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: wt, encoding: "utf8" }).stdout.trim();
+        if (branch === "" || branch === "HEAD") throw new Usage(`${wt} is not on a branch (detached HEAD); the PR is looked up by branch`);
         facts.build = { ...observeBranch(wt, branch, n, gh.repoOf(root)), report };
       }
       job = transition(job, to, config, flag(args, "by") ?? "orchestrator", now, facts);
