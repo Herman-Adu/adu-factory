@@ -2,6 +2,8 @@
 //
 //   node factory/bin/job.ts init <issue> <surface>       job in `queued`, no GitHub needed
 //   node factory/bin/job.ts intake <issue>               checks the ticket + frontier, creates the job
+//   node factory/bin/job.ts create <issue>              job in `queued` for an open, labelled issue; refuses when no slot is free
+//   node factory/bin/job.ts queue                        one line per issue: action issue job stage note (read-only)
 //   node factory/bin/job.ts show <issue>
 //   node factory/bin/job.ts list
 //   node factory/bin/job.ts verdict <issue> <agent> <VERDICT> [--risk low|medium|high]
@@ -31,8 +33,10 @@ import { checkIntake, surfaceOf } from "../src/intake.ts";
 import { postIntakeComment } from "../src/intake-comment.ts";
 import { postRecordedIntake, runIntake } from "../src/intake-run.ts";
 import { recordIntake } from "../src/intake-result.ts";
+import { createRefusals, formatRow, hasReply, jobName, planQueue, slotHolders } from "../src/queue.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
+import { loadAgents } from "../src/agents.ts";
 import { IllegalMove, recordVerdict, reopen, transition, type Facts } from "../src/stages.ts";
 import { JobExists, createJob, jobExists, jobId, listJobs, loadChecks, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 import { stubVerdict } from "../src/stubs.ts";
@@ -50,6 +54,11 @@ function makeWorktree(root: string, issue: number): WorktreeInfo {
   const branch = run("name", String(issue));
   return { path: run("create", branch), branch, base: loadWorktreeConfig(root).base };
 }
+
+/** The roles this repo has an agent for, from factory/agents. */
+const agentRoles = (root: string) => new Set(loadAgents(path.join(root, "factory/agents")).map((a) => a.role));
+
+const costOf = (j: { verdicts: { costUsd?: number | undefined }[] }) => j.verdicts.reduce((sum, v) => sum + (v.costUsd ?? 0), 0);
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(`--${name}`);
@@ -75,6 +84,34 @@ function main(argv: string[]): number {
       const job = newJob(n, surface, now, "init");
       createJob(root, job);
       console.log(`${jobId(n)} created in queued`);
+      return 0;
+    }
+
+    case "create": {
+      const n = issueArg(args[0]);
+      if (jobExists(root, jobId(n))) throw JobExists.of(root, jobId(n), n);
+      const issue = gh.getIssue(gh.repoOf(root), n, root);
+      const problems = createRefusals(issue, config, listJobs(root), agentRoles(root));
+      if (problems.length > 0) {
+        console.error(`#${n} cannot be queued:\n- ${problems.join("\n- ")}`);
+        return 3;
+      }
+      const surface = surfaceOf(issue.labels) as string;
+      createJob(root, newJob(n, surface, now, "create"));
+      console.log(`${jobId(n)} created in queued, surface ${surface}`);
+      return 0;
+    }
+
+    case "queue": {
+      const repo = gh.repoOf(root);
+      const jobs = listJobs(root);
+      const rows = planQueue({
+        issues: gh.listQueued(repo, config.queueLabel, root),
+        jobs, config, roles: agentRoles(root),
+        replied: (job) => hasReply(job, gh.getIssue(repo, job.issue, root).comments),
+        prMerged: (job) => job.pr !== null && gh.isPrMerged(repo, job.pr, root),
+      });
+      for (const r of rows) console.log(formatRow(r));
       return 0;
     }
 
@@ -194,7 +231,7 @@ function main(argv: string[]): number {
       return 0;
 
     case "list":
-      for (const j of listJobs(root)) console.log(`${jobId(j.issue)}\t${j.stage}\tround ${j.round}\t${j.surface}\t${j.risk ?? "-"}`);
+      for (const j of listJobs(root)) console.log(`${jobId(j.issue)}\t${j.stage}\tround ${j.round}\t${j.surface}\t${j.risk ?? "-"}\t${costOf(j).toFixed(2)}`);
       return 0;
 
     case "verdict": {
@@ -234,6 +271,13 @@ function main(argv: string[]): number {
         const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: wt, encoding: "utf8" }).stdout.trim();
         if (branch === "" || branch === "HEAD") throw new Usage(`${wt} is not on a branch (detached HEAD); the PR is looked up by branch`);
         facts.build = { ...observeBranch(wt, branch, n, gh.repoOf(root)), report };
+      }
+      // A job coming back to work takes a slot like a new one: concurrency is a rule of the spine, not of the skill.
+      if (job.stage === "needs-info" && to === "intake") {
+        const holders = slotHolders(listJobs(root), agentRoles(root));
+        if (holders.length >= config.concurrency) {
+          throw new IllegalMove(job.stage, to, `concurrency ${config.concurrency} reached; running: ${holders.map((h) => jobName(h.issue)).join(", ")}`);
+        }
       }
       job = transition(job, to, config, flag(args, "by") ?? "orchestrator", now, facts);
       writeJob(root, job);
@@ -284,7 +328,7 @@ function main(argv: string[]): number {
     }
 
     default:
-      throw new Usage("usage: init | intake | intake-record | intake-run | intake-post | show | list | verdict | stub | advance | reviewers | resume | reopen | reconcile");
+      throw new Usage("usage: init | create | queue | intake | intake-record | intake-run | intake-post | show | list | verdict | stub | advance | reviewers | resume | reopen | reconcile");
   }
 }
 

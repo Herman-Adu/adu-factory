@@ -12,6 +12,7 @@ import { agentsJson, intakeArgs, intakePrompt, lastResult } from "./intake-launc
 import { launchStateOf, recordedIntake, recordIntake, writeAgentInput, type Decision, type IntakeResult } from "./intake-result.ts";
 import { surfaceOf, type IssueFacts } from "./intake.ts";
 import { launchAgent } from "./launch.ts";
+import { acquireLock } from "./lock.ts";
 import type { Config, Stage, Verdict } from "./schemas.ts";
 import { transition } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
@@ -39,15 +40,10 @@ export function runIntake(
   if (!agent) return { ok: false, reason: "no intake agent in factory/agents" };
 
   // One intake run per job at a time, from launch to the committed verdict. Exclusive create, so two
-  // processes cannot both hold it; a crash leaves it behind and a human deletes it (the error names it).
+  // processes cannot both hold it; a crash leaves it behind, and the next run takes it over once its owner is gone (src/lock.ts).
   const lock = path.join(root, "factory/jobs", jobId(n), "intake.lock");
-  try {
-    fs.writeFileSync(lock, `${JSON.stringify({ startedAt: now.toISOString(), pid: process.pid })}
-`, { flag: "wx" });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return { ok: false, reason: `another intake run holds ${lock}; if it crashed, delete that file` };
-    throw e;
-  }
+  const held = acquireLock(lock, now);
+  if (held !== null) return { ok: false, reason: held };
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "intake-run-"));
   try {
     // Read the job only now, under the lock: another run may have finished while we waited, and a

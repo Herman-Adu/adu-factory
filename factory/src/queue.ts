@@ -1,0 +1,154 @@
+// The queue and `job create`, as pure rules: what to do with each labelled issue, and when a job may
+// be made. No I/O: bin/job reads GitHub and the job folders and passes the facts in, so every rule is
+// tested without a model, a network or a clock.
+//
+// A job holds a concurrency slot while it is in a stage something is running in. A job that is parked
+// (waiting for a person, or for an agent this repo does not have yet) holds none, or it would starve the
+// queue. The queue never hands out more `resume`/`new` rows than there are slots.
+import type { Role } from "./agents.ts";
+import { HEADER } from "./intake-comment.ts";
+import { surfaceOf, type IssueComment, type IssueFacts } from "./intake.ts";
+import type { Config, Job, Stage } from "./schemas.ts";
+import { isTerminal } from "./stages.ts";
+
+export type Action = "resume" | "new" | "hold" | "wait" | "skip";
+export interface Row {
+  action: Action;
+  issue: number;
+  /** The job id, or "-" when there is none yet. */
+  job: string;
+  stage: string;
+  note: string;
+}
+
+/** The agent each stage needs. A stage not listed runs a script, or nothing. */
+const STAGE_ROLE: Partial<Record<Stage, Role>> = { queued: "intake", intake: "intake", build: "builder", review: "reviewer", approve: "approver" };
+const PARKED: readonly Stage[] = ["needs-info", "needs-human"];
+
+/** Why a job cannot run right now with what this repo has, or null when it can. */
+export function blockedReason(job: Job, roles: ReadonlySet<Role>): string | null {
+  if (isTerminal(job.stage) || PARKED.includes(job.stage)) return null;
+  const role = STAGE_ROLE[job.stage];
+  if (role !== undefined && !roles.has(role)) return `waiting at ${job.stage}: no ${role} agent in this repo yet`;
+  if (job.stage === "merging") return "waiting at merging: no merge command in this repo yet";
+  return null;
+}
+
+/** Stages a job is worked in. Waiting for a person and finished are not. */
+const isRunningStage = (s: Stage) => !isTerminal(s) && !PARKED.includes(s);
+
+/** Jobs holding a slot: in a running stage, and able to run. */
+export const slotHolders = (jobs: Job[], roles: ReadonlySet<Role>): Job[] =>
+  jobs.filter((j) => isRunningStage(j.stage) && blockedReason(j, roles) === null);
+
+export const jobName = (issue: number) => `issue-${issue}`;
+
+/** Why `job create` must refuse, one line each; empty means go. */
+export function createRefusals(issue: IssueFacts, config: Config, jobs: Job[], roles: ReadonlySet<Role>): string[] {
+  const out: string[] = [];
+  if (issue.isPullRequest) out.push(`#${issue.number} is a pull request, not an issue`);
+  if (issue.state !== "open") out.push(`#${issue.number} is ${issue.state}, not open`);
+  if (!issue.labels.includes(config.queueLabel)) out.push(`#${issue.number} is not labelled ${config.queueLabel}`);
+  const surfaces = issue.labels.filter((l) => l.startsWith("surface:"));
+  const surface = surfaces.length === 1 ? surfaceOf(surfaces) : null;
+  if (surface === null || !config.surfaces.includes(surface)) {
+    out.push(`needs exactly one valid surface:* label (one of ${config.surfaces.join(", ")}), found ${surfaces.length === 0 ? "none" : surfaces.join(", ")}`);
+  }
+  const holders = slotHolders(jobs, roles);
+  if (holders.length >= config.concurrency) {
+    out.push(`concurrency ${config.concurrency} reached; running: ${holders.map((j) => jobName(j.issue)).join(", ")}`);
+  }
+  return out;
+}
+
+/**
+ * True when someone other than the factory commented after the job entered needs-info. The factory's
+ * own question is posted just after that move, so it is skipped by its header, never by timing.
+ */
+export function hasReply(job: Job, comments: IssueComment[]): boolean {
+  const since = [...job.history].reverse().find((h) => h.stage === "needs-info")?.at;
+  if (since === undefined) return false;
+  return comments.some((c) => c.createdAt > since && c.userType !== "Bot" && !c.body.startsWith(HEADER));
+}
+
+export interface QueueIssue {
+  number: number;
+  title: string;
+  labels: string[];
+}
+
+export interface QueueInput {
+  /** Open issues carrying the queue label; pull requests already left out. */
+  issues: QueueIssue[];
+  jobs: Job[];
+  config: Config;
+  roles: ReadonlySet<Role>;
+  /** Has the author answered this needs-info job's question? Only asked of needs-info jobs. */
+  replied: (job: Job) => boolean;
+  /** Is this job's PR merged? Only asked of needs-human jobs with a PR. */
+  prMerged: (job: Job) => boolean;
+}
+
+export function planQueue(input: QueueInput): Row[] {
+  const { config, roles } = input;
+  const row = (action: Action, issue: number, job: Job | null, note: string): Row => ({ action, issue, job: job ? jobName(job.issue) : "-", stage: job ? job.stage : "-", note });
+  const byIssue = new Map(input.jobs.map((j) => [j.issue, j]));
+  const listed = new Set(input.issues.map((i) => i.number));
+  const holders = slotHolders(input.jobs, roles);
+
+  const running: Row[] = [];
+  const candidates: { row: Row; surface: string | null }[] = [];
+  const other: Row[] = [];
+  const reconcile: Row[] = [];
+
+  for (const issue of [...input.issues].sort((a, b) => a.number - b.number)) {
+    const job = byIssue.get(issue.number) ?? null;
+    if (job === null) {
+      const s = surfaceOf(issue.labels);
+      candidates.push({ row: row("new", issue.number, null, issue.title), surface: s });
+    } else if (job.stage === "needs-info") {
+      if (input.replied(job)) candidates.push({ row: row("resume", issue.number, job, "author replied"), surface: job.surface });
+      else other.push(row("wait", issue.number, job, "waiting for the author"));
+    } else if (job.stage === "needs-human") {
+      if (job.pr !== null && input.prMerged(job)) reconcile.push(row("resume", issue.number, job, `PR #${job.pr} is merged: reconcile`));
+      else other.push(row("wait", issue.number, job, job.pr === null ? "a person must decide" : `merge PR #${job.pr}, or comment to send it back to build`));
+    } else if (job.stage === "rejected" || job.stage === "merged") {
+      other.push(row("skip", issue.number, job, job.stage));
+    } else {
+      const why = blockedReason(job, roles);
+      if (why !== null) other.push(row("wait", issue.number, job, why));
+      else running.push(row("resume", issue.number, job, `round ${job.round}`));
+    }
+  }
+  // A job whose issue was closed or unlabelled is not started, though it still holds its slot until it finishes.
+  for (const job of input.jobs) {
+    if (!listed.has(job.issue) && isRunningStage(job.stage)) {
+      other.push(row("skip", job.issue, job, `issue is closed or no longer labelled ${config.queueLabel}`));
+    }
+  }
+
+  // Jobs already running hold their slots first; if the limit was lowered, the surplus waits its turn.
+  const rows: Row[] = [];
+  let used = 0;
+  for (const r of running) {
+    if (used < config.concurrency) { rows.push(r); used++; }
+    else rows.push({ ...r, action: "hold", note: `concurrency ${config.concurrency} reached` });
+  }
+  const exclusive = new Set(holders.filter((j) => config.exclusiveSurfaces.includes(j.surface)).map((j) => j.surface));
+  used = Math.min(holders.length, config.concurrency);
+  for (const c of candidates) {
+    if (c.surface !== null && exclusive.has(c.surface) && config.exclusiveSurfaces.includes(c.surface)) {
+      rows.push({ ...c.row, action: "hold", note: `surface ${c.surface} is exclusive and already running` });
+    } else if (used >= config.concurrency) {
+      rows.push({ ...c.row, action: "hold", note: `concurrency ${config.concurrency} reached` });
+    } else {
+      rows.push(c.row);
+      used++;
+      if (c.surface !== null && config.exclusiveSurfaces.includes(c.surface)) exclusive.add(c.surface);
+    }
+  }
+  return [...rows, ...reconcile, ...other];
+}
+
+/** One tab-separated line. A title is the author's text: its whitespace is flattened so it cannot add columns or lines. */
+export const formatRow = (r: Row): string => [r.action, r.issue, r.job, r.stage, r.note.replace(/\s+/g, " ").trim()].join("\t");

@@ -46,6 +46,17 @@ function toComment(c: Raw): IssueComment {
   };
 }
 
+/** The open issues carrying a label, pull requests left out (the issues API lists both). */
+export function toQueueIssues(raw: Raw[]): { number: number; title: string; labels: string[] }[] {
+  return raw
+    .filter((i) => i["pull_request"] == null)
+    .map((i) => ({ number: Number(i["number"]), title: String(i["title"] ?? ""), labels: ((i["labels"] as Raw[]) ?? []).map((l) => String(l["name"])) }));
+}
+
+export function listQueued(repo: string, label: string, cwd?: string): { number: number; title: string; labels: string[] }[] {
+  return toQueueIssues(paged(`repos/${repo}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=100`, cwd) as Raw[]);
+}
+
 export function getIssue(repo: string, n: number, cwd?: string): IssueFacts {
   const i = api([`repos/${repo}/issues/${n}`], cwd) as Raw;
   return toIssueFacts(n, i, paged(`repos/${repo}/issues/${n}/comments?per_page=100`, cwd) as Raw[]);
