@@ -7,12 +7,13 @@ import type { Role } from "./agents.ts";
 import { slotRefusal } from "./queue.ts";
 import type { Config, Job } from "./schemas.ts";
 import { IllegalMove, transition } from "./stages.ts";
-import { jobId, listJobs, readJob, writeJob } from "./store.ts";
+import { jobDir, jobId, listJobs, readJob, writeJob } from "./store.ts";
 
 export const REJECTION_FILE = "rejection.md";
 const FEEDBACK = /^feedback-(\d+)\.md$/;
 
-const jobDir = (root: string, issue: number) => path.join(root, "factory/jobs", jobId(issue));
+/** A note a person left on a job: who, when, and their words. */
+const note = (title: string, by: string, now: Date, text: string) => `# ${title}\n\nBy: ${by}\nAt: ${now.toISOString()}\n\n${text.trim()}\n`;
 
 /** `needs-human` -> `build`. The text is saved as the next `feedback-<k>.md`; every refusal comes before any write. */
 export function feedback(root: string, issue: number, text: string, by: string, config: Config, roles: ReadonlySet<Role>, now: Date): Job {
@@ -23,10 +24,10 @@ export function feedback(root: string, issue: number, text: string, by: string, 
   if (full !== null) throw new IllegalMove(job.stage, "build", full);
   const next = transition(job, "build", config, by, now);
 
-  const dir = jobDir(root, issue);
+  const dir = jobDir(root, jobId(issue));
   const k = Math.max(0, ...fs.readdirSync(dir).map((f) => Number(FEEDBACK.exec(f)?.[1] ?? 0))) + 1;
   // `wx`: a numbered file is never overwritten. The note first, then the move, so a job in build always has its feedback.
-  fs.writeFileSync(path.join(dir, `feedback-${k}.md`), `# Feedback ${k}\n\nFrom: ${by}\nAt: ${now.toISOString()}\n\n${text.trim()}\n`, { flag: "wx" });
+  fs.writeFileSync(path.join(dir, `feedback-${k}.md`), note(`Feedback ${k}`, by, now, text), { flag: "wx" });
   writeJob(root, next);
   return next;
 }
@@ -45,15 +46,17 @@ export interface Rejected {
 
 /** `needs-info` or `needs-human` -> `rejected`, for a reason. The job is moved first, then GitHub is told. */
 export function rejectJob(root: string, issue: number, reason: string, by: string, config: Config, github: RejectGithub, now: Date): Rejected {
-  const job = transition(readJob(root, jobId(issue)), "rejected", config, by, now, { reason: reason.trim() });
-  fs.writeFileSync(path.join(jobDir(root, issue), REJECTION_FILE), `# Rejected\n\nBy: ${by}\nAt: ${now.toISOString()}\n\n${reason.trim()}\n`);
+  const why = reason.trim();
+  const job = transition(readJob(root, jobId(issue)), "rejected", config, by, now, { reason: why });
+  fs.writeFileSync(path.join(jobDir(root, jobId(issue)), REJECTION_FILE), note("Rejected", by, now, why));
   writeJob(root, job);
 
   const problems: string[] = [];
   const attempt = (what: string, f: () => void) => {
     try { f(); } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); }
   };
-  attempt(`could not post the reason on #${issue}`, () => github.postComment(`Rejected by ${by}.\n\n${reason.trim()}`));
-  if (job.pr !== null) attempt(`could not close PR #${job.pr}`, () => github.closePr(job.pr as number));
+  attempt(`could not post the reason on #${issue}`, () => github.postComment(`Rejected by ${by}.\n\n${why}`));
+  const pr = job.pr;
+  if (pr !== null) attempt(`could not close PR #${pr}`, () => github.closePr(pr));
   return { job, problems };
 }
