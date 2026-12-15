@@ -6,9 +6,9 @@ import path from "node:path";
 import type { Agent } from "./agents.ts";
 import type { Checks, Config } from "./schemas.ts";
 
-/** The runaway guards. Provisional until a live run is measured: see docs/build-agent.md. */
-export const BUILD_MAX_TURNS = 80;
-export const BUILD_MAX_BUDGET_USD = 6;
+/** The runaway guards, about twice the largest measured run (28 turns, $0.28): see docs/build-agent.md. */
+export const BUILD_MAX_TURNS = 60;
+export const BUILD_MAX_BUDGET_USD = 0.6;
 
 /** How long one build run may take before it is abandoned, in milliseconds. */
 export const BUILD_TIMEOUT_MS = 45 * 60_000;

@@ -37,31 +37,64 @@ against what git and GitHub say before a job moves.
 
 ## Caps
 
-Launched with `--max-turns 80` and `--max-budget-usd 6` (`BUILD_MAX_TURNS`, `BUILD_MAX_BUDGET_USD` in
+Launched with `--max-turns 60` and `--max-budget-usd 0.6` (`BUILD_MAX_TURNS`, `BUILD_MAX_BUDGET_USD` in
 `factory/src/build-launch.ts`). A cap hit ends the run with `error_max_turns` or
 `error_max_budget_usd`, which `acceptBuildRun` rejects, as the intake probe in `docs/probes/caps.md`
 shows.
 
-**How they were set.** Intake's caps came from measured runs (observed max 6 turns and about $0.05,
-with a ten-fold margin). The builder's have **not** been measured: no live run has happened yet. They
-are a ceiling chosen to stop a runaway, not a forecast: a build is many more turns than a ticket read
-(read, edit, test, commit, push, PR), so the ceiling is set an order of magnitude above intake's.
-Replace them with measured values after the first live runs (below): the cap should be about
-twice the largest run observed, and this section should say so with the date and the runs.
+**How they were set (2026-12-15).** Seven live builder runs on `Herman-Adu/factory-fixture` (below).
+The largest was 28 turns and $0.276, so each cap is about twice that: 60 turns, $0.60. They were 80
+and $6 before, a guess made with no run behind it. The fixture's tickets are small (one function and
+a test), so re-measure on a larger repo before trusting the caps there: a cap hit leaves the job in
+`build`, which is safe, only wasteful.
 
-## Live run
+## Live runs
 
-`factory/live/build.live.ts` is the on-demand suite. It is not matched by `npm test` and it spends
-money:
+`factory/live/build.live.ts` is the on-demand suite. It is not matched by `npm test`, it is not a step
+of `npm run verify`, and it spends money:
 
 ```
 BUILD_LIVE_ISSUE=<n> node factory/live/build.live.ts
 ```
 
 It needs a job already in `build` (past intake), a reachable `claude` and `gh`, and it opens a real
-draft PR. It prints turns and cost for each run; add the figures to a section here and re-set the caps.
+draft PR. Run it from a checkout of the repo that hosts the job, not from this one. It prints turns
+and cost for each run. Intake costs $0.05 to $0.09 a run on top.
 
-Demo path from the ticket: the job for adu-dev#130, already past intake.
+The proof repo is `Herman-Adu/factory-fixture`, re-installed at template `50cc755` (its PRs #13, #17,
+#23). The factory serves many repos, so it is proved on one made for that, never on a product repo.
+
+| Ticket | Case | Round | Outcome | Turns | Cost |
+| --- | --- | --- | --- | --- | --- |
+| #14 | first run, before the PR fix | 1 | BLOCKED: `gh pr create` denied | 20 | $0.276 |
+| #18 | normal ticket | 1 | READY, PR #19, gate passes | 22 | $0.214 |
+| #15 | `.github/CODEOWNERS`, protected path | 1 | BLOCKED, job to `needs-human`, nothing pushed | 4 | $0.072 |
+| #20 | gate failure, bad setup | 1 | READY | 18 | $0.185 |
+| #20 | | 2 | BLOCKED: the added check's script was not in the branch | 28 | $0.200 |
+| #24 | gate fails, then passes | 1 | READY, PR #25; gate fails on `readme-lists-exports` | 25 | $0.211 |
+| #24 | | 2 | READY; gate passes, both rounds' gate files kept | 18 | $0.208 |
+
+Builder spend $1.37 over seven runs (mean $0.20, 19 turns).
+
+What the runs showed:
+
+- **A defect, found and fixed.** Run #14 finished the code, then was denied `gh pr create`: the
+  permission check refuses a multi-line `--body` with a `#` heading, and with prompts off nobody can
+  approve it. The builder now writes the body to the job folder and uses `--body-file`, and checks for a
+  PR with `gh pr view` because `gh pr list` is not allowed. Every run after it opened its draft PR.
+- **Intake guards the front door.** The protected-path ticket was sent back as NEEDS-INFO twice (the
+  path, then the surface label: `.github/` reads as `infra`). It reached the builder only after the
+  author said the path was deliberate and relabelled it. Intake cost $0.23 across those three runs.
+- **BLOCKED on a protected path is clean:** 4 turns, no commit, no push, no PR, and the report names
+  the file.
+- **Gate failure and round 2.** Run #24 was induced: `scripts/readme-lists-exports.mjs` (fixture PR #23)
+  was on `main`, and its check was added to the main checkout's `factory/checks.json` between the build
+  and the gate, as a new rule landing on main would. The gate failed, `job advance 24 build` made round
+  2, the builder read `round-1-gate.md` and fixed the README, and the gate passed. The first attempt
+  (#20) had the script only in the main checkout, not in the branch; the builder rightly stopped
+  BLOCKED rather than invent the check. That is the behaviour wanted, but it is not a pass.
+- **Left on the fixture:** drafts #19 and #25 are the evidence and stay open, and a stale remote branch
+  from run #14 (`feat/14-add-initials-name`) remains.
 
 ## Against the v2 baseline
 
@@ -88,6 +121,5 @@ reply, a log kept per round. Differences:
   worktree. The `--restricted` launch and the gate (protected paths, branch, PR, clean tree) are the
   backstop, not the allowlist alone.
 - A protected-path edit is caught by the gate after the run, not stopped mid-run.
-- The caps are not yet measured, and the adu-dev#130 demo run has not been done. `factory/live/build.live.ts`
-  is the on-demand suite for it.
+- The caps come from seven runs on small tickets (one function and a test); see Caps.
 - `node factory/bin/agent.ts check` reads the main checkout, so it lists the builder only after merge.
