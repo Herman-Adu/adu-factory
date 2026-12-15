@@ -76,12 +76,23 @@ review per PR is requested by hand (step 5).
 
 ## 5. No review watch
 
-The Copilot review is one manual request per PR, made by the owner on the final
+Read `review` in `worktree.config.json` (absent means `copilot`). If it is
+`local`, do not request Copilot and print no "request Copilot" line: run
+`/code-review` on the range, plus any repo-specific review skill the repo's
+`CLAUDE.md` names for it (both agent-callable), fix what they find, tick the PR checklist for what the
+diff satisfies, and end with this line instead:
+
+- `PR is a draft, review is local (worktree.config.json): no Copilot review awaited; resolve-review-suggestions is not needed, so next is finish-work from the main checkout`
+
+(The "independent review" checkbox stays unticked: a local review is not independent of the author.)
+Then go to §6, reporting `Review:  local (/code-review)`.
+
+Otherwise (`copilot`): the Copilot review is one manual request per PR, made by the owner on the final
 head (`docs/agents/copilot-review.md`). `make-pr` starts no Monitor, polls no
 workflow run and waits for nothing: a pushed draft has no review to watch. Do not
 request one either (`requested_reviewers` adds nobody).
 
-End the station with this line, and nothing else is the end of it:
+End the station with this line, and nothing else is the end of it (`copilot` mode):
 
 - `PR is a draft, no review requested: when the branch is final, request Copilot once from the PR's Reviewers control, then /resolve-review-suggestions <pr> in <worktree path>; to skip the review, the owner runs from the main checkout on main: node scripts/worktree.mjs finish <n> --waive-review "<reason>" --head <full 40-char head sha>` (the finish-work skill takes no waiver flags)
 

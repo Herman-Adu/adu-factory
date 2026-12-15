@@ -81,7 +81,7 @@ const standing = (reviews) => submittedByCopilot(reviews).filter((r) => r.state 
 export const FIX_SUBJECT = "fix: address PR review suggestions";
 
 // How the gate passed, for the one line both `gate` and `finish` print.
-export const verdictTag = (v) => (v.ownerWaived ? " (waived by owner)" : v.fixOnly ? ` (fix-only since reviewed ${v.reviewed.slice(0, 7)})` : v.waived ? " (waived)" : "");
+export const verdictTag = (v) => (v.localReview ? " (local review)" : v.ownerWaived ? " (waived by owner)" : v.fixOnly ? ` (fix-only since reviewed ${v.reviewed.slice(0, 7)})` : v.waived ? " (waived)" : "");
 
 // A commit the fix-only rule lets through: a fix commit, or a clean update-branch merge.
 const isFixOrBaseMerge = (c) => (c.subject === FIX_SUBJECT && c.parents?.length === 1) || (c.parents?.length > 1 && c.mergesOnlyBase === true);
@@ -134,14 +134,18 @@ function whyFixOnlyFailed(mine, head, rangeSince) {
  * @param {number} [input.pr]             The PR's number.
  * @param {(reviewed: string) => ({ commits: {sha: string, subject: string, parents: string[], mergesOnlyBase: boolean}[], files: string[] } | null)} [input.rangeSince]
  *   Commits (newest first, first-parent) and changed files from a reviewed commit to the head; null if it is not an ancestor; may throw.
+ * @param {"copilot"|"local"} [input.review] The repo's review mode (worktree.config.json). `local` waits for no Copilot review: the owner chose it once.
  * @param {{ reason?: string, sha?: string, admin?: boolean }} [input.waive] Owner waiver: valid only for `sha`, and only for an admin.
- * @returns {{ ok: boolean, waived?: boolean, ownerWaived?: boolean, waiverRefused?: boolean, fixOnly?: boolean, reviewed?: string, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
+ * @returns {{ ok: boolean, localReview?: boolean, waived?: boolean, ownerWaived?: boolean, waiverRefused?: boolean, fixOnly?: boolean, reviewed?: string, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
  */
-export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr, rangeSince, waive }) {
+export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr, rangeSince, waive, review = "copilot" }) {
   if (!head) return { ok: false, reason: "no head sha to check" };
   if (expectedHead && expectedHead !== head) {
     return { ok: false, moved: true, reason: `head moved: cleared ${expectedHead}, PR is now at ${head}` };
   }
+  // Local mode: the owner switched Copilot review off for the repo, so there is no review to wait for.
+  // Still pinned to the head checked above, and the caller records it on the PR.
+  if (review === "local") return { ok: true, localReview: true, head, reason: `review is local for this repo; no Copilot review awaited for ${head}` };
   const mine = standing(reviews);
   if (mine.some((r) => r.commit_id === head)) return { ok: true, reason: `Copilot reviewed ${head}` };
 

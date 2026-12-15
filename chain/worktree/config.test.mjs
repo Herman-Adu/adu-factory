@@ -26,6 +26,7 @@ describe("parseConfig", () => {
       copy: [],
       postSetup: [],
       devServer: null,
+      review: "copilot",
       verify: { steps: ["test"], env: {} },
     });
   });
@@ -42,7 +43,7 @@ describe("parseConfig", () => {
         env: { CONTENT_SOURCE: "local" },
       },
     };
-    expect(parseConfig(adu)).toEqual(adu);
+    expect(parseConfig(adu)).toEqual({ ...adu, review: "copilot" });
   });
 
   it.each([
@@ -59,5 +60,21 @@ describe("parseConfig", () => {
 
   it("accepts colon-named scripts, which npm uses for namespacing", () => {
     expect(parseConfig({ schemaVersion: 1, verify: { steps: ["skills:check"] } }).verify.steps).toEqual(["skills:check"]);
+  });
+});
+
+describe("parseConfig review mode", () => {
+  const cfg = (review) => parseConfig({ schemaVersion: 1, review, verify: { steps: ["test"] } });
+
+  it("defaults to copilot, so installed repos keep today's behaviour", () => {
+    expect(cfg(undefined).review).toBe("copilot");
+  });
+
+  it.each(["copilot", "local"])("accepts %s", (mode) => {
+    expect(cfg(mode).review).toBe(mode);
+  });
+
+  it.each(["Local", "none", "", true, null])("refuses %s", (mode) => {
+    expect(() => cfg(mode)).toThrow(/"review" must be one of/);
   });
 });

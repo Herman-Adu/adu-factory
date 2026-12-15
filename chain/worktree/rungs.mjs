@@ -11,6 +11,7 @@
  * @property {number|null} pr          PR number for the branch, null before make-pr.
  * @property {{ open: number, resolved: number }|null} threads  Review threads, null when no PR.
  * @property {boolean} reviewed      A submitted review exists on the PR; no review yet means resolve is still waiting.
+ * @property {"copilot"|"local"} [review]  The repo's review mode; `local` has no resolve rung. Default copilot.
  * @property {boolean} merged        The PR is merged, which settles every rung before finish-work.
  * @property {boolean} tornDown      The PR is merged and its worktree is gone.
  */
@@ -42,12 +43,17 @@ export function renderRungs(s) {
       text: `make-pr from ${wt}`,
       note: hasPr ? `(PR #${s.pr})` : "(#<PR n> = PR number, known after make-pr)",
     },
-    {
-      name: "resolve-review-suggestions",
-      done: s.merged || (hasPr && s.reviewed && s.threads !== null && open === 0), // no review, or unknown threads, never tick
-      text: `resolve-review-suggestions #${pr} in ${wt}`,
-      note: resolveNote(),
-    },
+    // Local review mode: no Copilot review is coming, so there is no resolve station to hand to.
+    ...(s.review === "local"
+      ? []
+      : [
+          {
+            name: "resolve-review-suggestions",
+            done: s.merged || (hasPr && s.reviewed && s.threads !== null && open === 0), // no review, or unknown threads, never tick
+            text: `resolve-review-suggestions #${pr} in ${wt}`,
+            note: resolveNote(),
+          },
+        ]),
     {
       name: "finish-work",
       done: s.tornDown,

@@ -23,6 +23,11 @@ Threads only. Top-level PR comments have no resolve action; read them for
 context and summarise them in the report. Whether one is worth a code change is
 decided under "Check the gate on the new head".
 
+**Not needed in local review mode.** If `worktree.config.json` sets
+`"review": "local"`, no Copilot review is coming and the rung block has no rung
+for this station. Say so and stop, unless a human left an unresolved thread on
+the PR: then resolve that one as below.
+
 **Be automated.** Ask only when no single PR can be identified, the
 worktree has unrelated dirty changes, a thread needs a product decision, or no
 review arrives.

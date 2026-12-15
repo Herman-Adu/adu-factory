@@ -7,7 +7,7 @@
 //   node scripts/worktree.mjs dev start|stop <worktree> [--port N]
 //   node scripts/worktree.mjs cleanup <branch>
 //   node scripts/worktree.mjs port                          exit 0 free, 3 held (names the holder)
-//   node scripts/worktree.mjs gate <pr> [head-sha] [--waive-review "<reason>"]
+//   node scripts/worktree.mjs gate <pr> [head-sha] [--waive-review "<reason>"]   (with "review": "local" in worktree.config.json, passes for any head and records a local-review comment)
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
@@ -303,6 +303,7 @@ function deleteBranch(root, branch) {
 /** The gate's verdict for a PR head. [sha] pins the head the caller cleared. */
 function gateVerdict(pr, sha, waiver) {
   const cwd = canonicalRoot();
+  const review = loadConfig(cwd).review;
   const gh = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8", cwd, maxBuffer: 64 * 1024 * 1024 }));
   const prData = gh([`repos/{owner}/{repo}/pulls/${pr}`]);
   const head = prData.head.sha;
@@ -342,7 +343,7 @@ function gateVerdict(pr, sha, waiver) {
   const headRepo = prData.head.repo?.full_name;
   const branch = encodeURIComponent(`refs/heads/${prData.head.ref}`);
   const pushes = headRepo ? tryPages(`repos/${headRepo}/activity?ref=${branch}&per_page=100`)?.flat() : undefined;
-  return copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, pushes, pr: prData.number, rangeSince, waive });
+  return copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, pushes, pr: prData.number, rangeSince, waive, review });
 }
 
 /** An owner waiver is never silent: record who, why and for which head on the PR. Throws if it cannot. */
@@ -353,10 +354,23 @@ function postWaiverComment(pr, sha, reason) {
   execFileSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/issues/${pr}/comments`, "-f", `body=${body}`], { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "pipe"] });
 }
 
-/** A gate verdict, posting the waiver comment before a waiver is let through. */
+/** Local review mode: the PR records who passed it without a Copilot review, once per head. Throws if it cannot. */
+function postLocalReviewComment(pr, sha) {
+  const cwd = canonicalRoot();
+  const gh = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8", cwd, maxBuffer: 64 * 1024 * 1024 }));
+  const marker = `Local review for head \`${sha}\``;
+  const seen = gh(["--paginate", "--slurp", `repos/{owner}/{repo}/issues/${pr}/comments?per_page=100`]).flat();
+  if (seen.some((c) => String(c.body).startsWith(marker))) return;
+  const user = gh(["user"]).login;
+  const body = `${marker}, by @${user}.\n\nReason: this repo sets "review": "local" in worktree.config.json, so no Copilot review was awaited. The review was the local /code-review make-pr ran, which is not independent of the author.\n\nThis applies to that sha only.`;
+  execFileSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/issues/${pr}/comments`, "-f", `body=${body}`], { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "pipe"] });
+}
+
+/** A gate verdict, posting the waiver or local-review comment before it is let through. */
 function gateWithWaiver(pr, sha, waiver) {
   const v = gateVerdict(pr, sha, waiver);
   if (v.ok && v.ownerWaived) postWaiverComment(pr, sha, waiver.reason);
+  if (v.ok && v.localReview) postLocalReviewComment(pr, v.head ?? sha);
   return v;
 }
 
@@ -413,10 +427,10 @@ function reviewThreads(root, pr) {
 /** The rung block for an issue from live git/GitHub state. The only place the block is built. */
 function rungsText(issue) {
   const root = canonicalRoot();
-  const base = loadConfig(root).base;
+  const { base, review } = loadConfig(root);
   const ofIssue = issueBranch(issue);
   const tree = listTrees(root).find((w) => w.branch && ofIssue.test(w.branch));
-  const state = { issue, worktree: tree ? path.resolve(tree.path) : null, root, commitsAhead: 0, pr: null, threads: null, reviewed: false, merged: false, tornDown: false };
+  const state = { issue, review, worktree: tree ? path.resolve(tree.path) : null, root, commitsAhead: 0, pr: null, threads: null, reviewed: false, merged: false, tornDown: false };
   if (tree) {
     try {
       state.commitsAhead = Number(git(["rev-list", "--count", `origin/${base}..HEAD`], tree.path));

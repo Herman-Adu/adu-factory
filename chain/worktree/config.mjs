@@ -17,6 +17,7 @@ export function parseConfig(raw) {
     copy: parseList("copy", raw.copy, isString),
     postSetup: parseList("postSetup", raw.postSetup, isCommand),
     devServer: parseDevServer(raw.devServer),
+    review: parseReview(raw.review),
     verify: { steps: parseSteps(raw.verify?.steps), env: parseEnv(raw.verify?.env) },
   };
 }
@@ -34,6 +35,15 @@ function parseList(field, value, ok) {
 function parseBase(base = "main") {
   if (typeof base !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(base)) fail(`"base" ${JSON.stringify(base)} is not a usable branch name`);
   return base;
+}
+
+// Who reviews before merge: Copilot (the default, so installed repos keep today's behaviour) or the
+// local /code-review that make-pr runs, for a repo with Copilot review switched off.
+export const REVIEW_MODES = ["copilot", "local"];
+
+function parseReview(review = "copilot") {
+  if (!REVIEW_MODES.includes(review)) fail(`"review" must be one of ${REVIEW_MODES.map((m) => JSON.stringify(m)).join(", ")}, got ${JSON.stringify(review)}`);
+  return review;
 }
 
 function parseDevServer(s) {
