@@ -62,7 +62,8 @@ on, and the job has a PR. Then:
    Limits, all fail-closed except the first: the required contexts come from rulesets only, so a base
    branch that uses classic branch protection reads as "nothing required", the wait is skipped and GitHub's
    own refusal in step 7 sends the job to `needs-human`; a required check that is legitimately skipped never
-   passes and times out; an earlier failed run on the same sha stops the wait.
+   passes and times out; when a check has run more than once on the sha, only the newest run counts, so a
+   re-run that passes replaces an earlier failure.
 7. Merge through the REST API with `config.mergeMethod` (`squash` by default), only if the PR head is the
    commit that was gated: GitHub answers 409 if it moved.
 8. Only when GitHub reports the PR merged: `merging -> merged`, and the issue is closed.

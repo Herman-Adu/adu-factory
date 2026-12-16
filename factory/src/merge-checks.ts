@@ -8,6 +8,15 @@
 // REST has no endpoint), and the factory keeps GraphQL to the one call REST cannot make. v2's `job merge`
 // calls `gh pr merge` straight after the gate and does not wait; ours waits, and fails closed.
 
+/**
+ * Blocks the thread for `ms`. The job CLI is synchronous end to end (git and gh run through execFileSync), so the
+ * wait is too. `Atomics.wait` on a private SharedArrayBuffer is the Node idiom for a sync sleep: it parks the
+ * thread without spinning (Node docs, Atomics.wait is permitted on the main thread, unlike in browsers).
+ */
+export function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 export type CheckState = "pending" | "pass" | "fail";
 
 export type ChecksResult = { ok: true } | { ok: false; reason: string };
