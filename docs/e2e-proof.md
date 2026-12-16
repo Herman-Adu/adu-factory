@@ -64,7 +64,7 @@ until then the choice above stands.
 Tickets are created and **unlabelled**: add `ready-for-factory` to a scenario's tickets only when you run
 it, so a drain never spends on another scenario's tickets.
 
-S1 ran with `ready-for-agent` as the queue label, before it was renamed to `ready-for-factory` (#117); that record stays as it was run. From S3 on the fixture's `factory/config.json` sets `queueLabel: "ready-for-factory"` and the label exists on the fixture.
+S1 ran with `ready-for-agent` as the queue label, before it was renamed to `ready-for-factory` (#117); that record stays as it was run. Before S3 the fixture needs the `ready-for-factory` label and `queueLabel: "ready-for-factory"` in its own `factory/config.json` (a person's change, tracked in #117); check both before the run.
 
 ## Run order
 
