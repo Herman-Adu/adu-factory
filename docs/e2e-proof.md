@@ -42,22 +42,72 @@ until then the choice above stands.
 
 ## Before the first run
 
-1. **The fixture runs the current template.** It was last re-installed at `50cc755`, before the
-   reviewers, approver, `job merge` and talk mode. From a fixture checkout on a clean `main` run
+1. **The fixture runs the current template.** `factory.lock.json` in the fixture pins `b5b8866`
+   (`factory-fixture#36`), which has the reviewers, approver, `job merge` and talk mode. adu-factory `main` has
+   moved since (`19a0a9f`, "job merge waits for required checks", a runtime file), so **re-install before
+   the first run** from a fixture checkout on a clean `main`:
    `node <adu-factory>/factory/bin/install.ts .`, open the PR and merge it. A run on an older template
    proves the older pipeline, so record the template sha in each row.
-2. **`autoMerge`.** `factory/config.json` in the fixture ships `false`. S1, S3 and S4 need `true`: set it in
-   a PR (a person's change, not a job edit) and set it back to `false` before S2. Note the sha in force.
+2. **`autoMerge`.** `factory/config.json` in the fixture ships `false`. S1, S3, S4, S8 and S10 need `true`
+   (the scenario table sets it for exactly these five). Set it in a PR (a person's change, not a job
+   edit): `factory-fixture#47` does this. Set it back to `false` once, before S2 (see **Run order**). Note
+   the sha in force.
 3. **Open Claude Code in the fixture's main checkout** and run each scenario from there.
-4. **Merge the fixture support PR** (`Herman-Adu/factory-fixture#39`): `src/badge.ts` (the UI file for S8),
-   `src/frozen.ts` and its protected `src/frozen.test.ts` (S10), and `factory/config.json` synced with the
-   template: `reviewer-ux` routed for `ui` (the fixture routed only `reviewer-ui`) and `reviewerTiers`.
-   Without it S8 cannot show `reviewer-ux`. Record the fixture sha in each row of S8 to S11b.
+4. **The fixture support change is merged.** `factory-fixture#45` is done (`factory-fixture#39` was closed as superseded;
+   `factory-fixture#46` merged as `442b3c6`). It carries `src/badge.ts` (the UI file for S8), `src/frozen.ts` and its
+   protected `src/frozen.test.ts` (S10), and `factory/config.json` synced with the template:
+   `reviewer-ux` routed for `ui` and `reviewerTiers`. Without it S8 cannot show `reviewer-ux`. Record the
+   fixture sha in each row of S8 to S11b.
 5. The fixture's other open issues (#1, #4, #15, #18, #24, and the S8 to S11b tickets until you label them) no longer carry `ready-for-agent`, so a
    drain picks up only the tickets a scenario labels.
 
 Tickets are created and **unlabelled**: add `ready-for-agent` to a scenario's tickets only when you run
 it, so a drain never spends on another scenario's tickets.
+
+## Run order
+
+`autoMerge` is one flag in a merged PR, so the order flips it once. S2 is the only scenario that needs
+`false`, which is why it comes after the flip and just before S7:
+
+1. `autoMerge: true` (`factory-fixture#47`): S1, S3, S4, S8, S10.
+2. Still `true`: S5, S6a, S6b, S9, S11a, S11b. They pass with either value, so they cost no flip.
+3. Flip to `false` once (a PR, a person's change).
+4. S2, which needs `false`.
+5. S7 last: it reads the cost of every job above, so it needs them all.
+
+## Before every run
+
+- [ ] The fixture lock sha equals adu-factory `main` for the runtime files (compare `factory.lock.json`
+      with `git log -1 -- factory chain` on `main`). Record the fixture sha and the template sha.
+- [ ] The stale local job `factory/jobs/issue-3`, a leftover in `build`, is dealt with (finished or
+      removed by the owner, before the run, never during it) so it takes no concurrency slot.
+- [ ] Only the scenario's own tickets carry `ready-for-agent`.
+- [ ] `autoMerge` (and, for S10, `maxRounds: 2`) in the fixture's `factory/config.json` matches the scenario's
+      Config column.
+
+## Known ticket risks
+
+Read a result with these in mind. Decision: **keep the tickets and read the result as below**; changing
+them is a separate change in `Herman-Adu/factory-fixture`.
+
+- **S1 (`factory-fixture#26`, `#27`) and S4 (`#33`, `#34`) each edit the same file, `src/greet.ts`.** The second job's sync
+  with `main` can conflict after the first merges. That is a ticket-design failure, not a pipeline one:
+  record it as "ticket conflict", not as a pipeline FAIL, and file the split (one file per function) in
+  the fixture. A pass is still both jobs `merged`.
+- **S10's builder is told the protected paths**, so it will probably stop BLOCKED in round 1. Record that
+  as S6a, not a pass (the scenario row says so). A real S10 needs a ticket whose gate fails on a path
+  that is not protected; none exists yet, so S10 may stay "no rounds exhausted".
+
+## After the proof: making the fixture private
+
+The fixture is public today and is made private after the proof. Verify, do not assume:
+
+- [ ] Rulesets (`main-protection`: required `verify` and `conventions`, squash only) are, to my knowledge,
+      available on private repos only on a paid plan. Check the plan before flipping, or the protection
+      that S1's merge path depends on may stop applying.
+- [ ] Actions minutes: public repos run standard hosted runners free; private repos draw on the plan's
+      included minutes. Going private saves nothing and can only start using them. Confirm against
+      GitHub's billing docs.
 
 ## Scenarios
 
