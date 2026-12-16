@@ -82,7 +82,8 @@ it, so a drain never spends on another scenario's tickets.
 - [ ] The stale local job `factory/jobs/issue-3`, a leftover in `build`, is dealt with (finished or
       removed by the owner, before the run, never during it) so it takes no concurrency slot.
 - [ ] Only the scenario's own tickets carry `ready-for-agent`.
-- [ ] `autoMerge` in the fixture's `factory/config.json` matches the scenario's Config column.
+- [ ] `autoMerge` (and, for S10, `maxRounds: 2`) in the fixture's `factory/config.json` matches the scenario's
+      Config column.
 
 ## Known ticket risks
 
