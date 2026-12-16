@@ -37,6 +37,7 @@ describe("the factory skill", () => {
         assert.match(line, /^(node factory\/bin\/(job|gate|worktree)\.ts\b|\/factory (run\b|<anything>))/, `not a spine command: ${line}`);
         words = line.endsWith("<<'WORDS'");
       }
+      assert.equal(words, false, "a heredoc is never closed, so the lines after it went unchecked");
     }
   });
 

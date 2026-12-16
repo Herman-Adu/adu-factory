@@ -119,7 +119,9 @@ export function postComment(repo: string, n: number, body: string, cwd?: string)
 /** Opens an issue with its labels and returns its number. Create-only, like `postComment`. */
 export function createIssue(repo: string, title: string, body: string, labels: string[], cwd?: string): number {
   const r = api(["-X", "POST", `repos/${repo}/issues`, "-f", `title=${title}`, "-f", `body=${body}`, ...labels.flatMap((l) => ["-f", `labels[]=${l}`])], cwd) as Raw;
-  return Number(r["number"]);
+  const n = Number(r["number"]);
+  if (!Number.isInteger(n) || n <= 0) throw new Error("GitHub did not return the new issue's number");
+  return n;
 }
 
 export function repoOf(cwd?: string): string {

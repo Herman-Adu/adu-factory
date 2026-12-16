@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 
 import type { Role } from "../src/agents.ts";
 import { answerJob, feedback, newIssue, rejectJob, REJECTION_FILE } from "../src/human.ts";
-import { slotRefusal, summaryTable } from "../src/queue.ts";
+import { hasReply, slotRefusal, summaryTable } from "../src/queue.ts";
 import { IllegalMove } from "../src/stages.ts";
 import { ConfigSchema, type Job } from "../src/schemas.ts";
 import { createJob, jobDir as storeJobDir, jobId, newJob, readJob, writeJob } from "../src/store.ts";
@@ -228,9 +228,22 @@ describe("answerJob", () => {
     assert.deepEqual(posted, []);
   });
 
-  it("is a command: the answer comes on stdin, never an argument", () => {
-    const r = cli(sandbox(), ["answer", "7"], "");
-    assert.notEqual(r.status, 0);
+  it("the posted answer is what the queue counts as a person's reply", () => {
+    const root = sandbox();
+    const at0 = new Date(Date.now() - 60_000);
+    createJob(root, { ...newJob(7, "contract", at0, "test"), stage: "needs-info", history: [{ stage: "needs-info", at: at0.toISOString(), by: "intake" }] });
+    const posted: string[] = [];
+    const job = answerJob(root, 7, "use the staging key", "herman", { postComment: (b) => posted.push(b) });
+    const comment = { author: "herman", association: "OWNER", userType: "User", body: posted[0] as string, createdAt: new Date().toISOString() };
+    assert.equal(hasReply(job, [comment]), true);
+  });
+
+  it("the CLI refuses empty stdin with the refusal exit code", () => {
+    const root = sandbox();
+    at(root, 7, "needs-info");
+    const r = cli(root, ["answer", "7"], "");
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /answer text is required/);
   });
 });
 

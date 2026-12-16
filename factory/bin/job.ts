@@ -433,8 +433,7 @@ async function main(argv: string[]): Promise<number> {
 
     case "answer": {
       const n = issueArg(args[0]);
-      const repo = gh.repoOf(root);
-      answerJob(root, n, fs.readFileSync(0, "utf8"), flag(args, "by") ?? operator(), { postComment: (body) => gh.postComment(repo, n, body, root) });
+      answerJob(root, n, fs.readFileSync(0, "utf8"), flag(args, "by") ?? operator(), { postComment: (body) => gh.postComment(gh.repoOf(root), n, body, root) });
       console.log(`${jobId(n)}: answer posted on #${n}; the queue resumes it`);
       return 0;
     }

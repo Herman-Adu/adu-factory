@@ -152,5 +152,6 @@ The quoted `WORDS` delimiter stops the shell expanding anything in their text. T
 first line of each block is the whole command; only `<n>` and `<surface>` are ours.
 Check the job's stage with `show <n>` first, so you pick the case from facts and not
 from the wording; a command the spine refuses (wrong stage, no free slot) is
-reported as it says, never worked around. Add `--by <name>` only if they give a name.
+reported as it says, never worked around. Never add `--by` or any other word of theirs
+to a command line.
 Never edit a file, never close an issue or a PR yourself: `reject` does both.
