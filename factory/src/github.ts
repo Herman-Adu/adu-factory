@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 
 import type { Blocker, MergedPr } from "./frontier.ts";
 import type { IssueComment, IssueFacts } from "./intake.ts";
+import type { CheckState } from "./merge-checks.ts";
 import type { QueueIssue } from "./queue.ts";
 
 function api(args: string[], cwd?: string): unknown {
@@ -137,6 +138,56 @@ export function markPrReady(repo: string, pr: number, cwd?: string): void {
   const p = api([`repos/${repo}/pulls/${pr}`], cwd) as Raw;
   if (p["draft"] !== true) return;
   api(["graphql", "-f", `query=mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}`, "-f", `id=${String(p["node_id"])}`], cwd);
+}
+
+/** The pure half of `requiredChecks`: the contexts of every `required_status_checks` rule, de-duplicated. */
+export function toRequiredContexts(rules: Raw[]): string[] {
+  const contexts = rules
+    .filter((r) => r["type"] === "required_status_checks")
+    .flatMap((r) => (((r["parameters"] as Raw | undefined)?.["required_status_checks"] as Raw[] | undefined) ?? []).map((c) => String(c["context"])));
+  return [...new Set(contexts)];
+}
+
+/** The check contexts the rules for `branch` require (rulesets only; REST "Get rules for a branch"). */
+export function requiredChecks(repo: string, branch: string, cwd?: string): string[] {
+  return toRequiredContexts(paged(`repos/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`, cwd) as Raw[]);
+}
+
+/** A commit status's state as a check state: only `success` passes, `pending` waits, `failure` and `error` fail. */
+function statusState(state: string): CheckState {
+  if (state === "success") return "pass";
+  return state === "pending" ? "pending" : "fail";
+}
+
+/**
+ * The pure half of `checkStates`. Only a `success` or `neutral` conclusion passes: a `skipped` run is
+ * how `verify` reports on a draft PR, so it must not count. The newest run of a name wins (a re-run
+ * replaces the earlier one). A commit status counts under its context.
+ */
+export function toCheckStates(runs: Raw[], statuses: Raw[]): Record<string, CheckState> {
+  const out: Record<string, CheckState> = {};
+  for (const s of statuses) out[String(s["context"])] = statusState(String(s["state"]));
+  const newest = new Map<string, Raw>();
+  for (const r of runs) {
+    const name = String(r["name"]);
+    const seen = newest.get(name);
+    if (seen === undefined || Number(r["id"]) > Number(seen["id"])) newest.set(name, r);
+  }
+  for (const [name, r] of newest) {
+    if (r["status"] !== "completed") out[name] = "pending";
+    else if (r["conclusion"] === "success" || r["conclusion"] === "neutral") out[name] = "pass";
+    else if (r["conclusion"] === "skipped") out[name] = "pending";
+    else out[name] = "fail";
+  }
+  return out;
+}
+
+/** The state of every check and commit status on `sha`, by context. */
+export function checkStates(repo: string, sha: string, cwd?: string): Record<string, CheckState> {
+  const runPages = api(["--paginate", "--slurp", `repos/${repo}/commits/${sha}/check-runs?per_page=100`], cwd);
+  const runs = (Array.isArray(runPages) ? runPages : []).flatMap((p) => ((p as Raw)["check_runs"] as Raw[]) ?? []);
+  const status = api([`repos/${repo}/commits/${sha}/status?per_page=100`], cwd) as Raw;
+  return toCheckStates(runs, (status["statuses"] as Raw[]) ?? []);
 }
 
 /** Merges through the REST API, only if the head is still `sha`: GitHub answers 409 when it moved. */

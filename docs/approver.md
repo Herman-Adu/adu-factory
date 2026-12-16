@@ -50,12 +50,27 @@ on, and the job has a PR. Then:
    pass), with the checks from the main checkout. The result is saved on the job.
 4. Push the job's own branch (`HEAD:refs/heads/<branch>`, never forced, never a base branch).
 5. Mark the PR ready (GraphQL; REST has no endpoint for it, the one GraphQL call in the factory).
-6. Merge through the REST API with `config.mergeMethod` (`squash` by default), only if the PR head is the
+6. Wait for the required checks on the gated head sha. `verify` is skipped while a PR is a draft and only
+   starts on `ready_for_review`, so GitHub refuses a merge asked for straight after step 5. The required
+   contexts are read from the base branch's rules (`GET /rules/branches/{base}`); each is polled (check runs
+   and commit statuses for the sha, every 3s) until all pass. A failed check stops the wait at once. A
+   `skipped` run does not count as a pass (it is how a draft reports). The wait is capped at 10 minutes
+   (`CHECKS_TIMEOUT_MS` in `factory/src/merge-checks.ts`: about 17 times the slowest `CI` run, 34s, of the
+   last 40, measured 2026-12-16); a check that never reports, or is still running at the cap, is a timeout.
+   This is a poll, not GitHub auto-merge, because enabling auto-merge is GraphQL-only. v2 calls
+   `gh pr merge` straight after its gate and does not wait.
+   Limits, all fail-closed except the first: the required contexts come from rulesets only, so a base
+   branch that uses classic branch protection reads as "nothing required", the wait is skipped and GitHub's
+   own refusal in step 7 sends the job to `needs-human`; a required check that is legitimately skipped never
+   passes and times out; when a check has run more than once on the sha, only the newest run counts, so a
+   re-run that passes replaces an earlier failure.
+7. Merge through the REST API with `config.mergeMethod` (`squash` by default), only if the PR head is the
    commit that was gated: GitHub answers 409 if it moved.
-7. Only when GitHub reports the PR merged: `merging -> merged`, and the issue is closed.
+8. Only when GitHub reports the PR merged: `merging -> merged`, and the issue is closed.
 
-A conflict, a failing gate, a failed push, a PR that cannot be readied, a merge GitHub refuses (a required
-check, a moved head, a branch rule) or a merge it does not confirm moves the job to `needs-human` with the
+A conflict, a failing gate, a failed push, a PR that cannot be readied, a required check that fails, never
+reports or times out (nothing is merged on a red or missing check), a merge GitHub refuses (a moved head, a
+branch rule) or a merge it does not confirm moves the job to `needs-human` with the
 reason in the history and on the PR. If the PR is already merged, nothing is run: it is only recorded.
 The command exits 3 when the job went to `needs-human`.
 
