@@ -9,7 +9,7 @@ import type { Role } from "./agents.ts";
 import { HEADER } from "./intake-comment.ts";
 import { surfaceOf, type IssueComment, type IssueFacts } from "./intake.ts";
 import type { Config, Job, Stage } from "./schemas.ts";
-import { isTerminal, PARKED } from "./stages.ts";
+import { isTerminal, PARKED, verdictOf } from "./stages.ts";
 import { jobId } from "./store.ts";
 
 export type Action = "resume" | "new" | "hold" | "wait" | "skip";
@@ -26,20 +26,27 @@ export interface Row {
 const STAGE_ROLE: Partial<Record<Stage, Role>> = { queued: "intake", intake: "intake", build: "builder", review: "reviewer", approve: "approver" };
 
 /** Why a job cannot run right now with what this repo has, or null when it can. */
-export function blockedReason(job: Job, roles: ReadonlySet<Role>): string | null {
+export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: Config): string | null {
   if (isTerminal(job.stage) || PARKED.includes(job.stage)) return null;
+  if (awaitsPersonToMerge(job, config)) return `merge PR #${job.pr}, then run job reconcile ${job.issue}`;
   const role = STAGE_ROLE[job.stage];
-  if (role !== undefined && !roles.has(role)) return `waiting at ${job.stage}: no ${role} agent in this repo yet`;
-  if (job.stage === "merging") return "waiting at merging: no merge command in this repo yet";
+  // An approved job has no approver left to run: with autoMerge on, `job merge` is its next step.
+  if (role !== undefined && !roles.has(role) && !(job.stage === "approve" && verdictOf(job, "approver") === "APPROVE")) {
+    return `waiting at ${job.stage}: no ${role} agent in this repo yet`;
+  }
   return null;
 }
+
+/** The approver approved and autoMerge is off: the PR is left ready, and only a person merges it. It holds no slot. */
+export const awaitsPersonToMerge = (job: Job, config: Config): boolean =>
+  job.stage === "approve" && job.pr !== null && !config.autoMerge && verdictOf(job, "approver") === "APPROVE";
 
 /** Stages a job is worked in. Waiting for a person and finished are not. */
 const isRunningStage = (s: Stage) => !isTerminal(s) && !PARKED.includes(s);
 
 /** Jobs holding a slot: in a running stage, and able to run. */
-export const slotHolders = (jobs: Job[], roles: ReadonlySet<Role>): Job[] =>
-  jobs.filter((j) => isRunningStage(j.stage) && blockedReason(j, roles) === null);
+export const slotHolders = (jobs: Job[], roles: ReadonlySet<Role>, config: Config): Job[] =>
+  jobs.filter((j) => isRunningStage(j.stage) && blockedReason(j, roles, config) === null);
 
 /** The refusal for a full house, shared by `job create` and the needs-info move. Null when a slot is free. */
 export function noSlot(holders: Job[], config: Config): string | null {
@@ -51,7 +58,7 @@ const TAKES_SLOT = new Set(["needs-info>intake", "needs-human>build", "rejected>
 
 /** The refusal for a move that needs a free slot and has none, or null (no slot needed, or one is free). */
 export function slotRefusal(from: Stage, to: Stage, jobs: Job[], roles: ReadonlySet<Role>, config: Config): string | null {
-  return TAKES_SLOT.has(`${from}>${to}`) ? noSlot(slotHolders(jobs, roles), config) : null;
+  return TAKES_SLOT.has(`${from}>${to}`) ? noSlot(slotHolders(jobs, roles, config), config) : null;
 }
 
 /** What a job has cost so far, from its verdicts. */
@@ -92,7 +99,7 @@ export function createRefusals(issue: IssueFacts, config: Config, jobs: Job[], r
   if (surface === null || !config.surfaces.includes(surface)) {
     out.push(`needs exactly one valid surface:* label (one of ${config.surfaces.join(", ")}), found ${surfaces.length === 0 ? "none" : surfaces.join(", ")}`);
   }
-  const full = noSlot(slotHolders(jobs, roles), config);
+  const full = noSlot(slotHolders(jobs, roles, config), config);
   if (full !== null) out.push(full);
   return out;
 }
@@ -122,7 +129,7 @@ export interface QueueInput {
   roles: ReadonlySet<Role>;
   /** Has the author answered this needs-info job's question? Only asked of needs-info jobs. */
   replied: (job: Job) => boolean;
-  /** Is this job's PR merged? Only asked of needs-human jobs with a PR. */
+  /** Is this job's PR merged? Only asked of needs-human jobs with a PR, and of approved jobs waiting for a person to merge. */
   prMerged: (job: Job) => boolean;
 }
 
@@ -131,7 +138,7 @@ export function planQueue(input: QueueInput): Row[] {
   const row = (action: Action, issue: number, job: Job | null, note: string): Row => ({ action, issue, job: job ? jobId(job.issue) : "-", stage: job ? job.stage : "-", note });
   const byIssue = new Map(input.jobs.map((j) => [j.issue, j]));
   const listed = new Set(input.issues.map((i) => i.number));
-  const holders = slotHolders(input.jobs, roles);
+  const holders = slotHolders(input.jobs, roles, config);
 
   const running: Row[] = [];
   const candidates: { row: Row; surface: string | null }[] = [];
@@ -152,9 +159,13 @@ export function planQueue(input: QueueInput): Row[] {
     } else if (isTerminal(job.stage)) {
       other.push(row("skip", issue.number, job, job.stage));
     } else {
-      const why = blockedReason(job, roles);
+      if (awaitsPersonToMerge(job, config) && input.prMerged(job)) {
+        reconcile.push(row("resume", issue.number, job, `PR #${job.pr} is merged: reconcile`));
+        continue;
+      }
+      const why = blockedReason(job, roles, config);
       if (why !== null) other.push(row("wait", issue.number, job, why));
-      else running.push(row("resume", issue.number, job, `round ${job.round}`));
+      else running.push(row("resume", issue.number, job, job.stage === "approve" && verdictOf(job, "approver") === "APPROVE" ? `approved: run job merge (round ${job.round})` : `round ${job.round}`));
     }
   }
   // A job whose issue was closed or unlabelled is not started, though it still holds its slot until it finishes.

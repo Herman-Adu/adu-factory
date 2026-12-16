@@ -84,6 +84,8 @@ export const ConfigSchema = z.object({
   concurrency: z.number().int().min(1),
   maxRounds: z.number().int().min(1),
   autoMerge: z.boolean(),
+  /** How `job merge` merges through the GitHub API. Optional, so an existing config keeps working. */
+  mergeMethod: z.enum(["squash", "merge", "rebase"]).default("squash"),
   surfaces: z.array(z.string()).min(1),
   exclusiveSurfaces: z.array(z.string()),
   /** The least risk a surface can have: intake records max(agent risk, floor[job surface]). */

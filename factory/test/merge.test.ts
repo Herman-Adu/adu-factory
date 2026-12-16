@@ -1,0 +1,284 @@
+// `job merge`, with the git and GitHub calls stubbed: no model, no network, no real repository.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+import { mergeRefusal, runMerge, type MergeDeps } from "../src/merge.ts";
+import { pushBranch, pushRefusal, syncBranch } from "../src/merge-observe.ts";
+import { acquireLock } from "../src/lock.ts";
+import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
+import { recordVerdict } from "../src/stages.ts";
+import { createJob, newJob, readJob } from "../src/store.ts";
+
+const factoryDir = path.resolve(import.meta.dirname, "..");
+const base = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
+const on = { ...base, autoMerge: true };
+const off = { ...base, autoMerge: false };
+const now = new Date("2026-12-16T00:00:00Z");
+
+const gateResult = (over: Partial<GateResult> = {}): GateResult => ({ round: 1, phase: "pre-merge", passed: true, at: now.toISOString(), protectedViolations: [], results: [], ...over });
+
+function setup(over: Partial<Job> = {}, approver: "APPROVE" | "ESCALATE" | null = "APPROVE"): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-test-"));
+  let job: Job = { ...newJob(7, "docs", now, "t"), stage: "approve", risk: "low", pr: 12, ...over };
+  if (approver !== null) job = recordVerdict(job, "approver", approver, now);
+  createJob(root, job);
+  return root;
+}
+
+/** Stub git and GitHub: every call is logged in order, and each can be made to fail. */
+function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean } = {}) {
+  const log: string[] = [];
+  const deps: MergeDeps = {
+    worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
+    sync: () => { log.push("sync"); return { ok: true, head: "abc123" }; },
+    gate: (_wt, round) => { log.push("gate"); return gateResult({ round }); },
+    push: (_wt, branch) => { log.push(`push ${branch}`); },
+    isPrMerged: () => state.merged === true,
+    markReady: (pr) => { log.push(`ready ${pr}`); },
+    mergePr: (pr, method, sha) => { log.push(`merge ${pr} ${method} ${sha}`); state.merged = true; },
+    postComment: (pr, body) => { log.push(`comment ${pr}: ${body}`); },
+    closeIssue: (n) => { log.push(`close ${n}`); },
+    ...over,
+  };
+  return { deps, log };
+}
+
+describe("runMerge: the path", () => {
+  it("syncs, gates, pushes, readies and merges in that order, then moves to merged and closes the issue", () => {
+    const root = setup();
+    const s = stub();
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.deepEqual(r, { ok: true, stage: "merged", outcome: "merged", reason: null, problems: [] });
+    assert.deepEqual(s.log, ["sync", "gate", "push feat/7-x", "ready 12", "merge 12 squash abc123", "close 7"]);
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "merged");
+    assert.deepEqual([job.gate?.phase, job.gate?.passed], ["pre-merge", true]);
+    assert.deepEqual(job.history.map((h) => h.stage).slice(-2), ["merging", "merged"]);
+    assert.ok(!fs.existsSync(path.join(root, "factory/jobs/issue-7/merge.lock")), "the lock is released");
+  });
+
+  it("uses the configured merge method, and merges only the head it gated", () => {
+    const root = setup();
+    const s = stub();
+    runMerge(root, 7, { ...on, mergeMethod: "rebase" }, s.deps, now);
+    assert.ok(s.log.includes("merge 12 rebase abc123"));
+  });
+
+  it("a job left in merging by a crash is resumed", () => {
+    const root = setup({ stage: "merging" });
+    const r = runMerge(root, 7, on, stub().deps, now);
+    assert.ok(r.ok && r.outcome === "merged");
+  });
+});
+
+describe("runMerge: refusals change nothing", () => {
+  const untouched = (root: string, s: ReturnType<typeof stub>, stage: string) => {
+    assert.deepEqual(s.log, []);
+    assert.equal(readJob(root, "issue-7").stage, stage);
+  };
+  it("without the approver's APPROVE: none, or ESCALATE", () => {
+    for (const verdict of [null, "ESCALATE"] as const) {
+      const root = setup({}, verdict);
+      const s = stub();
+      const r = runMerge(root, 7, on, s.deps, now);
+      assert.ok(!r.ok && /approver's APPROVE/.test(r.reason), String(verdict));
+      untouched(root, s, "approve");
+    }
+  });
+  it("with autoMerge off, saying who merges and how the job learns of it", () => {
+    const root = setup();
+    const s = stub();
+    const r = runMerge(root, 7, off, s.deps, now);
+    assert.ok(!r.ok && /autoMerge is off: a person merges PR #12, then `job reconcile 7`/.test(r.reason));
+    untouched(root, s, "approve");
+  });
+  it("outside approve and merging, and with no PR", () => {
+    for (const stage of ["review", "gate", "needs-human", "merged"] as const) {
+      const root = setup({ stage });
+      const s = stub();
+      assert.ok(!runMerge(root, 7, on, s.deps, now).ok, stage);
+      untouched(root, s, stage);
+    }
+    const noPr = setup({ pr: null });
+    assert.match((runMerge(noPr, 7, on, stub().deps, now) as { reason: string }).reason, /no PR/);
+  });
+  it("while another merge holds the lock", () => {
+    const root = setup();
+    assert.equal(acquireLock(path.join(root, "factory/jobs/issue-7/merge.lock"), now), null);
+    const s = stub();
+    assert.match((runMerge(root, 7, on, s.deps, now) as { reason: string }).reason, /merge\.lock/);
+    untouched(root, s, "approve");
+  });
+  it("mergeRefusal is the one rule", () => {
+    const j = recordVerdict({ ...newJob(7, "docs", now, "t"), stage: "approve", pr: 3 }, "approver", "APPROVE", now);
+    assert.equal(mergeRefusal(j, on), null);
+    assert.match(mergeRefusal(j, off) ?? "", /autoMerge is off/);
+  });
+});
+
+describe("runMerge: what goes wrong moves the job to needs-human with the reason, on the job and on the PR", () => {
+  function parked(root: string, s: ReturnType<typeof stub>, why: RegExp) {
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "needs-human");
+    assert.match(job.history.at(-1)?.reason ?? "", why);
+    assert.ok(s.log.some((l) => l.startsWith("comment 12:") && why.test(l)), "the reason is on the PR");
+    assert.ok(!s.log.some((l) => l.startsWith("merge ")), "nothing was merged");
+  }
+  it("a conflict with the base: nothing is gated, pushed or merged", () => {
+    const root = setup();
+    const s = stub({ sync: () => ({ ok: false, reason: "CONFLICT (content): a.ts" }) });
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.ok(r.ok && r.outcome === "needs-human");
+    parked(root, s, /does not merge cleanly with main: CONFLICT \(content\): a\.ts/);
+    assert.ok(!s.log.includes("gate") && !s.log.some((l) => l.startsWith("push")));
+  });
+  it("a failing pre-merge gate: the result is recorded and nothing is pushed", () => {
+    const root = setup();
+    const failed = gateResult({ passed: false, results: [{ name: "test", exitCode: 1, durationMs: 5, timedOut: false, tail: "1 failing" }] });
+    const s = stub({ gate: () => failed });
+    runMerge(root, 7, on, s.deps, now);
+    parked(root, s, /pre-merge gate failed[\s\S]*1 failing/);
+    assert.equal(readJob(root, "issue-7").gate?.passed, false);
+    assert.ok(!s.log.some((l) => l.startsWith("push") || l.startsWith("ready")));
+  });
+  it("a gate that cannot run", () => {
+    const root = setup();
+    const s = stub({ gate: () => { throw new Error("spawn failed"); } });
+    runMerge(root, 7, on, s.deps, now);
+    parked(root, s, /gate could not run: spawn failed/);
+  });
+  it("a push the remote refuses", () => {
+    const root = setup();
+    const s = stub({ push: () => { throw new Error("non-fast-forward"); } });
+    runMerge(root, 7, on, s.deps, now);
+    parked(root, s, /could not push feat\/7-x: non-fast-forward/);
+  });
+  it("a merge GitHub refuses (a check is required, the head moved, a branch rule)", () => {
+    const root = setup();
+    const s = stub({ mergePr: () => { throw new Error("405 Required status check is expected"); } });
+    runMerge(root, 7, on, s.deps, now);
+    parked(root, s, /GitHub refused the merge: 405 Required status check/);
+  });
+  it("a merge GitHub accepted but does not report merged is not `merged`", () => {
+    const root = setup();
+    const s = stub({ mergePr: () => { /* returns, but the host never says merged */ } });
+    runMerge(root, 7, on, s.deps, now);
+    parked(root, s, /does not report it merged/);
+  });
+  it("no worktree, and a PR that cannot be marked ready", () => {
+    const a = setup();
+    const sa = stub({ worktree: () => { throw new Error("gone"); } });
+    runMerge(a, 7, on, sa.deps, now);
+    parked(a, sa, /no worktree to merge from: gone/);
+    const b = setup();
+    const sb = stub({ markReady: () => { throw new Error("403"); } });
+    runMerge(b, 7, on, sb.deps, now);
+    parked(b, sb, /could not mark PR #12 ready: 403/);
+  });
+  it("a failure to comment does not hide the move", () => {
+    const root = setup();
+    const s = stub({ sync: () => ({ ok: false, reason: "x" }), postComment: () => { throw new Error("502"); } });
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.ok(r.ok && r.stage === "needs-human" && /could not comment on PR #12: 502/.test(r.problems[0] ?? ""));
+  });
+});
+
+describe("runMerge: a PR that is already merged is only recorded", () => {
+  it("from approve (a person merged it, autoMerge on): no git, no gate, no second merge; the issue is closed", () => {
+    const root = setup();
+    const s = stub({}, { merged: true });
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.deepEqual(r, { ok: true, stage: "merged", outcome: "already-merged", reason: null, problems: [] });
+    assert.deepEqual(s.log, ["close 7"]);
+  });
+  it("from merging after the merge went through but the move was not saved (the gate is on the job)", () => {
+    const root = setup({ stage: "merging", gate: gateResult() });
+    const r = runMerge(root, 7, on, stub({}, { merged: true }).deps, now);
+    assert.ok(r.ok && r.outcome === "already-merged");
+    assert.equal(readJob(root, "issue-7").stage, "merged");
+  });
+  it("from merging with no pre-merge gate recorded: a person looks, nothing is claimed", () => {
+    const root = setup({ stage: "merging" });
+    const r = runMerge(root, 7, on, stub({}, { merged: true }).deps, now);
+    assert.ok(r.ok && r.outcome === "needs-human" && /no passing pre-merge gate was recorded/.test(r.reason ?? ""));
+  });
+});
+
+describe("autoMerge off: a PR a person merges reaches merged by reconcile", () => {
+  it("approve -> merged through the stage rules, once the host says merged", async () => {
+    const { transition } = await import("../src/stages.ts");
+    const root = setup();
+    const job = readJob(root, "issue-7");
+    assert.throws(() => transition(job, "merged", off, "reconcile", now, { prMerged: false }), /not merged on the git host/);
+    assert.equal(transition(job, "merged", off, "reconcile", now, { prMerged: true }).stage, "merged");
+  });
+});
+
+// --- the real git half, against two throwaway repositories ------------------------------------------
+
+describe("pushRefusal and syncBranch", () => {
+  const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+  it("never pushes a base branch, a detached head or nothing", () => {
+    for (const b of ["main", "master", "develop", "", "HEAD"]) assert.notEqual(pushRefusal(b, "develop"), null, b);
+    assert.equal(pushRefusal("feat/7-x", "main"), null);
+    assert.throws(() => pushBranch("/nowhere", "main", "main"), /never pushes/);
+  });
+
+  const identify = (cwd: string) => { git(cwd, "config", "user.email", "t@t"); git(cwd, "config", "user.name", "t"); git(cwd, "config", "commit.gpgsign", "false"); };
+
+  function repos() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sync-test-"));
+    const origin = path.join(dir, "origin.git");
+    const work = path.join(dir, "work");
+    git(dir, "init", "--bare", "-b", "main", origin);
+    git(dir, "clone", origin, work);
+    identify(work);
+    fs.writeFileSync(path.join(work, "a.txt"), "one\n");
+    git(work, "add", "."); git(work, "commit", "-m", "init"); git(work, "push", "origin", "main");
+    git(work, "checkout", "-b", "feat/7-x");
+    return { dir, origin, work };
+  }
+  const advanceMain = (r: ReturnType<typeof repos>, file: string, text: string) => {
+    const other = path.join(r.dir, "other");
+    if (!fs.existsSync(other)) { git(r.dir, "clone", r.origin, other); identify(other); }
+    git(other, "pull", "origin", "main");
+    fs.writeFileSync(path.join(other, file), text);
+    git(other, "add", "."); git(other, "commit", "-m", `edit ${file}`); git(other, "push", "origin", "main");
+  };
+
+  it("brings in a base that moved, and returns the new head", () => {
+    const r = repos();
+    fs.writeFileSync(path.join(r.work, "b.txt"), "mine\n");
+    git(r.work, "add", "."); git(r.work, "commit", "-m", "mine");
+    advanceMain(r, "c.txt", "theirs\n");
+    const out = syncBranch(r.work, "main");
+    assert.ok(out.ok && out.head === git(r.work, "rev-parse", "HEAD"));
+    assert.ok(fs.existsSync(path.join(r.work, "c.txt")));
+    pushBranch(r.work, "feat/7-x", "main");
+    assert.equal(git(r.origin, "rev-parse", "refs/heads/feat/7-x"), git(r.work, "rev-parse", "HEAD"));
+  });
+
+  it("a conflict is reported and the tree is left clean, as it was", () => {
+    const r = repos();
+    fs.writeFileSync(path.join(r.work, "a.txt"), "mine\n");
+    git(r.work, "add", "."); git(r.work, "commit", "-m", "mine");
+    const before = git(r.work, "rev-parse", "HEAD");
+    advanceMain(r, "a.txt", "theirs\n");
+    const out = syncBranch(r.work, "main");
+    assert.ok(!out.ok && /CONFLICT/.test(out.reason));
+    assert.equal(git(r.work, "status", "--porcelain"), "");
+    assert.equal(git(r.work, "rev-parse", "HEAD"), before);
+  });
+
+  it("a dirty tree is refused before anything is fetched or merged", () => {
+    const r = repos();
+    fs.writeFileSync(path.join(r.work, "a.txt"), "stray\n");
+    const out = syncBranch(r.work, "main");
+    assert.ok(!out.ok && /uncommitted changes/.test(out.reason));
+  });
+});

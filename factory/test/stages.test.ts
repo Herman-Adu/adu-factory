@@ -285,14 +285,14 @@ describe("reject: a person ends a parked job", () => {
     });
   }
 
-  it("every other edge is unchanged", () => {
+  it("every other edge is unchanged (approve -> merged is the one added: a person merged an approved PR)", () => {
     const allowed: Record<string, string[]> = {
       queued: ["intake"],
       intake: ["build", "needs-info", "rejected"],
       build: ["gate", "needs-human"],
       gate: ["review", "build", "needs-human", "merging"],
       review: ["approve", "build", "needs-human"],
-      approve: ["merging", "needs-human"],
+      approve: ["merging", "merged", "needs-human"],
       merging: ["merged", "gate", "needs-human"],
       merged: [],
       "needs-info": ["intake", "rejected"],
@@ -307,5 +307,33 @@ describe("reject: a person ends a parked job", () => {
         else assert.match(why ?? "", /no such edge/, `${from} -> ${to} should not be an edge`);
       }
     }
+  });
+});
+
+describe("autoMerge off: a person merges what the approver approved", () => {
+  const atApprove = (): Job => go(approveAll(go(gate(go(atBuild(), "gate")), "review")), "approve");
+  const approved = () => recordVerdict(atApprove(), "approver", "APPROVE", t0);
+
+  it("an APPROVE has a legal move once the host shows the PR merged: approve -> merged", () => {
+    const j = transition(approved(), "merged", config, "reconcile", t0, { prMerged: true });
+    assert.equal(j.stage, "merged");
+    assert.notEqual(j.timings.finishedAt, null);
+  });
+  it("is refused while the PR is not merged, and without the approver's APPROVE", () => {
+    assert.throws(() => go(approved(), "merged"), /not merged on the git host/);
+    assert.throws(() => transition(atApprove(), "merged", config, "t", t0, { prMerged: true }), /approver's APPROVE/);
+    assert.throws(() => transition(recordVerdict(atApprove(), "approver", "ESCALATE", t0), "merged", config, "t", t0, { prMerged: true }), /approver's APPROVE/);
+  });
+  it("a pre-merge gate can be recorded in merging, and nowhere else but gate", () => {
+    const auto = { ...config, autoMerge: true };
+    const merging = transition(approved(), "merging", auto, "t", t0);
+    const pre = { round: merging.round, phase: "pre-merge" as const, passed: true, at: t0.toISOString(), protectedViolations: [], results: [] };
+    assert.equal(recordGate(merging, pre, t0).gate?.phase, "pre-merge");
+    assert.throws(() => recordGate(merging, { ...pre, phase: "pre-review" }, t0), IllegalMove);
+    assert.throws(() => recordGate(approved(), pre, t0), IllegalMove);
+    // And that recorded gate is what lets merging reach merged.
+    const done = transition(recordGate(merging, pre, t0), "merged", auto, "t", t0, { prMerged: true });
+    assert.equal(done.stage, "merged");
+    assert.throws(() => transition(merging, "merged", auto, "t", t0, { prMerged: true }), /pre-merge gate/);
   });
 });

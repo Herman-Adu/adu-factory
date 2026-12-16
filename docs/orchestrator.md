@@ -49,7 +49,7 @@ from `rejected`) all check for a free slot. `reopen` stays the human-only way ba
 
 ## Not here yet
 
-v2's `/factory <anything>` talk mode (questions, feedback, new features) is not built: the ticket scopes
-this to `run`. `job merge`, `sync`; and the approver. Reviewers are built (`docs/reviewers.md`): a job in `review` is run
-with `job review-run <n>`. A repo with no reviewer agents still shows the job as `wait` at `review`, and a
-job that passes review reaches `approve` and shows as `wait` there until the approver lands.
+v2's `/factory <anything>` talk mode (questions, feedback, new features) is not built. The pipeline itself
+is whole: reviewers (`docs/reviewers.md`), then the approver and `job merge` (`docs/approver.md`). A job in
+`approve` is run with `job approve-run <n>`; an approved one is merged by `job merge <n>` when `autoMerge`
+is on, and waits as `wait` ("merge PR #n, then run job reconcile <n>") when it is off.

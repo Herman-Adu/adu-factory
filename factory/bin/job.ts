@@ -12,6 +12,8 @@
 //   node factory/bin/job.ts intake-run <issue>      launch the intake agent, record its verdict, move the job, comment
 //   node factory/bin/job.ts build-run <issue>       make the worktree, launch the builder, record its verdict and cost, move the job
 //   node factory/bin/job.ts review-run <issue>      run every routed reviewer in parallel, record each verdict and cost, move the job
+//   node factory/bin/job.ts approve-run <issue>     run the approver, record its verdict and cost, write decision.md; ESCALATE -> needs-human
+//   node factory/bin/job.ts merge <issue>           the only merge: APPROVE + autoMerge, sync, pre-merge gate, push, ready, merge via the API
 //   node factory/bin/job.ts stub <issue> <agent>         canned verdict (Phase 1)
 //   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n] [--worktree path]   (--worktree: required for build -> gate)
 //   node factory/bin/job.ts reviewers <issue>            the routed reviewers
@@ -32,6 +34,11 @@ import { BUILD_FILE, parseBuildMd } from "../src/build.ts";
 import { observeBranch } from "../src/build-observe.ts";
 import { BUILD_TIMEOUT_MS, type WorktreeInfo } from "../src/build-launch.ts";
 import { runBuild } from "../src/build-run.ts";
+import { APPROVE_TIMEOUT_MS } from "../src/approve-launch.ts";
+import { runApprover } from "../src/approve-run.ts";
+import { runGate } from "../src/gate.ts";
+import { runMerge } from "../src/merge.ts";
+import { pushBranch, syncBranch } from "../src/merge-observe.ts";
 import { REVIEW_TIMEOUT_MS } from "../src/review-launch.ts";
 import { branchDiff } from "../src/review-observe.ts";
 import { runReviews } from "../src/review-run.ts";
@@ -266,6 +273,57 @@ async function main(argv: string[]): Promise<number> {
       return r.failed.length === 0 ? 0 : 3;
     }
 
+    case "approve-run": {
+      const n = issueArg(args[0]);
+      const repo = gh.repoOf(root);
+      const r = runApprover(root, n, config, {
+        readVersion: () => {
+          const p = spawnSync("claude", ["--version"], { encoding: "utf8" });
+          return p.error || p.status !== 0 ? null : p.stdout;
+        },
+        worktree: (issue) => makeWorktree(root, issue),
+        runClaude: (cargs, prompt, cwd) => {
+          const p = spawnSync("claude", cargs, { cwd, input: prompt, encoding: "utf8", timeout: APPROVE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+          return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit
+        },
+        markReady: (pr) => gh.markPrReady(repo, pr, root),
+        postComment: (pr, body) => gh.postComment(repo, pr, body, root),
+      }, now);
+      if (!r.ok) {
+        console.error(`approve run refused, nothing recorded: ${r.reason}`);
+        return 3;
+      }
+      console.log(`approver: ${r.verdict}, ${jobId(n)} is now ${r.stage}${r.costUsd === null ? "" : `, cost $${r.costUsd}`}`);
+      for (const p of r.problems) console.error(`${p}; do it by hand`);
+      return r.problems.length === 0 ? 0 : 1;
+    }
+
+    case "merge": {
+      const n = issueArg(args[0]);
+      const repo = gh.repoOf(root);
+      const checks = loadChecks(root);
+      const r = runMerge(root, n, config, {
+        worktree: (issue) => makeWorktree(root, issue),
+        sync: syncBranch,
+        // The checks come from the main checkout, never from the branch they judge.
+        gate: (wt, round) => runGate({ checks, worktree: wt, protectedPaths: config.protectedPaths, base: loadWorktreeConfig(root).base, round, phase: "pre-merge" }),
+        push: pushBranch,
+        isPrMerged: (pr) => gh.isPrMerged(repo, pr, root),
+        markReady: (pr) => gh.markPrReady(repo, pr, root),
+        mergePr: (pr, method, sha) => gh.mergePr(repo, pr, method, sha, root),
+        postComment: (pr, body) => gh.postComment(repo, pr, body, root),
+        closeIssue: (issue) => gh.closeIssue(repo, issue, root),
+      }, now);
+      if (!r.ok) {
+        console.error(`merge refused, nothing changed: ${r.reason}`);
+        return 3;
+      }
+      if (r.outcome === "needs-human") console.error(`${jobId(n)} is now needs-human: ${r.reason}`);
+      else console.log(`${jobId(n)}: ${r.stage}${r.outcome === "already-merged" ? " (the PR was already merged)" : `, #${n} closed`}`);
+      for (const p of r.problems) console.error(`${p}; do it by hand`);
+      return r.outcome === "needs-human" ? 3 : r.problems.length === 0 ? 0 : 1;
+    }
+
     case "show":
       console.log(JSON.stringify(readJob(root, jobId(issueArg(args[0]))), null, 2));
       return 0;
@@ -393,7 +451,7 @@ async function main(argv: string[]): Promise<number> {
     }
 
     default:
-      throw new Usage("usage: init | create | queue | intake | intake-record | intake-run | intake-post | build-run | review-run | show | list | verdict | stub | advance | reviewers | resume | feedback | reject | summary | reopen | reconcile");
+      throw new Usage("usage: init | create | queue | intake | intake-record | intake-run | intake-post | build-run | review-run | approve-run | merge | show | list | verdict | stub | advance | reviewers | resume | feedback | reject | summary | reopen | reconcile");
   }
 }
 

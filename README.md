@@ -118,4 +118,4 @@ The dashboard watches `factory/jobs/*` and pushes every change to the open page 
 - No review without a passing gate for the current round; no approve without an explicit APPROVE from every routed reviewer; no merge without the approver's APPROVE and autoMerge, and no `merged` until the host confirms it; no jump from `queued` to `build`.
 - A blocker counts as merged only when a PR merged into the base branch has a head branch of `<type>/<blocker>-<slug>`. A closed blocker with no such PR is reported, not guessed.
 - The gate reads `checks.json` from the main checkout and fails any branch touching `protected_paths`.
-- Auto-merge is off: the approver escalates, a human merges, `bin/job reconcile` closes the issue.
+- Only `job merge` merges, and only with the approver's APPROVE and `autoMerge` on. With `autoMerge` off an APPROVE leaves the PR ready and the job waits in `approve`: a human merges, `bin/job reconcile` closes the issue (`docs/approver.md`).

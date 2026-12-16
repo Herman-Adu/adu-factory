@@ -21,7 +21,7 @@ const EDGES: Record<Stage, Stage[]> = {
   build: ["gate", "needs-human"],
   gate: ["review", "build", "needs-human", "merging"],
   review: ["approve", "build", "needs-human"],
-  approve: ["merging", "needs-human"],
+  approve: ["merging", "merged", "needs-human"],
   merging: ["merged", "gate", "needs-human"],
   merged: [],
   "needs-info": ["intake", "rejected"],
@@ -127,6 +127,10 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
       if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
       if (!config.autoMerge) return "autoMerge is off: a human merges the PR";
       return null;
+    case "approve>merged":
+      // autoMerge is off: a person merged the PR the approver approved. The host is the only witness.
+      if (verdictOf(job, "approver") !== "APPROVE") return "merged from approve requires the approver's APPROVE";
+      return facts.prMerged ? null : "the PR is not merged on the git host";
     case "approve>needs-human":
       return verdictOf(job, "approver") === "ESCALATE" ? null : "the approver has not ESCALATEd";
 
@@ -178,8 +182,10 @@ export function recordVerdict(job: Job, agent: string, verdict: Verdict, now: Da
 }
 
 export function recordGate(job: Job, gate: GateResult, now: Date): Job {
-  if (job.stage !== "gate") {
-    throw new IllegalMove(job.stage, job.stage, "a gate result can only be recorded in the gate stage");
+  // The pre-merge gate runs in `merging`: another job may have merged since the last pass, so it is run again there.
+  const ok = job.stage === "gate" || (job.stage === "merging" && gate.phase === "pre-merge");
+  if (!ok) {
+    throw new IllegalMove(job.stage, job.stage, "a gate result can only be recorded in the gate stage, or a pre-merge one in merging");
   }
   return { ...job, gate, timings: { ...job.timings, updatedAt: now.toISOString() } };
 }

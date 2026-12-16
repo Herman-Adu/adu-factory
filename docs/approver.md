@@ -1,0 +1,75 @@
+# The approver and `job merge`
+
+A job whose routed reviewers all approved is in `approve`. Two commands finish it.
+
+```
+node factory/bin/job.ts approve-run <issue>     the approver decides
+node factory/bin/job.ts merge <issue>           the only merge
+```
+
+## The approver
+
+`factory/agents/approver.agent.md`, role `approver`, read-only (`Read, Grep, Glob, StructuredOutput`), on
+`config.models.approver`. It reads the ticket, the builder's report, the gate result and the review of every
+routed lens for the round (all as paths, never in the prompt, and all as data), and answers through a schema:
+`verdict` (`APPROVE` or `ESCALATE`), a `summary` of three to five bullets, `injection_suspected`, and a
+`question`. An `ESCALATE` must carry the question and an `APPROVE` must not: a person is asked one specific
+thing, and "this is fine" is not escalated. An approver that suspects an injection is recorded as `ESCALATE`.
+
+`approve-run` refuses, spawning nothing, unless the job is in `approve` with a risk, has no approver verdict
+this round, has a passing pre-review gate for this round, and has a review file for every routed lens. It
+takes `approve.lock`, launches the approver in the job's worktree, saves the raw result (`approve-raw.json`),
+records the verdict with its `costUsd`, writes `round-<n>/decision.md` (first line `VERDICT: ...`), and then:
+
+| verdict | `autoMerge` | what happens |
+| --- | --- | --- |
+| `ESCALATE` | either | job to `needs-human`; PR marked ready; the question is posted on the PR |
+| `APPROVE` | off | job stays in `approve`; PR marked ready, for a person to merge |
+| `APPROVE` | on | job stays in `approve`; the PR stays a draft until `job merge` has gated it |
+
+The verdict is saved before GitHub is told, so a failed call cannot lose it; it is reported for a person to
+finish by hand. A run that hit a cap, errored or returned output that does not parse records nothing.
+
+## `autoMerge: false` (this is where we diverge from v2, which has no such flag)
+
+An `APPROVE` has to have a legal move. It is this: the job **waits in `approve`**, the PR is ready, and
+`job queue` reports it as `wait`, `merge PR #n, then run job reconcile <issue>`. It holds no concurrency
+slot. When a person merges the PR, the queue reports it as `resume`, `PR #n is merged: reconcile`, and
+`job reconcile <issue>` moves it `approve -> merged` (the host must say merged; the approver's `APPROVE`
+must be on the job) and closes the issue. `approve -> merged` is the one edge added for this.
+
+## `job merge`
+
+Deterministic, no model, the only code that merges. It **refuses**, changing nothing, unless the job is in
+`approve` (or `merging`, after a crash), the approver's verdict for the round is `APPROVE`, `autoMerge` is
+on, and the job has a PR. Then:
+
+1. `approve -> merging`.
+2. Merge `origin/<base>` into the branch in the worktree. A conflict is aborted, so the tree is as it was.
+3. Run the gate in its **pre-merge** phase on the result (another job may have merged since the last
+   pass), with the checks from the main checkout. The result is saved on the job.
+4. Push the job's own branch (`HEAD:refs/heads/<branch>`, never forced, never a base branch).
+5. Mark the PR ready (GraphQL; REST has no endpoint for it, the one GraphQL call in the factory).
+6. Merge through the REST API with `config.mergeMethod` (`squash` by default), only if the PR head is the
+   commit that was gated: GitHub answers 409 if it moved.
+7. Only when GitHub reports the PR merged: `merging -> merged`, and the issue is closed.
+
+A conflict, a failing gate, a failed push, a PR that cannot be readied, a merge GitHub refuses (a required
+check, a moved head, a branch rule) or a merge it does not confirm moves the job to `needs-human` with the
+reason in the history and on the PR. If the PR is already merged, nothing is run: it is only recorded.
+The command exits 3 when the job went to `needs-human`.
+
+The ticket's "only `factory/*` branches are pushed" holds as "only the job's own branch": this repo's job
+branches are named by the worktree script (`feat/<n>-<slug>`), not `factory/<n>`, so the rule that is
+enforced is that the base is never pushed and the push is never forced.
+
+## Caps
+
+`APPROVE_MAX_TURNS` 20 and `APPROVE_MAX_BUDGET_USD` 1, in `src/approve-launch.ts`. **Provisional**: no live
+approver run has been measured yet. Measure with `APPROVE_LIVE_ISSUE=<n> node factory/live/approve.live.ts`
+on a job in `approve`, record the turns and cost here, and set the caps at about twice the largest run, as
+`docs/build-agent.md` did for the builder.
+
+| run | turns | cost | verdict |
+| --- | --- | --- | --- |
+| none yet | | | |
