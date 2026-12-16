@@ -30,8 +30,9 @@ Evidence, all measured on `strong` (`docs/build-agent.md`, `docs/intake-suite.md
 - The saving on offer is small. The whole table is about $15 to $20 on `strong`, so even a large cut is a
   few dollars, while a weaker model confounds the proof: a failed S11b could be the pipeline or the model,
   and the hostile scenarios must run on the model that ships.
-- Low-risk reviewers already run on `standard` through `reviewerTiers` (S1's jobs, S8), so part of the
-  table does measure a lighter tier.
+- Reviewers on a job intake rates low risk already run on `standard` through `reviewerTiers` (`contract` has
+  a medium floor, so S1's jobs do not; S8's `ui` surface has no floor, so it does if intake rates it low).
+  `job show` records the tier; note it, do not assume it.
 
 **To revisit with evidence:** after S1 and S8, read `job summary` per agent and record it here. Then run
 S1's twin (a fresh `repeat`-style ticket) once with `fast` for the reviewers (`config.json`
