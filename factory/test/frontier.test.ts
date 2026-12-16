@@ -40,7 +40,7 @@ describe("frontier", () => {
 describe("intake", () => {
   const ok: IssueFacts = {
     number: 5, state: "open", isPullRequest: false,
-    labels: ["ready-for-agent", "surface:contract"],
+    labels: ["ready-for-factory", "surface:contract"],
     body: "Parent spec: #2\n\n## Acceptance criteria\n- [ ] it works",
     parentIssueUrl: null, comments: [],
   };
@@ -52,9 +52,14 @@ describe("intake", () => {
     assert.equal(problems.length, 5);
   });
 
+  it("refuses a ticket labelled for both the work chain and the factory", () => {
+    const problems = checkIntake({ ...ok, labels: ["ready-for-factory", "ready-for-agent", "surface:contract"] }, config);
+    assert.match(problems.join(), /labelled for both the work chain and the factory; keep one/);
+  });
+
   it("refuses two surfaces and an unknown surface", () => {
-    assert.match(checkIntake({ ...ok, labels: ["ready-for-agent", "surface:ui", "surface:docs"] }, config).join(), /exactly one/);
-    assert.match(checkIntake({ ...ok, labels: ["ready-for-agent", "surface:nope"] }, config).join(), /not one of/);
+    assert.match(checkIntake({ ...ok, labels: ["ready-for-factory", "surface:ui", "surface:docs"] }, config).join(), /exactly one/);
+    assert.match(checkIntake({ ...ok, labels: ["ready-for-factory", "surface:nope"] }, config).join(), /not one of/);
   });
 
   it("accepts a native parent when the body names none", () => {

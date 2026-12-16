@@ -1,6 +1,6 @@
 # The orchestrator: `/factory run`
 
-Label an issue `ready-for-agent` (and give it one `surface:*` label), then in Claude Code:
+Label an issue `ready-for-factory` (and give it one `surface:*` label), then in Claude Code:
 
 ```
 /factory run          every labelled open issue, up to concurrency at once; also resumes

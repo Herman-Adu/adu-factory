@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "queueLabel": "ready-for-agent",
+  "queueLabel": "ready-for-factory",
   "concurrency": 2,
   "maxRounds": 2,
   "autoMerge": false,

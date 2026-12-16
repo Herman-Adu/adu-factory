@@ -79,7 +79,7 @@ Builder spend $1.37 over seven runs (mean $0.20, 19 turns). Run #14 failed on th
 is counted anyway: it is the most expensive run, so it sets the budget cap conservatively. Intake per
 ticket: #18 $0.077, #24 $0.055, #20 $0.05 to $0.09, #15 $0.23 over three runs.
 
-**Fixture readiness.** The fixture had the `ready-for-agent` queue label, the `surface:contract` and
+**Fixture readiness.** The fixture had the `ready-for-agent` queue label (the factory's queue label is now `ready-for-factory`; S1 ran before the rename), the `surface:contract` and
 `surface:docs` labels, and a `checks.json` that runs (`typecheck`, `test`), but its installed template
 predated the builder, so it was re-installed (PRs #13, #17). `surface:infra` was created for the
 protected-path ticket. Each ticket carries acceptance criteria, and each READY `build.md` cites the
