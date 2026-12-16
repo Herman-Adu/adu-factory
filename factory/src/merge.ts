@@ -2,7 +2,8 @@
 // and autoMerge on, brings the branch up to date with the base, runs the pre-merge gate again (another job
 // may have merged since the last pass), pushes the job's own branch, readies the PR and merges it through
 // the GitHub API. Anything that goes wrong moves the job to needs-human with the reason, on the job and on
-// the PR (after waiting for the required checks, which only start once the PR is ready). The git and GitHub calls are injected, so the whole join is testable with no network.
+// the PR. It waits for the required checks first: they only start once the PR is ready. The git and GitHub
+// calls are injected, so the whole join is testable with no network.
 //
 //   approve -> merging -> merged                    the path
 //   approve|merging -> needs-human                  a conflict, a failing gate, or a refused merge

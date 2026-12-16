@@ -7,6 +7,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { mergeRefusal, runMerge, type MergeDeps } from "../src/merge.ts";
+import { waitForChecks, type CheckState } from "../src/merge-checks.ts";
 import { pushBranch, pushRefusal, syncBranch } from "../src/merge-observe.ts";
 import { acquireLock } from "../src/lock.ts";
 import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
@@ -197,6 +198,46 @@ describe("runMerge: what goes wrong moves the job to needs-human with the reason
     const s = stub({ sync: () => ({ ok: false, reason: "x" }), postComment: () => { throw new Error("502"); } });
     const r = runMerge(root, 7, on, s.deps, now);
     assert.ok(r.ok && r.stage === "needs-human" && /could not comment on PR #12: 502/.test(r.problems[0] ?? ""));
+  });
+});
+
+describe("runMerge with the real wait: pending checks, then pass, fail or never report", () => {
+  /** `awaitChecks` wired to `waitForChecks` on a fake clock; every read of the states is logged. */
+  function waiting(script: Array<Record<string, CheckState>>) {
+    let t = 0;
+    let reads = 0;
+    return (log: string[]) => (_base: string, sha: string) => waitForChecks({
+      required: () => ["verify", "conventions"],
+      states: () => { log.push(`read ${sha}`); return script[Math.min(reads++, script.length - 1)] as Record<string, CheckState>; },
+      sleep: (ms) => { t += ms; },
+      now: () => t,
+    }, 30_000, 10_000);
+  }
+  it("merges the gated head once the checks, pending at first, pass", () => {
+    const root = setup();
+    const log: string[] = [];
+    const s = stub({ awaitChecks: waiting([{}, { verify: "pending" }, { verify: "pass", conventions: "pass" }])(log) });
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.ok(r.ok && r.outcome === "merged");
+    assert.deepEqual(log, ["read abc123", "read abc123", "read abc123"]);
+    assert.ok(s.log.includes("merge 12 squash abc123"));
+  });
+  it("a check that never reports times out: needs-human, nothing merged", () => {
+    const root = setup();
+    const s = stub({ awaitChecks: waiting([{ conventions: "pass" }])([]) });
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.ok(r.ok && r.outcome === "needs-human");
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "needs-human");
+    assert.match(job.history.at(-1)?.reason ?? "", /did not pass within 30s \(never reported: verify\)/);
+    assert.ok(!s.log.some((l) => l.startsWith("merge ")));
+  });
+  it("a failing check: needs-human, nothing merged", () => {
+    const root = setup();
+    const s = stub({ awaitChecks: waiting([{ verify: "pending" }, { verify: "fail", conventions: "pass" }])([]) });
+    runMerge(root, 7, on, s.deps, now);
+    assert.match(readJob(root, "issue-7").history.at(-1)?.reason ?? "", /required check failed: verify/);
+    assert.ok(!s.log.some((l) => l.startsWith("merge ")));
   });
 });
 

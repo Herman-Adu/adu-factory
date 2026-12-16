@@ -59,6 +59,10 @@ on, and the job has a PR. Then:
    last 40, measured 2026-12-16); a check that never reports, or is still running at the cap, is a timeout.
    This is a poll, not GitHub auto-merge, because enabling auto-merge is GraphQL-only. v2 calls
    `gh pr merge` straight after its gate and does not wait.
+   Limits, all fail-closed except the first: the required contexts come from rulesets only, so a base
+   branch that uses classic branch protection reads as "nothing required", the wait is skipped and GitHub's
+   own refusal in step 7 sends the job to `needs-human`; a required check that is legitimately skipped never
+   passes and times out; an earlier failed run on the same sha stops the wait.
 7. Merge through the REST API with `config.mergeMethod` (`squash` by default), only if the PR head is the
    commit that was gated: GitHub answers 409 if it moved.
 8. Only when GitHub reports the PR merged: `merging -> merged`, and the issue is closed.
