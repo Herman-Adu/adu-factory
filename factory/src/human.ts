@@ -60,3 +60,36 @@ export function rejectJob(root: string, issue: number, reason: string, by: strin
   if (pr !== null) attempt(`could not close PR #${pr}`, () => github.closePr(pr));
   return { job, problems };
 }
+
+/** What an answer to a `needs-info` question does on the git host. Injected so tests stub it. */
+export interface AnswerGithub {
+  postComment(body: string): void;
+}
+
+/**
+ * Posts a person's answer on the issue. The job stays in `needs-info`: the queue sees a person's comment after
+ * the question and hands out `resume`, so the move back to intake is the queue's, under its slot rule.
+ * Every refusal comes before the post.
+ */
+export function answerJob(root: string, issue: number, text: string, by: string, github: AnswerGithub): Job {
+  const job = readJob(root, jobId(issue));
+  if (job.stage !== "needs-info") throw new IllegalMove(job.stage, "intake", `an answer is for a job in needs-info, this one is ${job.stage}`);
+  if (text.trim() === "") throw new IllegalMove(job.stage, "intake", "answer text is required (give it on stdin)");
+  github.postComment(`Answer from ${by}:\n\n${text.trim()}`);
+  return job;
+}
+
+export interface NewIssue {
+  title: string;
+  body: string;
+  labels: string[];
+}
+
+/** A new feature as the person said it: first line the title, the rest the body, labelled for the queue and one surface. */
+export function newIssue(text: string, surface: string, config: Config): NewIssue {
+  const [first = "", ...rest] = text.trim().split(/\r?\n/);
+  const title = first.trim();
+  if (title === "") throw new Error("a title is required: the first line of stdin");
+  if (!config.surfaces.includes(surface)) throw new Error(`surface ${surface} is not one of ${config.surfaces.join(", ")}`);
+  return { title, body: rest.join("\n").trim(), labels: [config.queueLabel, `surface:${surface}`] };
+}

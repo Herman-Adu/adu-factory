@@ -47,9 +47,27 @@ stdin, never from an argument, and `--by <name>` overrides the operator they are
 The moves that bring a job back to work (`needs-info -> intake`, `needs-human -> build`, and `reopen`
 from `rejected`) all check for a free slot. `reopen` stays the human-only way back from `rejected`.
 
-## Not here yet
+## Talk mode: `/factory <anything>`
 
-v2's `/factory <anything>` talk mode (questions, feedback, new features) is not built. The pipeline itself
-is whole: reviewers (`docs/reviewers.md`), then the approver and `job merge` (`docs/approver.md`). A job in
+Anything after `/factory` that is not `run` is a person talking to the factory. The skill works out which
+of five things they mean, and asks when it is not clear:
+
+- a question (status, cost, why a job escalated, what a reviewer said): answered read-only from
+  `job list`, `job summary`, `job show` and one line of the job's files;
+- feedback on a `needs-human` job: `job feedback <n>`, then `/factory run <n>`;
+- rejecting or benching a `needs-info` or `needs-human` job: `job reject <n>`;
+- an answer to a `needs-info` question: `job answer <n>` posts it on the issue (the job stays in
+  `needs-info`; the queue then lists it as `resume`), then `/factory run <n>`;
+- a new feature: `job new-issue --surface <name>` opens the issue labelled for the queue and prints its
+  number, then `/factory run <n>`.
+
+The person's words go on stdin in a quoted heredoc, never into a command line. The skill still has no
+write tool; `answer` and `new-issue` are spine commands, like `feedback` and `reject`, and
+`orchestrator-skill.test.ts` holds the new text to the same allowlist. The one v2 behaviour not
+copied: v2 lets the skill post the comment itself; here the spine does.
+
+## The pipeline
+
+The pipeline is whole: reviewers (`docs/reviewers.md`), then the approver and `job merge` (`docs/approver.md`). A job in
 `approve` is run with `job approve-run <n>`; an approved one is merged by `job merge <n>` when `autoMerge`
 is on, and waits as `wait` ("merge PR #n, then run job reconcile <n>") when it is off.

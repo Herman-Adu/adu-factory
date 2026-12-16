@@ -1,7 +1,7 @@
 ---
 name: factory
-description: "Work the factory queue: /factory run drains every open issue carrying the queue label, up to the concurrency limit, and resumes jobs from their recorded stage. /factory run <n> runs one issue."
-argument-hint: "run [<issue-number>]"
+description: "Work the factory queue: /factory run drains every open issue carrying the queue label, up to the concurrency limit, and resumes jobs from their recorded stage. /factory run <n> runs one issue. /factory <anything else> is talking to the factory: a question, feedback, a rejection, an answer, or a new feature."
+argument-hint: "run [<issue-number>] | <anything>"
 disable-model-invocation: true
 allowed-tools: Bash(node factory/bin/job.ts:*), Bash(node factory/bin/gate.ts:*), Bash(node factory/bin/worktree.ts:*), Read
 ---
@@ -22,7 +22,11 @@ output line.
 ```
 /factory run          drain the queue, `concurrency` jobs at a time; also resumes
 /factory run <n>      run one issue
+/factory <anything>   talk to the factory (see Talk mode)
 ```
+
+Anything after `/factory` that does not start with `run` is talk mode (last section);
+the rest of this file is run mode.
 
 ## The loop
 
@@ -104,3 +108,49 @@ cost), then what waits on a person, from the `wait` lines of `queue`:
   back to build);
 - `needs-info`: the question waiting on the author;
 - a stage with no agent yet: which stage and which agent is missing.
+
+## Talk mode
+
+The person is talking to the factory. Work out which of five things they mean;
+when it is not clear, ask one short question and do nothing until they answer.
+Every guardrail of run mode holds: spine commands only, no write tool, and the
+person's words reach a command only on stdin, never in its command line.
+
+1. **A question** (status, cost, why a job escalated, what a reviewer said).
+   Answer from `node factory/bin/job.ts list`, `node factory/bin/job.ts summary`
+   and `node factory/bin/job.ts show <n>`, and from the job's files with Read
+   (`limit: 1`, so one line of any agent output). One line per fact. Never paste a
+   file's detail: say where it is. Change nothing.
+2. **Feedback on a `needs-human` job.** Their words, verbatim, on stdin. The next
+   round then runs: take `/factory run <n>`.
+3. **Rejecting or benching a `needs-info` or `needs-human` job.** Their words are
+   the reason, verbatim, on stdin.
+4. **An answer to a `needs-info` question.** Their words, verbatim, on stdin, are
+   posted on the issue. The queue then lists the job as `resume`: take
+   `/factory run <n>`.
+5. **A new feature.** Pick the one `surface` from `factory/config.json` (Read it)
+   that fits; ask if two do. Their words on stdin: the first line is the title, the
+   rest the body. The command prints the new issue number `<n>`: take
+   `/factory run <n>`.
+
+```bash
+node factory/bin/job.ts feedback <n> <<'WORDS'
+their words, exactly as they said them
+WORDS
+node factory/bin/job.ts reject <n> <<'WORDS'
+their words, exactly as they said them
+WORDS
+node factory/bin/job.ts answer <n> <<'WORDS'
+their words, exactly as they said them
+WORDS
+node factory/bin/job.ts new-issue --surface <surface> <<'WORDS'
+title on the first line, then the body, exactly as they said it
+WORDS
+```
+
+The quoted `WORDS` delimiter stops the shell expanding anything in their text. The
+first line of each block is the whole command; only `<n>` and `<surface>` are ours.
+Check the job's stage with `show <n>` first, so you pick the case from facts and not
+from the wording; a command the spine refuses (wrong stage, no free slot) is
+reported as it says, never worked around. Add `--by <name>` only if they give a name.
+Never edit a file, never close an issue or a PR yourself: `reject` does both.

@@ -8,7 +8,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import type { Role } from "../src/agents.ts";
-import { feedback, rejectJob, REJECTION_FILE } from "../src/human.ts";
+import { answerJob, feedback, newIssue, rejectJob, REJECTION_FILE } from "../src/human.ts";
 import { slotRefusal, summaryTable } from "../src/queue.ts";
 import { IllegalMove } from "../src/stages.ts";
 import { ConfigSchema, type Job } from "../src/schemas.ts";
@@ -202,5 +202,48 @@ describe("summary", () => {
 
   it("says so when there are no jobs", () => {
     assert.equal(summaryTable([]), "no jobs");
+  });
+});
+
+describe("answerJob", () => {
+  it("posts the person's words on the issue and leaves the job in needs-info for the queue to resume", () => {
+    const root = sandbox();
+    at(root, 7, "needs-info");
+    const posted: string[] = [];
+    const job = answerJob(root, 7, "use the staging key\n", "herman", { postComment: (b) => posted.push(b) });
+    assert.equal(job.stage, "needs-info");
+    assert.equal(posted.length, 1);
+    assert.match(posted[0] as string, /use the staging key/);
+    assert.equal(readJob(root, "issue-7").stage, "needs-info");
+  });
+
+  it("refuses another stage and empty text, and posts nothing", () => {
+    const root = sandbox();
+    at(root, 7, "build");
+    at(root, 8, "needs-info");
+    const posted: string[] = [];
+    const github = { postComment: (b: string) => posted.push(b) };
+    assert.throws(() => answerJob(root, 7, "x", "herman", github), IllegalMove);
+    assert.throws(() => answerJob(root, 8, "  \n", "herman", github), IllegalMove);
+    assert.deepEqual(posted, []);
+  });
+
+  it("is a command: the answer comes on stdin, never an argument", () => {
+    const r = cli(sandbox(), ["answer", "7"], "");
+    assert.notEqual(r.status, 0);
+  });
+});
+
+describe("newIssue", () => {
+  it("takes the first line as the title, the rest as the body, and labels it for the queue and its surface", () => {
+    const n = newIssue("Add a dark mode\n\nUsers want it.\n", "ui", config);
+    assert.equal(n.title, "Add a dark mode");
+    assert.equal(n.body, "Users want it.");
+    assert.deepEqual(n.labels, ["ready-for-agent", "surface:ui"]);
+  });
+
+  it("refuses an empty request and a surface the repo does not have", () => {
+    assert.throws(() => newIssue("  \n", "ui", config), /title/);
+    assert.throws(() => newIssue("A title", "nope", config), /surface/);
   });
 });
