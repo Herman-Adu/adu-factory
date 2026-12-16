@@ -162,7 +162,7 @@ describe("planQueue", () => {
 
 describe("createRefusals", () => {
   const facts = (over: Partial<IssueFacts> = {}): IssueFacts => ({
-    number: 7, state: "open", isPullRequest: false, labels: ["ready-for-agent", "surface:contract"], body: "", parentIssueUrl: null, comments: [], ...over,
+    number: 7, state: "open", isPullRequest: false, labels: ["ready-for-factory", "surface:contract"], body: "", parentIssueUrl: null, comments: [], ...over,
   });
 
   it("accepts an open, labelled issue with room", () => {
@@ -170,14 +170,31 @@ describe("createRefusals", () => {
   });
 
   it("refuses an unlabelled issue, a closed one and a pull request", () => {
-    assert.match(createRefusals(facts({ labels: ["surface:contract"] }), config, [], all).join(), /not labelled ready-for-agent/);
+    assert.match(createRefusals(facts({ labels: ["surface:contract"] }), config, [], all).join(), /not labelled ready-for-factory/);
     assert.match(createRefusals(facts({ state: "closed" }), config, [], all).join(), /closed, not open/);
     assert.match(createRefusals(facts({ isPullRequest: true }), config, [], all).join(), /pull request/);
   });
 
+  it("refuses a ticket labelled for both the work chain and the factory", () => {
+    assert.match(
+      createRefusals(facts({ labels: ["ready-for-factory", "ready-for-agent", "surface:contract"] }), config, [], all).join(),
+      /labelled for both the work chain and the factory; keep one/,
+    );
+  });
+
+  it("plans a skip, not a new job, for a ticket labelled for both, and it takes no slot", () => {
+    const rows = plan([issue(1, ["ready-for-factory", "ready-for-agent", "surface:contract"]), issue(2, ["ready-for-factory", "surface:contract"])], []);
+    assert.deepEqual(actions(rows), ["new:2", "skip:1"]);
+    assert.match(rows.find((r) => r.issue === 1)!.note, /labelled for both the work chain and the factory/);
+  });
+
+  it("does not queue a ticket that only carries ready-for-agent", () => {
+    assert.match(createRefusals(facts({ labels: ["ready-for-agent", "surface:contract"] }), config, [], all).join(), /not labelled ready-for-factory/);
+  });
+
   it("refuses a missing or unknown surface, which the job cannot be made without", () => {
-    assert.match(createRefusals(facts({ labels: ["ready-for-agent"] }), config, [], all).join(), /surface/);
-    assert.match(createRefusals(facts({ labels: ["ready-for-agent", "surface:nope"] }), config, [], all).join(), /surface/);
+    assert.match(createRefusals(facts({ labels: ["ready-for-factory"] }), config, [], all).join(), /surface/);
+    assert.match(createRefusals(facts({ labels: ["ready-for-factory", "surface:nope"] }), config, [], all).join(), /surface/);
   });
 
   it("refuses when no concurrency slot is free, and names who holds them", () => {
@@ -210,9 +227,9 @@ describe("hasReply", () => {
 describe("toQueueIssues", () => {
   it("drops pull requests, which the issues API lists beside issues", () => {
     const out = toQueueIssues([
-      { number: 1, title: "a", labels: [{ name: "ready-for-agent" }] },
+      { number: 1, title: "a", labels: [{ name: "ready-for-factory" }] },
       { number: 2, title: "pr", labels: [], pull_request: { url: "x" } },
     ]);
-    assert.deepEqual(out, [{ number: 1, title: "a", labels: ["ready-for-agent"] }]);
+    assert.deepEqual(out, [{ number: 1, title: "a", labels: ["ready-for-factory"] }]);
   });
 });

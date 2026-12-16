@@ -252,7 +252,7 @@ describe("newIssue", () => {
     const n = newIssue("Add a dark mode\n\nUsers want it.\n", "ui", config);
     assert.equal(n.title, "Add a dark mode");
     assert.equal(n.body, "Users want it.");
-    assert.deepEqual(n.labels, ["ready-for-agent", "surface:ui"]);
+    assert.deepEqual(n.labels, ["ready-for-factory", "surface:ui"]);
   });
 
   it("refuses an empty request and a surface the repo does not have", () => {

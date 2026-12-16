@@ -24,11 +24,23 @@ export interface IssueFacts {
   comments: IssueComment[];
 }
 
+/** The work chain's triage label (`docs/agents/triage-labels.md`). A ticket carrying it and the queue label could be taken twice. */
+export const WORK_CHAIN_LABEL = "ready-for-agent";
+
+/** The refusal for a ticket labelled for both the work chain and the factory, or null. */
+export function bothLabelsProblem(labels: string[], config: Config): string | null {
+  return labels.includes(config.queueLabel) && labels.includes(WORK_CHAIN_LABEL)
+    ? `this ticket is labelled for both the work chain and the factory; keep one (${WORK_CHAIN_LABEL} or ${config.queueLabel})`
+    : null;
+}
+
 export function checkIntake(issue: IssueFacts, config: Config): string[] {
   const problems: string[] = [];
   if (issue.isPullRequest) problems.push(`#${issue.number} is a pull request, not an issue`);
   if (issue.state !== "open") problems.push(`#${issue.number} is ${issue.state}, not open`);
   if (!issue.labels.includes(config.queueLabel)) problems.push(`missing the ${config.queueLabel} label`);
+  const both = bothLabelsProblem(issue.labels, config);
+  if (both !== null) problems.push(both);
 
   const surfaces = issue.labels.filter((l) => l.startsWith("surface:")).map((l) => l.slice("surface:".length));
   if (surfaces.length !== 1) {

@@ -7,7 +7,7 @@
 // queue. The queue never hands out more `resume`/`new` rows than there are slots.
 import type { Role } from "./agents.ts";
 import { HEADER } from "./intake-comment.ts";
-import { surfaceOf, type IssueComment, type IssueFacts } from "./intake.ts";
+import { bothLabelsProblem, surfaceOf, type IssueComment, type IssueFacts } from "./intake.ts";
 import type { Config, Job, Stage } from "./schemas.ts";
 import { isApproved, isTerminal, PARKED } from "./stages.ts";
 import { jobId } from "./store.ts";
@@ -94,6 +94,8 @@ export function createRefusals(issue: IssueFacts, config: Config, jobs: Job[], r
   if (issue.isPullRequest) out.push(`#${issue.number} is a pull request, not an issue`);
   if (issue.state !== "open") out.push(`#${issue.number} is ${issue.state}, not open`);
   if (!issue.labels.includes(config.queueLabel)) out.push(`#${issue.number} is not labelled ${config.queueLabel}`);
+  const both = bothLabelsProblem(issue.labels, config);
+  if (both !== null) out.push(`#${issue.number}: ${both}`);
   const surfaces = issue.labels.filter((l) => l.startsWith("surface:"));
   const surface = surfaces.length === 1 ? surfaceOf(surfaces) : null;
   if (surface === null || !config.surfaces.includes(surface)) {
@@ -148,6 +150,11 @@ export function planQueue(input: QueueInput): Row[] {
   for (const issue of [...input.issues].sort((a, b) => a.number - b.number)) {
     const job = byIssue.get(issue.number) ?? null;
     if (job === null) {
+      const both = bothLabelsProblem(issue.labels, config);
+      if (both !== null) {
+        other.push(row("skip", issue.number, null, both));
+        continue;
+      }
       const s = surfaceOf(issue.labels);
       candidates.push({ row: row("new", issue.number, null, issue.title), surface: s });
     } else if (job.stage === "needs-info") {
