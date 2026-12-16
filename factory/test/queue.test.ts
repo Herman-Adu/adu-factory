@@ -11,7 +11,7 @@ import type { IssueFacts } from "../src/intake.ts";
 import { acquireLock } from "../src/lock.ts";
 import { createRefusals, formatRow, hasReply, planQueue, type QueueIssue, type Row } from "../src/queue.ts";
 import { ConfigSchema, STAGES, type Job, type Stage } from "../src/schemas.ts";
-import { isTerminal, PARKED } from "../src/stages.ts";
+import { isTerminal, PARKED, recordVerdict } from "../src/stages.ts";
 import { newJob } from "../src/store.ts";
 
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
@@ -66,6 +66,38 @@ describe("planQueue", () => {
     assert.deepEqual(actions(withReviewer), ["resume:1"]);
   });
 
+  describe("an approved job", () => {
+    const roles: ReadonlySet<Role> = new Set<Role>(["intake", "builder", "reviewer", "approver"]);
+    const approved = (issueNo: number, over: Partial<Job> = {}) => recordVerdict(job(issueNo, "approve", { pr: 9, ...over }), "approver", "APPROVE", t0);
+    const off = { ...config, autoMerge: false };
+    const on = { ...config, autoMerge: true };
+
+    it("with autoMerge off waits for a person to merge the PR, and holds no slot", () => {
+      const rows = plan([issue(1), issue(2), issue(3), issue(4)], [approved(1)], { config: off, roles });
+      assert.deepEqual(actions(rows), ["new:2", "new:3", "hold:4", "wait:1"]);
+      assert.match(rows.find((r) => r.issue === 1)!.note, /merge PR #9, then run job reconcile 1/);
+    });
+    it("with autoMerge off, a PR a person merged is a reconcile row", () => {
+      const rows = plan([issue(1)], [approved(1)], { config: off, roles, prMerged: () => true });
+      assert.deepEqual(actions(rows), ["resume:1"]);
+      assert.match(rows[0]!.note, /PR #9 is merged: reconcile/);
+    });
+    it("with autoMerge on is resumed to run job merge, and takes a slot", () => {
+      const rows = plan([issue(1)], [approved(1)], { config: on, roles });
+      assert.deepEqual(actions(rows), ["resume:1"]);
+      assert.match(rows[0]!.note, /job merge/);
+      // It needs no approver agent: the verdict is already given.
+      assert.deepEqual(actions(plan([issue(1)], [approved(1)], { config: on })), ["resume:1"]);
+    });
+    it("a merging job is resumed, not reported as missing a command", () => {
+      assert.deepEqual(actions(plan([issue(1)], [job(1, "merging", { pr: 9 })], { config: on, roles })), ["resume:1"]);
+    });
+    it("an approve job without a verdict still needs the approver agent", () => {
+      const rows = plan([issue(1)], [job(1, "approve", { pr: 9 })], { config: off });
+      assert.match(rows[0]!.note, /no approver agent/);
+    });
+  });
+
   it("a gate-stage job is run by a script, so it needs no agent", () => {
     assert.deepEqual(actions(plan([issue(1)], [job(1, "gate")])), ["resume:1"]);
   });
@@ -78,7 +110,6 @@ describe("planQueue", () => {
       const r = rows[0]!;
       if (isTerminal(stage)) assert.equal(r.action, "skip", stage);
       else if (PARKED.includes(stage)) assert.equal(r.action, "wait", stage);
-      else if (stage === "merging") assert.equal(r.action, "wait", "no merge command in this repo yet");
       else {
         assert.equal(r.action, "resume", stage);
         assert.equal(r.stage, stage, "resumes from the recorded stage, not from the start");

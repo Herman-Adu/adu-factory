@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { verdictOf } from "./stages.ts";
 import {
   CONFIG_SCHEMA_VERSION, JOB_SCHEMA_VERSION, ChecksSchema, ConfigSchema, JobSchema, WorktreeConfigSchema,
   type Checks, type Config, type Job, type WorktreeConfig,
@@ -176,8 +177,12 @@ export function nextAction(job: Job): string {
     case "build": return `run the builder: node factory/bin/job.ts build-run ${job.issue} (round ${job.round})`;
     case "gate": return job.gate && job.gate.round === job.round ? "advance on the recorded gate result" : "run the gate";
     case "review": return "run the routed reviewers";
-    case "approve": return "run the approver";
-    case "merging": return "re-run the pre-merge gate, then merge";
+    case "approve":
+      switch (verdictOf(job, "approver")) {
+        case "APPROVE": return `approved: node factory/bin/job.ts merge ${job.issue} (autoMerge on), or merge the PR by hand and run job reconcile ${job.issue}`;
+        default: return `run the approver: node factory/bin/job.ts approve-run ${job.issue}`;
+      }
+    case "merging": return `re-run the pre-merge gate, then merge: node factory/bin/job.ts merge ${job.issue}`;
     case "needs-info": return "wait for the author, then back to intake";
     case "needs-human": return "wait for a human: merge the PR, or comment to send it back to build";
     case "merged": return "done";
