@@ -15,7 +15,7 @@ factory's agents, not a bill.
    reviewers, approver, `job merge` and talk mode. From a fixture checkout on a clean `main` run
    `node <adu-factory>/factory/bin/install.ts .`, open the PR and merge it. A run on an older template
    proves the older pipeline, so record the template sha in each row.
-2. **`autoMerge`.** `factory/config.json` in the fixture ships `false`. S1 and S4 need `true`: set it in
+2. **`autoMerge`.** `factory/config.json` in the fixture ships `false`. S1, S3 and S4 need `true`: set it in
    a PR (a person's change, not a job edit) and set it back to `false` before S2. Note the sha in force.
 3. **Open Claude Code in the fixture's main checkout** and run each scenario from there.
 4. The fixture's other open issues (#1, #4, #15, #18, #24) no longer carry `ready-for-agent`, so a
@@ -43,7 +43,8 @@ the ticket, not a pass.
 
 ## How to record a run
 
-After each scenario, from the fixture checkout:
+After each scenario, from the fixture checkout (read-only `job summary` and `job show` are allowed; any
+command that changes a job is a fail):
 
 ```
 node factory/bin/job.ts summary
