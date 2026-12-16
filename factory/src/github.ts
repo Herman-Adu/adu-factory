@@ -121,11 +121,6 @@ export function repoOf(cwd?: string): string {
   return String(r["full_name"]);
 }
 
-/** The PR's GraphQL node id: the one thing REST cannot do without (see `markPrReady`). */
-export function getPrNodeId(repo: string, pr: number, cwd?: string): string {
-  return String((api([`repos/${repo}/pulls/${pr}`], cwd) as Raw)["node_id"]);
-}
-
 /**
  * Takes a PR out of draft. REST has no endpoint for it (PATCH pulls/{n} ignores `draft`), so this is the one
  * GraphQL call, the same one `worktree.mjs finish` makes. Already ready is not an error.

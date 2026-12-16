@@ -73,8 +73,17 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
       try { f(); } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); }
     };
 
+    function toHuman(reason: string): MergeResult {
+      job = transition(job, "needs-human", config, "merge", now, { reason });
+      writeJob(root, job);
+      attempt(`could not comment on PR #${pr}`, () => deps.postComment(pr, `The factory could not merge this PR: ${reason}\n\nFix it and merge it yourself, send it back with \`job feedback ${issue}\`, or end it with \`job reject ${issue}\`.`));
+      return { ok: true, stage: job.stage, outcome: "needs-human", reason, problems };
+    }
+
     // Already merged on the host (a person got there first, or an earlier run died after the merge): only record it.
-    if (deps.isPrMerged(pr)) {
+    let alreadyMerged: boolean;
+    try { alreadyMerged = deps.isPrMerged(pr); } catch (e) { return { ok: false, reason: `could not ask GitHub whether PR #${pr} is merged: ${e instanceof Error ? e.message : String(e)}` }; }
+    if (alreadyMerged) {
       const recorded = job.stage === "approve" || (job.gate?.passed === true && job.gate.phase === "pre-merge" && job.gate.round === job.round);
       if (recorded) {
         job = transition(job, "merged", config, "merge", now, { prMerged: true });
@@ -83,13 +92,6 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
         return { ok: true, stage: job.stage, outcome: "already-merged", reason: null, problems };
       }
       return toHuman(`PR #${pr} is already merged but no passing pre-merge gate was recorded for it; check it, then run \`job reconcile ${issue}\``);
-    }
-
-    function toHuman(reason: string): MergeResult {
-      job = transition(job, "needs-human", config, "merge", now, { reason });
-      writeJob(root, job);
-      attempt(`could not comment on PR #${pr}`, () => deps.postComment(pr, `The factory could not merge this PR: ${reason}\n\nFix it and merge it yourself, send it back with \`job feedback ${issue}\`, or end it with \`job reject ${issue}\`.`));
-      return { ok: true, stage: job.stage, outcome: "needs-human", reason, problems };
     }
 
     if (job.stage === "approve") {

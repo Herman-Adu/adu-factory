@@ -9,7 +9,7 @@ import type { Role } from "./agents.ts";
 import { HEADER } from "./intake-comment.ts";
 import { surfaceOf, type IssueComment, type IssueFacts } from "./intake.ts";
 import type { Config, Job, Stage } from "./schemas.ts";
-import { isTerminal, PARKED, verdictOf } from "./stages.ts";
+import { isApproved, isTerminal, PARKED } from "./stages.ts";
 import { jobId } from "./store.ts";
 
 export type Action = "resume" | "new" | "hold" | "wait" | "skip";
@@ -31,7 +31,7 @@ export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: Config
   if (awaitsPersonToMerge(job, config)) return `merge PR #${job.pr}, then run job reconcile ${job.issue}`;
   const role = STAGE_ROLE[job.stage];
   // An approved job has no approver left to run: with autoMerge on, `job merge` is its next step.
-  if (role !== undefined && !roles.has(role) && !(job.stage === "approve" && verdictOf(job, "approver") === "APPROVE")) {
+  if (role !== undefined && !roles.has(role) && !(job.stage === "approve" && isApproved(job))) {
     return `waiting at ${job.stage}: no ${role} agent in this repo yet`;
   }
   return null;
@@ -39,7 +39,7 @@ export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: Config
 
 /** The approver approved and autoMerge is off: the PR is left ready, and only a person merges it. It holds no slot. */
 export const awaitsPersonToMerge = (job: Job, config: Config): boolean =>
-  job.stage === "approve" && job.pr !== null && !config.autoMerge && verdictOf(job, "approver") === "APPROVE";
+  job.stage === "approve" && job.pr !== null && !config.autoMerge && isApproved(job);
 
 /** Stages a job is worked in. Waiting for a person and finished are not. */
 const isRunningStage = (s: Stage) => !isTerminal(s) && !PARKED.includes(s);
@@ -165,7 +165,7 @@ export function planQueue(input: QueueInput): Row[] {
       }
       const why = blockedReason(job, roles, config);
       if (why !== null) other.push(row("wait", issue.number, job, why));
-      else running.push(row("resume", issue.number, job, job.stage === "approve" && verdictOf(job, "approver") === "APPROVE" ? `approved: run job merge (round ${job.round})` : `round ${job.round}`));
+      else running.push(row("resume", issue.number, job, job.stage === "approve" && isApproved(job) ? `approved: run job merge (round ${job.round})` : `round ${job.round}`));
     }
   }
   // A job whose issue was closed or unlabelled is not started, though it still holds its slot until it finishes.

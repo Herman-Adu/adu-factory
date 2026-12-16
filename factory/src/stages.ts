@@ -40,6 +40,9 @@ export function verdictOf(job: Job, agent: string, round = job.round): Verdict |
   return mine.at(-1)?.verdict ?? null;
 }
 
+/** The approver has approved this round: what `job merge` acts on, or what a person merges by hand. */
+export const isApproved = (job: Job): boolean => verdictOf(job, "approver") === "APPROVE";
+
 const gatePassed = (g: GateResult | null, job: Job, phase: GateResult["phase"]) =>
   g !== null && g.passed && g.round === job.round && g.phase === phase;
 
