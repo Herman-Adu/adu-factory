@@ -31,9 +31,13 @@ describe("the factory skill", () => {
     const fences = [...body.matchAll(/```[a-z]*\n([\s\S]*?)```/g)];
     assert.ok(fences.length >= 2, `found ${fences.length} fenced blocks`);
     for (const f of fences) {
+      let words = false; // inside a heredoc: the person's words, data on stdin, not a command
       for (const line of f[1]!.split("\n").map((l) => l.trim()).filter((l) => l !== "")) {
-        assert.match(line, /^(node factory\/bin\/(job|gate|worktree)\.ts\b|\/factory run\b)/, `not a spine command: ${line}`);
+        if (words) { words = line !== "WORDS"; continue; }
+        assert.match(line, /^(node factory\/bin\/(job|gate|worktree)\.ts\b|\/factory (run\b|<anything>))/, `not a spine command: ${line}`);
+        words = line.endsWith("<<'WORDS'");
       }
+      assert.equal(words, false, "a heredoc is never closed, so the lines after it went unchecked");
     }
   });
 
@@ -45,6 +49,21 @@ describe("the factory skill", () => {
   it("documents /factory run and /factory run <n>", () => {
     assert.match(body, /\/factory run\s/);
     assert.match(body, /\/factory run <n>/);
+  });
+
+  it("documents talk mode: the five cases, and asking when it is not clear", () => {
+    const talk = body.slice(body.indexOf("## Talk mode"));
+    assert.match(body, /\/factory <anything>/);
+    assert.ok(talk.length > 20, "no Talk mode section");
+    for (const c of [/A question/, /Feedback on a `needs-human`/, /Rejecting or benching a `needs-info` or `needs-human`/, /An answer to a `needs-info`/, /A new feature/]) assert.match(talk, c);
+    assert.match(talk, /not clear, ask/);
+  });
+
+  it("gives a person's words to a command only on stdin, in a quoted heredoc, never in its line", () => {
+    const stdinCommands = new Set(["feedback", "reject", "answer", "new-issue"]);
+    const lines = commands.filter((c) => stdinCommands.has(/^node factory\/bin\/job\.ts (\S+)/.exec(c)?.[1] ?? ""));
+    assert.deepEqual(lines.map((c) => /job\.ts (\S+)/.exec(c)![1]).sort(), ["answer", "feedback", "new-issue", "reject"]);
+    for (const c of lines) assert.match(c, /^node factory\/bin\/job\.ts (feedback|reject|answer) <n> <<'WORDS'$|^node factory\/bin\/job\.ts new-issue --surface <surface> <<'WORDS'$/, c);
   });
 
   it("runs only the spine's own scripts", () => {

@@ -21,6 +21,8 @@
 //   node factory/bin/job.ts reopen <issue> --reason "<text>" --by <name>   human only: rejected -> intake
 //   node factory/bin/job.ts feedback <issue> [--by who]   needs-human -> build; the text is on stdin
 //   node factory/bin/job.ts reject <issue> [--by who]      needs-info|needs-human -> rejected; the reason is on stdin, posted on the issue, the PR closed
+//   node factory/bin/job.ts answer <issue> [--by who]      needs-info: the answer is on stdin, posted on the issue; the queue then resumes the job
+//   node factory/bin/job.ts new-issue --surface <name>     a new feature: stdin is the title line, then the body; opens the issue labelled for the queue, prints its number
 //   node factory/bin/job.ts summary [<issue>...]           one table: job, issue, stage, round, PR, cost, time, and a total
 //   node factory/bin/job.ts reconcile <issue>            human merged the PR: close the issue
 //
@@ -48,7 +50,7 @@ import { checkIntake, surfaceOf } from "../src/intake.ts";
 import { postIntakeComment } from "../src/intake-comment.ts";
 import { postRecordedIntake, runIntake } from "../src/intake-run.ts";
 import { recordIntake } from "../src/intake-result.ts";
-import { feedback, rejectJob } from "../src/human.ts";
+import { answerJob, feedback, newIssue, rejectJob } from "../src/human.ts";
 import { costOf, createRefusals, formatRow, hasReply, planQueue, slotRefusal, summaryTable } from "../src/queue.ts";
 import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
@@ -429,6 +431,21 @@ async function main(argv: string[]): Promise<number> {
       return r.problems.length === 0 ? 0 : 1;
     }
 
+    case "answer": {
+      const n = issueArg(args[0]);
+      answerJob(root, n, fs.readFileSync(0, "utf8"), flag(args, "by") ?? operator(), { postComment: (body) => gh.postComment(gh.repoOf(root), n, body, root) });
+      console.log(`${jobId(n)}: answer posted on #${n}; the queue resumes it`);
+      return 0;
+    }
+
+    case "new-issue": {
+      const surface = flag(args, "surface");
+      if (!surface || surface.startsWith("--")) throw new Usage("new-issue needs --surface <name>");
+      const spec = newIssue(fs.readFileSync(0, "utf8"), surface, config);
+      console.log(gh.createIssue(gh.repoOf(root), spec.title, spec.body, spec.labels, root));
+      return 0;
+    }
+
     case "summary": {
       const wanted = args.map((a) => issueArg(a));
       const jobs = listJobs(root).filter((j) => wanted.length === 0 || wanted.includes(j.issue)).sort((a, b) => a.issue - b.issue);
@@ -451,7 +468,7 @@ async function main(argv: string[]): Promise<number> {
     }
 
     default:
-      throw new Usage("usage: init | create | queue | intake | intake-record | intake-run | intake-post | build-run | review-run | approve-run | merge | show | list | verdict | stub | advance | reviewers | resume | feedback | reject | summary | reopen | reconcile");
+      throw new Usage("usage: init | create | queue | intake | intake-record | intake-run | intake-post | build-run | review-run | approve-run | merge | show | list | verdict | stub | advance | reviewers | resume | feedback | reject | answer | new-issue | summary | reopen | reconcile");
   }
 }
 
