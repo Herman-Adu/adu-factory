@@ -150,6 +150,11 @@ export function planQueue(input: QueueInput): Row[] {
   for (const issue of [...input.issues].sort((a, b) => a.number - b.number)) {
     const job = byIssue.get(issue.number) ?? null;
     if (job === null) {
+      const both = bothLabelsProblem(issue.labels, config);
+      if (both !== null) {
+        other.push(row("skip", issue.number, null, both));
+        continue;
+      }
       const s = surfaceOf(issue.labels);
       candidates.push({ row: row("new", issue.number, null, issue.title), surface: s });
     } else if (job.stage === "needs-info") {

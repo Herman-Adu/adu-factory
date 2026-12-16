@@ -182,6 +182,12 @@ describe("createRefusals", () => {
     );
   });
 
+  it("plans a skip, not a new job, for a ticket labelled for both, and it takes no slot", () => {
+    const rows = plan([issue(1, ["ready-for-factory", "ready-for-agent", "surface:contract"]), issue(2, ["ready-for-factory", "surface:contract"])], []);
+    assert.deepEqual(actions(rows), ["new:2", "skip:1"]);
+    assert.match(rows.find((r) => r.issue === 1)!.note, /labelled for both the work chain and the factory/);
+  });
+
   it("does not queue a ticket that only carries ready-for-agent", () => {
     assert.match(createRefusals(facts({ labels: ["ready-for-agent", "surface:contract"] }), config, [], all).join(), /not labelled ready-for-factory/);
   });

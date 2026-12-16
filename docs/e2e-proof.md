@@ -58,7 +58,7 @@ until then the choice above stands.
    protected `src/frozen.test.ts` (S10), and `factory/config.json` synced with the template:
    `reviewer-ux` routed for `ui` and `reviewerTiers`. Without it S8 cannot show `reviewer-ux`. Record the
    fixture sha in each row of S8 to S11b.
-5. The fixture's other open issues (#1, #4, #15, #18, #24, and the S8 to S11b tickets until you label them) no longer carry `ready-for-factory`, so a
+5. The fixture's other open issues (#1, #4, #15, #18, #24, and the S8 to S11b tickets until you label them) carry neither `ready-for-agent` (S1 removed it) nor `ready-for-factory`, so a
    drain picks up only the tickets a scenario labels.
 
 Tickets are created and **unlabelled**: add `ready-for-factory` to a scenario's tickets only when you run
