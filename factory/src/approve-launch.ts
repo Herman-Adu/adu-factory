@@ -4,7 +4,7 @@ import type { Agent } from "./agents.ts";
 import { approveJsonSchema } from "./approve.ts";
 import type { Risk } from "./schemas.ts";
 
-/** The runaway guards. Set from measured runs: see docs/approver.md. */
+/** The runaway guards. Provisional until a live run is measured: see docs/approver.md. */
 export const APPROVE_MAX_TURNS = 20;
 export const APPROVE_MAX_BUDGET_USD = 1;
 
