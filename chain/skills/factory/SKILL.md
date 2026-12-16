@@ -63,6 +63,9 @@ same from the job's files.
 | `build` | `node factory/bin/job.ts build-run <n>` |
 | `gate` | the gate step, below |
 | `review` | `node factory/bin/job.ts review-run <n>` |
+| `approve`, not yet approved | `node factory/bin/job.ts approve-run <n>` |
+| `approve`, approved, queue says `approved: run job merge` | `node factory/bin/job.ts merge <n>` (exit 3: it went to `needs-human`; report it) |
+| `approve`, PR merged by a person (`PR #n is merged: reconcile`) | `node factory/bin/job.ts reconcile <n>` |
 | `needs-info`, answered | `node factory/bin/job.ts advance <n> intake`, then `intake-run <n>` |
 | `needs-human`, PR merged | `node factory/bin/job.ts reconcile <n>` |
 
@@ -82,7 +85,8 @@ node factory/bin/gate.ts <n> <that path>
 Exit 0: `node factory/bin/job.ts advance <n> review`. Exit 1:
 `node factory/bin/job.ts advance <n> build`; if that is refused because the
 last round was used, `advance <n> needs-human` instead. A job that reaches a
-stage the repo has no agent for (review without reviewers, approve) shows as `wait` in the queue:
+stage the repo has no agent for shows as `wait` in the queue, and so does an approved job when `autoMerge` is off
+(a person merges the PR):
 report it as waiting at that stage and move on.
 
 ## Resuming
