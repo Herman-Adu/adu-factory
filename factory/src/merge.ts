@@ -2,7 +2,7 @@
 // and autoMerge on, brings the branch up to date with the base, runs the pre-merge gate again (another job
 // may have merged since the last pass), pushes the job's own branch, readies the PR and merges it through
 // the GitHub API. Anything that goes wrong moves the job to needs-human with the reason, on the job and on
-// the PR. The git and GitHub calls are injected, so the whole join is testable with no network.
+// the PR (after waiting for the required checks, which only start once the PR is ready). The git and GitHub calls are injected, so the whole join is testable with no network.
 //
 //   approve -> merging -> merged                    the path
 //   approve|merging -> needs-human                  a conflict, a failing gate, or a refused merge
@@ -13,6 +13,7 @@ import path from "node:path";
 import type { WorktreeInfo } from "./build-launch.ts";
 import { gateReport } from "./gate.ts";
 import { acquireLock } from "./lock.ts";
+import type { ChecksResult } from "./merge-checks.ts";
 import type { Config, GateResult, Job, Stage } from "./schemas.ts";
 import { recordGate, refusal, transition, verdictOf } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
@@ -30,6 +31,8 @@ export interface MergeDeps {
   push: (worktree: string, branch: string, base: string) => void;
   isPrMerged: (pr: number) => boolean;
   markReady: (pr: number) => void;
+  /** Waits for the base branch's required checks on `sha` (bounded). `ok: false` carries why not. */
+  awaitChecks: (base: string, sha: string) => ChecksResult;
   /** Merges through the API, only if the PR head is still `sha`. Throws when GitHub refuses. */
   mergePr: (pr: number, method: Config["mergeMethod"], sha: string) => void;
   postComment: (pr: number, body: string) => void;
@@ -117,6 +120,10 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
 
     try { deps.push(wt.path, wt.branch, wt.base); } catch (e) { return toHuman(`could not push ${wt.branch}: ${e instanceof Error ? e.message : String(e)}`); }
     try { deps.markReady(pr); } catch (e) { return toHuman(`could not mark PR #${pr} ready: ${e instanceof Error ? e.message : String(e)}`); }
+    // `verify` starts only now that the PR is ready: merging before it reports is refused, and on red or missing it must not happen.
+    let checks: ChecksResult;
+    try { checks = deps.awaitChecks(wt.base, synced.head); } catch (e) { return toHuman(`could not wait for the required checks on PR #${pr}: ${e instanceof Error ? e.message : String(e)}`); }
+    if (!checks.ok) return toHuman(`PR #${pr} was not merged: ${checks.reason}`);
     try { deps.mergePr(pr, config.mergeMethod, synced.head); } catch (e) { return toHuman(`GitHub refused the merge: ${e instanceof Error ? e.message : String(e)}`); }
 
     // `merged` only once the host says so, not when our request returned.

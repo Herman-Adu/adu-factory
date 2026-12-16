@@ -39,6 +39,7 @@ function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean } = {}) {
     push: (_wt, branch) => { log.push(`push ${branch}`); },
     isPrMerged: () => state.merged === true,
     markReady: (pr) => { log.push(`ready ${pr}`); },
+    awaitChecks: (_base, sha) => { log.push(`checks ${sha}`); return { ok: true }; },
     mergePr: (pr, method, sha) => { log.push(`merge ${pr} ${method} ${sha}`); state.merged = true; },
     postComment: (pr, body) => { log.push(`comment ${pr}: ${body}`); },
     closeIssue: (n) => { log.push(`close ${n}`); },
@@ -53,7 +54,7 @@ describe("runMerge: the path", () => {
     const s = stub();
     const r = runMerge(root, 7, on, s.deps, now);
     assert.deepEqual(r, { ok: true, stage: "merged", outcome: "merged", reason: null, problems: [] });
-    assert.deepEqual(s.log, ["sync", "gate", "push feat/7-x", "ready 12", "merge 12 squash abc123", "close 7"]);
+    assert.deepEqual(s.log, ["sync", "gate", "push feat/7-x", "ready 12", "checks abc123", "merge 12 squash abc123", "close 7"]);
     const job = readJob(root, "issue-7");
     assert.equal(job.stage, "merged");
     assert.deepEqual([job.gate?.phase, job.gate?.passed], ["pre-merge", true]);
@@ -162,6 +163,18 @@ describe("runMerge: what goes wrong moves the job to needs-human with the reason
     const s = stub({ mergePr: () => { throw new Error("405 Required status check is expected"); } });
     runMerge(root, 7, on, s.deps, now);
     parked(root, s, /GitHub refused the merge: 405 Required status check/);
+  });
+  it("checks that do not pass: the merge is never requested, and the reason is on the job and the PR", () => {
+    const root = setup();
+    const s = stub({ awaitChecks: () => ({ ok: false, reason: "required check failed: verify" }) });
+    runMerge(root, 7, on, s.deps, now);
+    parked(root, s, /PR #12 was not merged: required check failed: verify/);
+  });
+  it("checks that cannot be waited for", () => {
+    const root = setup();
+    const s = stub({ awaitChecks: () => { throw new Error("rate limited"); } });
+    runMerge(root, 7, on, s.deps, now);
+    parked(root, s, /could not wait for the required checks on PR #12: rate limited/);
   });
   it("a merge GitHub accepted but does not report merged is not `merged`", () => {
     const root = setup();

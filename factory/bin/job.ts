@@ -40,6 +40,7 @@ import { APPROVE_TIMEOUT_MS } from "../src/approve-launch.ts";
 import { runApprover } from "../src/approve-run.ts";
 import { runGate } from "../src/gate.ts";
 import { runMerge } from "../src/merge.ts";
+import { waitForChecks } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
 import { REVIEW_TIMEOUT_MS } from "../src/review-launch.ts";
 import { branchDiff } from "../src/review-observe.ts";
@@ -312,6 +313,12 @@ async function main(argv: string[]): Promise<number> {
         push: pushBranch,
         isPrMerged: (pr) => gh.isPrMerged(repo, pr, root),
         markReady: (pr) => gh.markPrReady(repo, pr, root),
+        awaitChecks: (base, sha) => waitForChecks({
+          required: () => gh.requiredChecks(repo, base, root),
+          states: () => gh.checkStates(repo, sha, root),
+          sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+          now: () => Date.now(),
+        }),
         mergePr: (pr, method, sha) => gh.mergePr(repo, pr, method, sha, root),
         postComment: (pr, body) => gh.postComment(repo, pr, body, root),
         closeIssue: (issue) => gh.closeIssue(repo, issue, root),
