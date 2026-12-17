@@ -11,6 +11,7 @@ import { buildRefusal, closesIssue, parseBuildMd, type BuildFacts } from "../src
 import { BUILD_MAX_BUDGET_USD, BUILD_MAX_TURNS, buildArgs, buildPrompt, feedbackFiles } from "../src/build-launch.ts";
 import { runBuild, type BuildRunDeps } from "../src/build-run.ts";
 import { gateReport, protectedViolations } from "../src/gate.ts";
+import { rejectJob } from "../src/human.ts";
 import { ChecksSchema, ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
 import { IllegalMove, recordVerdict, refusal, transition } from "../src/stages.ts";
 import { createJob, newJob, readJob } from "../src/store.ts";
@@ -287,7 +288,7 @@ describe("runBuild", () => {
     const { root, jobDir } = setup();
     const s = stub(jobDir, REPORT);
     const r = runBuild(root, 7, config, checks, s.deps, now);
-    assert.deepEqual(r, { ok: true, status: "READY", stage: "gate", costUsd: 1.25, refused: null });
+    assert.deepEqual(r, { ok: true, status: "READY", stage: "gate", costUsd: 1.25, refused: null, problem: null });
     const job = readJob(root, "issue-7");
     assert.equal(job.stage, "gate");
     assert.equal(job.pr, 42);
@@ -315,6 +316,32 @@ describe("runBuild", () => {
     const job = readJob(root, "issue-7");
     assert.equal(job.stage, "needs-human");
     assert.equal(job.verdicts.at(-1)?.verdict, "ESCALATE");
+  });
+  it("BLOCKED with an open PR records the PR on the job, so a reject can close it", () => {
+    const { root, jobDir } = setup();
+    const r = runBuild(root, 7, config, checks, stub(jobDir, BLOCKED).deps, now);
+    assert.ok(r.ok && r.stage === "needs-human" && r.problem === null);
+    assert.equal(readJob(root, "issue-7").pr, 42);
+    const closed: number[] = [];
+    rejectJob(root, 7, "no", "herman", config, { postComment: () => {}, closePr: (pr) => closed.push(pr), cleanup: () => [] }, now);
+    assert.deepEqual(closed, [42]);
+  });
+  it("BLOCKED with no PR still reaches needs-human with pr null", () => {
+    const { root, jobDir } = setup();
+    const r = runBuild(root, 7, config, checks, stub(jobDir, BLOCKED, result(), { pr: null }).deps, now);
+    assert.ok(r.ok && r.stage === "needs-human" && r.problem === null);
+    assert.equal(readJob(root, "issue-7").pr, null);
+  });
+  it("BLOCKED when observing fails keeps the verdict and the move, and reports the problem", () => {
+    const { root, jobDir } = setup();
+    const s = stub(jobDir, BLOCKED);
+    s.deps.observe = () => { throw new Error("gh is down"); };
+    const r = runBuild(root, 7, config, checks, s.deps, now);
+    assert.ok(r.ok && r.stage === "needs-human" && /gh is down/.test(r.problem ?? ""), JSON.stringify(r));
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "needs-human");
+    assert.equal(job.verdicts.at(-1)?.verdict, "ESCALATE");
+    assert.equal(job.pr, null);
   });
   it("a run that hit a cap records nothing and leaves the job in build", () => {
     for (const subtype of ["error_max_turns", "error_max_budget_usd"]) {
