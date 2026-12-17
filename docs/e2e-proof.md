@@ -176,4 +176,10 @@ Not run yet. Fill one block per scenario:
 
 ## Findings
 
-None recorded yet.
+- **#137, found live in the #119 re-proof (factory-fixture job #72, PR #74, 2026-12-17).** The merge step pushed a sync commit
+  on a still-draft PR, then marked it ready. The draft-time `synchronize` run skipped `verify` and, sharing the `ci-pr-<n>`
+  concurrency group, cancelled the real `ready_for_review` run, so the merge was refused with "required check failed: verify"
+  on correct code. Fixed in two layers: `ci.yml` puts draft state in the group name, and `waitForChecks` re-runs a
+  `cancelled` required check once (`POST actions/runs/{id}/rerun`) before going to `needs-human`; a `failure` still stops at once.
+  A skipped run no longer hides a real run of the same name. Unit-tested; **not yet re-proven live** (needs a base that moves
+  during a merge on `factory-fixture`).

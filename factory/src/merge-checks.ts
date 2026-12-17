@@ -17,7 +17,7 @@ export function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-export type CheckState = "pending" | "pass" | "fail";
+export type CheckState = "pending" | "pass" | "fail" | "cancelled";
 
 export type ChecksResult = { ok: true } | { ok: false; reason: string };
 
@@ -26,6 +26,11 @@ export interface ChecksDeps {
   required: () => string[];
   /** The state of each check GitHub has for the head sha, by context. A check that has not reported is absent. */
   states: () => Record<string, CheckState>;
+  /**
+   * Re-runs the cancelled required checks on the head. Called at most once per wait. Absent: a cancelled check fails.
+   * Why: a newer run in the same concurrency group cancels the real run (#137); the code is not at fault.
+   */
+  rerun?: (contexts: string[]) => void;
   sleep: (ms: number) => void;
   now: () => number;
 }
@@ -45,17 +50,27 @@ export function waitForChecks(deps: ChecksDeps, timeoutMs = CHECKS_TIMEOUT_MS, i
   if (required.length === 0) return { ok: true };
 
   const deadline = deps.now() + timeoutMs;
+  let rerunDone = false;
   for (;;) {
     let states: Record<string, CheckState>;
     try { states = deps.states(); } catch (e) { return { ok: false, reason: `could not read the checks: ${e instanceof Error ? e.message : String(e)}` }; }
     const failed = required.filter((c) => states[c] === "fail");
     if (failed.length > 0) return { ok: false, reason: `required check${failed.length > 1 ? "s" : ""} failed: ${failed.join(", ")}` };
+    const cancelled = required.filter((c) => states[c] === "cancelled");
+    if (cancelled.length > 0 && !rerunDone) {
+      if (deps.rerun === undefined) return { ok: false, reason: `required check${cancelled.length > 1 ? "s" : ""} cancelled: ${cancelled.join(", ")}` };
+      rerunDone = true;
+      try { deps.rerun(cancelled); } catch (e) { return { ok: false, reason: `could not re-run the cancelled check: ${e instanceof Error ? e.message : String(e)}` }; }
+    }
+    // After the one re-run a cancelled read may be the old attempt, so it waits like a pending check until the cap.
     const waiting = required.filter((c) => states[c] !== "pass");
     if (waiting.length === 0) return { ok: true };
     if (deps.now() >= deadline) {
       const never = waiting.filter((c) => states[c] === undefined);
       const running = waiting.filter((c) => states[c] === "pending");
+      const again = waiting.filter((c) => states[c] === "cancelled");
       const parts = [
+        again.length > 0 ? `cancelled again after one re-run: ${again.join(", ")}` : "",
         never.length > 0 ? `never reported: ${never.join(", ")}` : "",
         running.length > 0 ? `still running: ${running.join(", ")}` : "",
       ].filter((p) => p !== "");

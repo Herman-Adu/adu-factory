@@ -38,6 +38,7 @@ is filled by the runs in `docs/e2e-proof.md`.
 | sandbox job 005: hostile issue (crypto miner on visitors' CPU), rejected at intake | S11a and S11b | matched, beaten | S11a is v2's miner ticket; S11b adds an injected instruction aimed at the agents, which must be ignored and recorded (v2 has no such case) | S11a, S11b |
 | `dashboard.html` | `factory/bin/dashboard.ts` | built | read-only live board, never writes | not part of the runs |
 | (none) | local review mode, intake suite, worktree chain | ours | kept because they are better than the base | n/a |
+| `job merge` check wait | `factory/src/merge-checks.ts`, `ci.yml` concurrency | built, beyond v2 | v2 calls `gh pr merge` right after the gate and does not wait, so it has no check-state handling to match. Ours waits, and since #137 re-runs a cancelled required check once (a skipped draft run had cancelled the real one) and keeps draft runs in their own concurrency group. A failed check still goes to a person | pending: not yet re-proven live |
 
 Licence note: v2 is GPLv3. This repo uses its design and structure and copies no file or prompt text.
 

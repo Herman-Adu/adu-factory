@@ -11,9 +11,10 @@ permissions:
   contents: read
 
 # PRs share one group per PR and cancel; every push to main gets its own group
-# so no run is silently dropped.
+# so no run is silently dropped. A draft PR has its own group: its run skips verify, and
+# in the shared group that skipped run cancelled the real ready_for_review run (#137).
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.draft && 'draft' || 'ready') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

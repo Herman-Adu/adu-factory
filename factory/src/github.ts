@@ -167,16 +167,19 @@ function statusState(state: string): CheckState {
 export function toCheckStates(runs: Raw[], statuses: Raw[]): Record<string, CheckState> {
   const out: Record<string, CheckState> = {};
   for (const s of statuses) out[String(s["context"])] = statusState(String(s["state"]));
+  // The newest run of a name wins, but a skipped run (how a draft PR reports) never hides a real one (#137).
+  const rank = (r: Raw): number => Number(r["id"]) + (r["conclusion"] === "skipped" ? 0 : Number.MAX_SAFE_INTEGER / 2);
   const newest = new Map<string, Raw>();
   for (const r of runs) {
     const name = String(r["name"]);
     const seen = newest.get(name);
-    if (seen === undefined || Number(r["id"]) > Number(seen["id"])) newest.set(name, r);
+    if (seen === undefined || rank(r) > rank(seen)) newest.set(name, r);
   }
   for (const [name, r] of newest) {
     if (r["status"] !== "completed") out[name] = "pending";
     else if (r["conclusion"] === "success" || r["conclusion"] === "neutral") out[name] = "pass";
     else if (r["conclusion"] === "skipped") out[name] = "pending";
+    else if (r["conclusion"] === "cancelled") out[name] = "cancelled";
     else out[name] = "fail";
   }
   return out;
@@ -188,6 +191,23 @@ export function checkStates(repo: string, sha: string, cwd?: string): Record<str
   const runs = (Array.isArray(runPages) ? runPages : []).flatMap((p) => ((p as Raw)["check_runs"] as Raw[]) ?? []);
   const status = api([`repos/${repo}/commits/${sha}/status?per_page=100`], cwd) as Raw;
   return toCheckStates(runs, (status["statuses"] as Raw[]) ?? []);
+}
+
+/**
+ * Re-runs the workflow runs behind the cancelled check runs on `sha` (REST "Re-run a workflow": `POST
+ * actions/runs/{id}/rerun`, the call that recovered #72 live). The run id is in the check run's `details_url`.
+ */
+export function rerunCancelled(repo: string, sha: string, contexts: string[], cwd?: string): void {
+  const pages = api(["--paginate", "--slurp", `repos/${repo}/commits/${sha}/check-runs?per_page=100`], cwd);
+  const runs = (Array.isArray(pages) ? pages : []).flatMap((p) => ((p as Raw)["check_runs"] as Raw[]) ?? []);
+  const ids = new Set<string>();
+  for (const r of runs) {
+    if (r["conclusion"] !== "cancelled" || !contexts.includes(String(r["name"]))) continue;
+    const m = /\/actions\/runs\/(\d+)/.exec(String(r["details_url"] ?? ""));
+    if (m?.[1] !== undefined) ids.add(m[1]);
+  }
+  if (ids.size === 0) throw new Error(`no workflow run found behind the cancelled ${contexts.join(", ")}`);
+  for (const id of ids) api(["-X", "POST", `repos/${repo}/actions/runs/${id}/rerun`], cwd);
 }
 
 /** Merges through the REST API, only if the head is still `sha`: GitHub answers 409 when it moved. */

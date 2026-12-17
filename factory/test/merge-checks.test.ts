@@ -21,6 +21,40 @@ function fake(required: string[], script: Array<Record<string, CheckState>>) {
   };
 }
 
+describe("waitForChecks: a cancelled check", () => {
+  it("is re-run once, then merges when the re-run is green", () => {
+    const f = fake(["verify"], [{ verify: "cancelled" }, { verify: "pending" }, { verify: "pass" }]);
+    const reruns: string[][] = [];
+    assert.deepEqual(waitForChecks({ ...f.deps, rerun: (c) => { reruns.push(c); } }), { ok: true });
+    assert.deepEqual(reruns, [["verify"]]);
+  });
+
+  it("is re-run only once: cancelled again is not re-run again, and the wait ends at the cap", () => {
+    const f = fake(["verify"], [{ verify: "cancelled" }]);
+    let n = 0;
+    const r = waitForChecks({ ...f.deps, rerun: () => { n++; } });
+    assert.equal(n, 1);
+    assert.equal(r.ok, false);
+    assert.match(r.ok ? "" : r.reason, /cancelled again after one re-run: verify/);
+  });
+
+  it("a failure after the re-run still stops with the check named", () => {
+    const f = fake(["verify"], [{ verify: "cancelled" }, { verify: "fail" }]);
+    assert.deepEqual(waitForChecks({ ...f.deps, rerun: () => {} }), { ok: false, reason: "required check failed: verify" });
+  });
+
+  it("a rerun that throws is a reason, not a crash", () => {
+    const f = fake(["verify"], [{ verify: "cancelled" }]);
+    const r = waitForChecks({ ...f.deps, rerun: () => { throw new Error("403"); } });
+    assert.match(r.ok ? "" : r.reason, /could not re-run the cancelled check: 403/);
+  });
+
+  it("without a rerun dep, cancelled fails at once", () => {
+    const f = fake(["verify"], [{ verify: "cancelled" }]);
+    assert.deepEqual(waitForChecks(f.deps), { ok: false, reason: "required check cancelled: verify" });
+  });
+});
+
 describe("waitForChecks", () => {
   it("waits through pending, then passes when every required check passes", () => {
     const f = fake(["verify", "conventions"], [{}, { verify: "pending" }, { verify: "pass", conventions: "pending" }, { verify: "pass", conventions: "pass" }]);
@@ -96,6 +130,15 @@ describe("the GitHub readers", () => {
       { id: 6, name: "old", status: "completed", conclusion: "success" },
     ];
     assert.deepEqual(toCheckStates(runs, []), { verify: "pending", conventions: "pass", lint: "pending", test: "fail", old: "pass" });
+  });
+
+  it("maps a cancelled run to cancelled, and a skipped run never hides a real run of the same name", () => {
+    const runs = [
+      { id: 1, name: "verify", status: "completed", conclusion: "cancelled" },
+      { id: 2, name: "verify", status: "completed", conclusion: "skipped" },
+      { id: 3, name: "conventions", status: "completed", conclusion: "cancelled" },
+    ];
+    assert.deepEqual(toCheckStates(runs, []), { verify: "cancelled", conventions: "cancelled" });
   });
 
   it("maps commit statuses under their context", () => {
