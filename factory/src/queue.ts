@@ -178,9 +178,15 @@ export function planQueue(input: QueueInput): Row[] {
       else running.push(row("resume", issue.number, job, job.stage === "approve" && isApproved(job) ? `approved: run job merge (round ${job.round})` : `round ${job.round}`));
     }
   }
-  // A job whose issue was closed or unlabelled is not started, though it still holds its slot until it finishes.
+  // A job whose issue left the list is not started, though it still holds its slot until it finishes. The
+  // one exception: a person merged its PR, and `Closes #n` closed the issue with it. Only `job reconcile`
+  // can finish that job, so it is planned from the job, not from the issue.
   for (const job of input.jobs) {
-    if (!listed.has(job.issue) && isRunningStage(job.stage)) {
+    if (listed.has(job.issue)) continue;
+    const parkedOnPr = job.stage === "needs-human" || awaitsPersonToMerge(job, config);
+    if (parkedOnPr && job.pr !== null && input.prMerged(job)) {
+      reconcile.push(row("resume", job.issue, job, `PR #${job.pr} is merged: reconcile`));
+    } else if (isRunningStage(job.stage)) {
       other.push(row("skip", job.issue, job, `issue is closed or no longer labelled ${config.queueLabel}`));
     }
   }

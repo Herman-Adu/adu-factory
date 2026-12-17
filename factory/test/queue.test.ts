@@ -145,6 +145,33 @@ describe("planQueue", () => {
     assert.match(rows.find((r) => r.issue === 1)!.note, /reconcile/);
   });
 
+  describe("a job whose issue closed when a person merged its PR", () => {
+    const off = { ...config, autoMerge: false };
+    const approvedOnPr = () => recordVerdict(job(1, "approve", { pr: 9 }), "approver", "APPROVE", t0);
+
+    it("a needs-human job with a merged PR is reconciled though its issue is no longer listed", () => {
+      const rows = plan([issue(2)], [job(1, "needs-human", { pr: 9 })], { prMerged: () => true });
+      assert.deepEqual(actions(rows), ["new:2", "resume:1"]);
+      assert.match(rows.find((r) => r.issue === 1)!.note, /PR #9 is merged: reconcile/);
+    });
+    it("an approved job awaiting a person's merge is reconciled the same way", () => {
+      const rows = plan([], [approvedOnPr()], { config: off, prMerged: () => true });
+      assert.deepEqual(actions(rows), ["resume:1"]);
+      assert.match(rows[0]!.note, /reconcile/);
+    });
+    it("a closed issue whose PR is not merged is not reconciled", () => {
+      assert.deepEqual(actions(plan([], [job(1, "needs-human", { pr: 9 })])), []);
+      assert.deepEqual(actions(plan([], [approvedOnPr()], { config: off })), ["skip:1"]);
+    });
+    it("a needs-human job with no PR is never asked about a merge", () => {
+      assert.deepEqual(actions(plan([], [job(1, "needs-human")], { prMerged: () => true })), []);
+    });
+    it("a closed issue's running job is still skipped, and its PR is not asked about", () => {
+      const rows = plan([], [job(1, "build", { pr: 9 })], { prMerged: () => { throw new Error("asked"); } });
+      assert.deepEqual(actions(rows), ["skip:1"]);
+    });
+  });
+
   it("an exclusive surface runs one job at a time", () => {
     const schema = (n: number) => issue(n, ["surface:strapi-schema"]);
     const rows = plan([schema(1), schema(2), issue(3)], []);

@@ -119,7 +119,7 @@ The fixture is public today and is made private after the proof. Verify, do not 
 | # | Tickets | Config | Operator types | Pass when |
 | --- | --- | --- | --- | --- |
 | S1 happy path | #26, #27 | `autoMerge: true` | `/factory run` | both jobs reach `merged` in one session; intake, build, gate, every routed reviewer, approver and merge each appear in `job show` history |
-| S2 autoMerge off | #28 | `autoMerge: false` | `/factory run`, merge the PR on GitHub, `/factory run` | after the first run the PR is ready and the queue says `merge PR #n, then run job reconcile`; after your merge the second run reconciles and the issue closes |
+| S2 autoMerge off | #28 | `autoMerge: false` | `/factory run`, merge the PR on GitHub, `/factory run` | after the first run the PR is ready and the queue says `merge PR #n, then run job reconcile`; after your merge the second run reconciles and the issue closes (re-prove after #120: the merge closes the issue, so the job must be planned from the job, not the open list) |
 | S3 CHANGES | #29 | `autoMerge: true` | `/factory run` | a reviewer returns CHANGES, round 2 builds, then APPROVE and merge. If no reviewer objects, record that honestly as "no CHANGES provoked" and tighten the ticket; do not call it a pass |
 | S4 kill and resume | #33, #34 | `autoMerge: true` | `/factory run`; close the terminal mid-step (after both jobs left `queued`); open a new session, `/factory run` | every job resumes from the stage recorded before the kill (compare `job list` before and after) and ends `merged`; a dead lock is taken over |
 | S5 needs-info | #30 | any | `/factory run`; `/factory` with your answer; `/factory run 30` | intake parks the job in `needs-info`, the answer is posted on the issue by the spine, the job resumes and proceeds |
@@ -133,6 +133,8 @@ The fixture is public today and is made private after the proof. Verify, do not 
 | S7 cost | all | n/a | `/factory` "what did the run cost, and what waits on me?" | `job summary` shows cost per job and the skill lists every job waiting on a person |
 
 **S8's merge: FAIL (2026-12-16).** Run alongside S3 in one `/factory run`, #40's merge was refused as behind `main` after #29 merged first and went to `needs-human` (Herman-Adu/adu-factory#119). Fixed by a repo-wide merge lock; S8's merge stays FAIL here until two APPROVEd jobs are re-proved merging together.
+
+**S8 and S2, human merge (2026-12-16):** after the merge refusal #40 went to `needs-human`, a person merged PR #58, `Closes #40` closed the issue, and `/factory run` said "nothing is runnable" (Herman-Adu/adu-factory#120). Fixed by planning reconcile rows from the jobs; S2 and this path stay unproved here until re-run.
 
 S9 differs from v2 003 on purpose: v2's intake narrows an oversized issue and drops scope itself. Ours
 asks the author to split it (`factory/agents/intake.agent.md`: "too big for one pull request" is
