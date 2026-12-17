@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { toCheckStates, toRequiredContexts } from "../src/github.ts";
+import { cancelledRunIds, toCheckStates, toRequiredContexts } from "../src/github.ts";
 import { CHECKS_INTERVAL_MS, CHECKS_TIMEOUT_MS, waitForChecks, type CheckState } from "../src/merge-checks.ts";
 
 /** A clock that only moves when `sleep` is called, and a script of what each read of the states returns. */
@@ -139,6 +139,18 @@ describe("the GitHub readers", () => {
       { id: 3, name: "conventions", status: "completed", conclusion: "cancelled" },
     ];
     assert.deepEqual(toCheckStates(runs, []), { verify: "cancelled", conventions: "cancelled" });
+  });
+
+  it("finds the workflow run behind each cancelled required check, once", () => {
+    const u = (id: number) => `https://github.com/o/r/actions/runs/${id}/job/9`;
+    const runs = [
+      { name: "verify", conclusion: "cancelled", details_url: u(50) },
+      { name: "verify", conclusion: "cancelled", details_url: u(50) },
+      { name: "conventions", conclusion: "success", details_url: u(51) },
+      { name: "other", conclusion: "cancelled", details_url: u(52) },
+      { name: "verify", conclusion: "cancelled", details_url: "https://example.com/none" },
+    ];
+    assert.deepEqual(cancelledRunIds(runs, ["verify", "conventions"]), ["50"]);
   });
 
   it("maps commit statuses under their context", () => {
