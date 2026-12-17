@@ -86,6 +86,7 @@ describe("runMerge: one merge at a time per repository (#119)", () => {
     // Another job is mid-merge: it holds the repo lock until its merge lands, which moves the base.
     assert.equal(acquireLock(repoLock(root), now), null);
     let base = 1;
+    const state = { merged: false };
     const s = stub({
       sync: () => { s.log.push(`sync@${base}`); return { ok: true, head: `head-on-${base}` }; },
       sleep: () => { s.log.push("sleep"); base = 2; fs.rmSync(repoLock(root), { force: true }); },
@@ -94,9 +95,8 @@ describe("runMerge: one merge at a time per repository (#119)", () => {
         s.log.push(`merge ${pr} ${sha}`);
         state.merged = true;
       },
-    }, {});
-    const state = { merged: false };
-    s.deps.isPrMerged = () => state.merged;
+      isPrMerged: () => state.merged,
+    });
     const r = runMerge(root, 7, on, s.deps, now);
     assert.ok(r.ok && r.outcome === "merged", JSON.stringify(r));
     assert.deepEqual(s.log.slice(0, 2), ["sleep", "sync@2"]);
