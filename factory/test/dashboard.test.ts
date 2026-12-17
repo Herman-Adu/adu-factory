@@ -12,6 +12,7 @@ import { Refused, jobFolder, listFiles, readJobFile } from "../dashboard/files.t
 import { renderMarkdown } from "../dashboard/markdown.ts";
 import { readBoard } from "../dashboard/model.ts";
 import { startDashboard, type Dashboard } from "../dashboard/server.ts";
+import { summaryTable } from "../src/queue.ts";
 import { loadConfig, newJob, writeJob } from "../src/store.ts";
 import type { Job } from "../src/schemas.ts";
 
@@ -137,6 +138,60 @@ describe("the board model", () => {
     assert.equal(r.gate.state, "pending");
     assert.deepEqual(r.reviewers.map((c) => c.state), ["pending", "pending"]);
     assert.match(problems[0]!.message, /cannot be read/);
+  });
+
+  it("tells a needs-human card to use /factory and shows why the job is parked", () => {
+    const root = sandbox();
+    const base = job(7, { stage: "needs-human", pr: 58 });
+    save(root, { ...base, history: [...base.history, { stage: "needs-human", at: at.toISOString(), by: "merge", reason: "GitHub refused the merge of PR #58 <b>x</b>" }] });
+    const w = readBoard(root, config, null).jobs[0]!.waiting!;
+    assert.match(w.next, /\/factory <your words>/);
+    assert.doesNotMatch(w.next, /comment/);
+    assert.equal(w.reason, "GitHub refused the merge of PR #58 <b>x</b>"); // raw here; the page escapes it
+    save(root, { ...base, issue: 9, history: [{ stage: "build", at: at.toISOString(), by: "x", reason: "old" }, { stage: "needs-human", at: at.toISOString(), by: "x" }] });
+    assert.equal(readBoard(root, config, null).jobs.find((j) => j.issue === 9)!.waiting!.reason, null); // a stale reason is not shown
+    save(root, job(8, { stage: "needs-human" }));
+    assert.equal(readBoard(root, config, null).jobs.find((j) => j.issue === 8)!.waiting!.reason, null);
+    save(root, { ...base, history: [...base.history, { stage: "needs-human", at: at.toISOString(), by: "x", reason: "y".repeat(500) }] });
+    assert.equal(readBoard(root, config, null).jobs.find((j) => j.issue === 7)!.waiting!.reason!.length, 200);
+  });
+
+  it("marks a verdict on each file the job names, taken from job.json alone", () => {
+    const root = sandbox();
+    save(root, job(5, {
+      stage: "needs-human", round: 2,
+      gate: { round: 2, phase: "pre-review", passed: true, at: at.toISOString(), protectedViolations: [], results: [] },
+      verdicts: [verdict("reviewer-spec", 1, "CHANGES"), verdict("reviewer-spec", 2, "APPROVE"), verdict("approver", 2, "ESCALATE")],
+    }));
+    const { tones } = readBoard(root, config, null).jobs[0]!;
+    assert.deepEqual(tones, {
+      "round-1-gate.md": "PASS", "round-2-gate.md": "PASS",
+      "round-1/review-spec.md": "CHANGES", "round-2/review-spec.md": "PASS", "round-2/decision.md": "FAIL",
+    });
+  });
+
+  it("says how a finished job ended, so a rejected one differs from a merged one", () => {
+    const root = sandbox();
+    save(root, job(1, { stage: "rejected" }));
+    save(root, job(2, { stage: "merged" }));
+    save(root, job(3, { stage: "build" }));
+    const by = (n: number) => readBoard(root, config, null).jobs.find((j) => j.issue === n)!;
+    assert.deepEqual([by(1).outcome, by(2).outcome, by(3).outcome], ["rejected", "merged", null]);
+  });
+
+  it("shows the same time worked as `job summary`, and stops it while a job is parked", () => {
+    const root = sandbox();
+    const parked = job(4, { stage: "needs-human", timings: { startedAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T02:05:00.000Z", finishedAt: null } });
+    save(root, parked);
+    const view = readBoard(root, config, null).jobs[0]!;
+    assert.equal(view.elapsed, "2h 5m");
+    assert.match(summaryTable([parked]).split("\n")[1]!, /\s2h 5m$/);
+  });
+
+  it("names the tier each column's role runs on, from config.json", () => {
+    const root = sandbox();
+    assert.deepEqual(readBoard(root, config, null).tiers, config.models);
+    assert.equal(readBoard(root, null, null).tiers, null);
   });
 
   it("lifts older job versions through the spine", () => {
