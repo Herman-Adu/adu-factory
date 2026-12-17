@@ -1,7 +1,9 @@
 // What a finished job leaves behind, and its removal: the worktree, the local branch and the remote branch.
 // Runs after `merged` or `rejected` is already written, so a failure here is a problem for a person to finish,
 // never a change to the job's stage. Beats v2, which removes forcibly: a worktree with uncommitted or untracked
-// files is kept, with its branch, and named, so no unpushed work is lost. `factory/jobs/<id>/` is never touched.
+// files is kept, with its branch, and named, so no uncommitted work is lost. Committed work is not checked: like v2,
+// the local branch is deleted whatever it holds, because its work is on the PR or was rejected.
+// `factory/jobs/<id>/` is never touched.
 // The git calls are injected, so the rules are testable with no repository.
 
 export interface JobTree {
