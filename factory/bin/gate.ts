@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { gateReport, runGate } from "../src/gate.ts";
+import { gateFile, gateReport, runGate } from "../src/gate.ts";
 import { recordGate } from "../src/stages.ts";
 import { jobId, loadChecks, loadConfig, loadWorktreeConfig, mainRoot, readJob, writeJob } from "../src/store.ts";
 
@@ -30,7 +30,7 @@ if (!/^[0-9]+$/.test(issueArg ?? "") || !worktree || (phase !== "pre-review" && 
     });
     writeJob(root, recordGate(job, result, new Date()));
     // job.gate is cleared when the job goes back to build, so the next round reads the failure from here.
-    fs.writeFileSync(path.join(root, "factory/jobs", jobId(job.issue), `round-${job.round}-gate.md`), gateReport(result));
+    fs.writeFileSync(path.join(root, "factory/jobs", jobId(job.issue), gateFile(job.round)), gateReport(result));
     for (const r of result.results) console.log(`${r.exitCode === 0 ? "pass" : "FAIL"}  ${r.name}${r.timedOut ? " (timed out)" : ""}`);
     for (const v of result.protectedViolations) console.log(`FAIL  protected path touched: ${v}`);
     console.log(result.passed ? "gate: passed" : "gate: failed");

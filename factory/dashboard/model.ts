@@ -7,6 +7,7 @@ import path from "node:path";
 
 import { duration, workedMs } from "../src/queue.ts";
 import { decisionFile } from "../src/approve.ts";
+import { gateFile } from "../src/gate.ts";
 import { reviewFile } from "../src/review.ts";
 import { route } from "../src/route.ts";
 import { JobSchema, STAGES, type Config, type Job } from "../src/schemas.ts";
@@ -133,7 +134,7 @@ function waitingOf(job: Job): Waiting | null {
 /** Verdict per job file, from job.json alone, so the drawer needs no per-file read. */
 function tonesOf(job: Job, rounds: RoundView[]): Record<string, ChipState> {
   const tones: Record<string, ChipState> = {};
-  for (const r of rounds) tones[`round-${r.round}-gate.md`] = r.gate.state;
+  for (const r of rounds) tones[gateFile(r.round)] = r.gate.state;
   for (const v of job.verdicts) {
     if (v.agent.startsWith("reviewer-")) tones[reviewFile(v.round, v.agent)] = chipOfVerdict(v.verdict);
     else if (v.agent === "approver") tones[decisionFile(v.round)] = chipOfVerdict(v.verdict);

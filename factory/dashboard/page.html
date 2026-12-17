@@ -161,7 +161,7 @@ let board = { jobs: [], problems: [], totals: { jobs: 0, running: 0, costUsd: 0 
 let open = null // { id, path }
 let returnFocus = null
 
-// "Group" and tone of a job file: round-N/..., round-N-gate.md, else the job's own.
+// The group of a job file: round-N/..., round-N-gate.md, else the job's own.
 const groupOf = (path) => { const m = /^round-(\d+)(?:\/|-)/.exec(path); return m ? `Round ${m[1]}` : 'Job' }
 
 const chip = (c, round) =>
@@ -236,7 +236,7 @@ async function loadDrawer(keepScroll) {
     if (!open.path || !files.some((f) => f.path === open.path)) {
       open.path = (files.find((f) => f.path === 'issue.md') || files.find((f) => f.path.endsWith('.md')) || files[0] || {}).path || null
     }
-    const tones = board.jobs.find((x) => x.id === id)?.tones || {}
+    const tones = (board.jobs.find((x) => x.id === id) || {}).tones || {}
     let group = null
     $('d-files').innerHTML = files.map((f) => {
       const g = groupOf(f.path)
@@ -252,7 +252,7 @@ async function loadDrawer(keepScroll) {
     const top = $('d-doc').scrollTop
     const summary = doc.summaryHtml === null ? '' : `<section class="summary"><h4>Summary</h4>${doc.summaryHtml}</section>`
     const body = doc.summaryHtml === null ? doc.bodyHtml : `<details><summary>Rest of the file</summary>${doc.bodyHtml}</details>`
-    const t = (board.jobs.find((x) => x.id === id)?.tones || {})[doc.path]
+    const t = tones[doc.path]
     const badge = t ? `<p class="verdict"><span class="chip ${esc(t)}">${ICON[t]} ${esc(t)}</span></p>` : ''
     $('d-doc').innerHTML = `<div class="md">${badge}${summary}${body}</div>`
     $('d-doc').scrollTop = keepScroll ? top : 0
