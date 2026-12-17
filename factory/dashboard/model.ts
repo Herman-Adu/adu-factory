@@ -111,9 +111,9 @@ function roundsOf(job: Job, config: Config | null): RoundView[] {
 
 const REASON_CHARS = 200;
 
-/** The last reason the job's history recorded, cut short; the page escapes it. */
+/** The reason on the entry that parked the job (its last), cut short; an older stage's reason is not shown. The page escapes it. */
 function reasonOf(job: Job): string | null {
-  const last = job.history.filter((h) => h.reason).at(-1)?.reason?.trim();
+  const last = job.history.at(-1)?.reason?.trim();
   if (!last) return null;
   return last.length > REASON_CHARS ? `${last.slice(0, REASON_CHARS - 1)}…` : last;
 }

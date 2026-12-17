@@ -173,7 +173,7 @@ function links(j) {
 }
 
 function card(j) {
-  const cls = ['card', j.running ? 'running' : '', j.waiting ? 'waiting' : '', j.stage === 'merged' || j.stage === 'rejected' ? 'finished' : '', j.outcome === 'rejected' ? 'rejected' : ''].join(' ')
+  const cls = ['card', j.running ? 'running' : '', j.waiting ? 'waiting' : '', j.outcome ? 'finished' : '', j.outcome === 'rejected' ? 'rejected' : ''].join(' ')
   const rounds = j.rounds.map((r) =>
     `<div class="round"><span class="r">R${r.round}</span>${chip(r.gate, `round ${r.round}`)}${r.reviewers.map((c) => chip(c, `round ${r.round}`)).join('')}</div>`).join('')
   const flag = j.waiting

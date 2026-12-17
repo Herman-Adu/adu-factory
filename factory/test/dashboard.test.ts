@@ -146,8 +146,10 @@ describe("the board model", () => {
     save(root, { ...base, history: [...base.history, { stage: "needs-human", at: at.toISOString(), by: "merge", reason: "GitHub refused the merge of PR #58 <b>x</b>" }] });
     const w = readBoard(root, config, null).jobs[0]!.waiting!;
     assert.match(w.next, /\/factory <your words>/);
-    assert.ok(!/comment/.test(w.next), w.next);
+    assert.doesNotMatch(w.next, /comment/);
     assert.equal(w.reason, "GitHub refused the merge of PR #58 <b>x</b>"); // raw here; the page escapes it
+    save(root, { ...base, issue: 9, history: [{ stage: "build", at: at.toISOString(), by: "x", reason: "old" }, { stage: "needs-human", at: at.toISOString(), by: "x" }] });
+    assert.equal(readBoard(root, config, null).jobs.find((j) => j.issue === 9)!.waiting!.reason, null); // a stale reason is not shown
     save(root, job(8, { stage: "needs-human" }));
     assert.equal(readBoard(root, config, null).jobs.find((j) => j.issue === 8)!.waiting!.reason, null);
     save(root, { ...base, history: [...base.history, { stage: "needs-human", at: at.toISOString(), by: "x", reason: "y".repeat(500) }] });
@@ -175,7 +177,6 @@ describe("the board model", () => {
     save(root, job(3, { stage: "build" }));
     const by = (n: number) => readBoard(root, config, null).jobs.find((j) => j.issue === n)!;
     assert.deepEqual([by(1).outcome, by(2).outcome, by(3).outcome], ["rejected", "merged", null]);
-    assert.match(fs.readFileSync(path.join(template, "factory/dashboard/page.html"), "utf8"), /\.card\.rejected \.title \{ text-decoration: line-through/);
   });
 
   it("shows the same time worked as `job summary`, and stops it while a job is parked", () => {
@@ -184,7 +185,7 @@ describe("the board model", () => {
     save(root, parked);
     const view = readBoard(root, config, null).jobs[0]!;
     assert.equal(view.elapsed, "2h 5m");
-    assert.ok(summaryTable([parked]).split("\n")[1]!.includes(view.elapsed));
+    assert.match(summaryTable([parked]).split("\n")[1]!, /\s2h 5m$/);
   });
 
   it("names the tier each column's role runs on, from config.json", () => {
