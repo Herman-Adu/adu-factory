@@ -192,7 +192,7 @@ describe("the launch", () => {
       ]) assert.ok(!allowed.some((r) => r === `Bash(${c})` || (r.endsWith(":*)") && c.startsWith(r.slice(5, -3)))), c);
     });
     it("denies a force push and a hard reset outright, as a second lock", () => {
-      for (const d of ["Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(git push * --force*)", "Bash(git push * -f)", "Bash(git reset:*)"]) {
+      for (const d of ["Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(git push --force-with-lease:*)", "Bash(git push * --force*)", "Bash(git push * -f)", "Bash(git reset:*)"]) {
         assert.ok(denied.includes(d), d);
       }
     });

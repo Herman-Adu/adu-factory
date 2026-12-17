@@ -30,9 +30,12 @@ export const buildBash = (branch: string, base: string): string[] => [
     `git push -u origin ${branch}`, `git push origin ${branch}`].map((c) => `Bash(${c})`),
 ];
 
-/** A second lock behind the exact rules: these are refused even if an allow rule is ever widened. */
-export const buildDenied = (): string[] => [
-  "git push --force:*", "git push -f:*", "git push * --force*", "git push * -f", "git push * --force-with-lease*",
+/**
+ * A second lock behind the exact rules: refused even if an allow rule is ever widened. Rule syntax is
+ * Claude Code's (code.claude.com/docs/en/permissions): `:*` is a trailing wildcard, `*` matches anywhere.
+ */
+export const BUILD_DENIED: string[] = [
+  "git push --force:*", "git push -f:*", "git push --force-with-lease:*", "git push * --force*", "git push * -f",
   "git push --delete:*", "git reset:*",
 ].map((c) => `Bash(${c})`);
 
@@ -50,7 +53,7 @@ export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: stri
     "--agents", opts.agentsFile,
     "--tools", opts.agent.tools.join(","),
     "--allowedTools", [...opts.agent.tools.filter((t) => t !== "Bash"), ...buildBash(opts.branch, opts.base)].join(","),
-    "--disallowedTools", buildDenied().join(","),
+    "--disallowedTools", BUILD_DENIED.join(","),
     "--add-dir", opts.jobDir,
     "--permission-mode", "acceptEdits",
     "--permission-prompts", "none",
