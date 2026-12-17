@@ -44,6 +44,7 @@ function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean } = {}) {
     mergePr: (pr, method, sha) => { log.push(`merge ${pr} ${method} ${sha}`); state.merged = true; },
     postComment: (pr, body) => { log.push(`comment ${pr}: ${body}`); },
     closeIssue: (n) => { log.push(`close ${n}`); },
+    cleanup: (n) => { log.push(`cleanup ${n}`); return []; },
     sleep: () => { log.push("sleep"); },
     ...over,
   };
@@ -56,7 +57,7 @@ describe("runMerge: the path", () => {
     const s = stub();
     const r = runMerge(root, 7, on, s.deps, now);
     assert.deepEqual(r, { ok: true, stage: "merged", outcome: "merged", reason: null, problems: [] });
-    assert.deepEqual(s.log, ["sync", "gate", "push feat/7-x", "ready 12", "checks abc123", "merge 12 squash abc123", "close 7"]);
+    assert.deepEqual(s.log, ["sync", "gate", "push feat/7-x", "ready 12", "checks abc123", "merge 12 squash abc123", "close 7", "cleanup 7"]);
     const job = readJob(root, "issue-7");
     assert.equal(job.stage, "merged");
     assert.deepEqual([job.gate?.phase, job.gate?.passed], ["pre-merge", true]);
@@ -300,7 +301,7 @@ describe("runMerge: a PR that is already merged is only recorded", () => {
     const s = stub({}, { merged: true });
     const r = runMerge(root, 7, on, s.deps, now);
     assert.deepEqual(r, { ok: true, stage: "merged", outcome: "already-merged", reason: null, problems: [] });
-    assert.deepEqual(s.log, ["close 7"]);
+    assert.deepEqual(s.log, ["close 7", "cleanup 7"]);
   });
   it("from merging after the merge went through but the move was not saved (the gate is on the job)", () => {
     const root = setup({ stage: "merging", gate: gateResult() });
@@ -387,5 +388,30 @@ describe("pushRefusal and syncBranch", () => {
     fs.writeFileSync(path.join(r.work, "a.txt"), "stray\n");
     const out = syncBranch(r.work, "main");
     assert.ok(!out.ok && /uncommitted changes/.test(out.reason));
+  });
+});
+
+describe("runMerge: cleanup after the merge (#122)", () => {
+  it("cleans up a merged job, and an already-merged one", () => {
+    const a = stub();
+    runMerge(setup(), 7, on, a.deps, now);
+    assert.equal(a.log.at(-1), "cleanup 7");
+    const b = stub({}, { merged: true });
+    runMerge(setup(), 7, on, b.deps, now);
+    assert.equal(b.log.at(-1), "cleanup 7");
+  });
+
+  it("reports a cleanup problem without undoing merged", () => {
+    const root = setup();
+    const r = runMerge(root, 7, on, stub({ cleanup: () => ["/wt has uncommitted or untracked files, so the worktree and branch feat/7-x are kept"] }).deps, now);
+    assert.ok(r.ok && r.stage === "merged" && r.outcome === "merged");
+    assert.match((r as { problems: string[] }).problems.join(), /uncommitted/);
+    assert.equal(readJob(root, "issue-7").stage, "merged");
+  });
+
+  it("does no cleanup when the merge goes to needs-human", () => {
+    const s = stub({ sync: () => ({ ok: false, reason: "conflict" }) });
+    runMerge(setup(), 7, on, s.deps, now);
+    assert.ok(!s.log.includes("cleanup 7"));
   });
 });

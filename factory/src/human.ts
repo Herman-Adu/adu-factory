@@ -36,6 +36,8 @@ export function feedback(root: string, issue: number, text: string, by: string, 
 export interface RejectGithub {
   postComment(body: string): void;
   closePr(pr: number): void;
+  /** Removes the job's worktree and branches. Returns the problems, never throws. */
+  cleanup(issue: number): string[];
 }
 
 export interface Rejected {
@@ -58,6 +60,7 @@ export function rejectJob(root: string, issue: number, reason: string, by: strin
   attempt(`could not post the reason on #${issue}`, () => github.postComment(`Rejected by ${by}.\n\n${why}`));
   const pr = job.pr;
   if (pr !== null) attempt(`could not close PR #${pr}`, () => github.closePr(pr));
+  problems.push(...github.cleanup(issue));
   return { job, problems };
 }
 
