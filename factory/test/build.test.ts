@@ -335,7 +335,7 @@ describe("runBuild", () => {
   it("BLOCKED when observing fails keeps the verdict and the move, and reports the problem", () => {
     const { root, jobDir } = setup();
     const s = stub(jobDir, BLOCKED);
-    s.deps.observe = () => { throw new Error("gh is down"); };
+    s.deps.observe = () => { throw new Error("gh is down"); }; // observe is the dep under test, so it is replaced whole
     const r = runBuild(root, 7, config, checks, s.deps, now);
     assert.ok(r.ok && r.stage === "needs-human" && /gh is down/.test(r.problem ?? ""), JSON.stringify(r));
     const job = readJob(root, "issue-7");
