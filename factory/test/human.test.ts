@@ -94,7 +94,7 @@ describe("feedback", () => {
 describe("reject", () => {
   const stub = () => {
     const calls: string[] = [];
-    return { calls, github: { postComment: (body: string) => void calls.push(`comment:${body}`), closePr: (pr: number) => void calls.push(`close:${pr}`) } };
+    return { calls, github: { postComment: (body: string) => void calls.push(`comment:${body}`), closePr: (pr: number) => void calls.push(`close:${pr}`), cleanup: (n: number) => { calls.push(`cleanup:${n}`); return []; } } };
   };
 
   for (const stage of ["needs-info", "needs-human"] as const) {
@@ -107,9 +107,10 @@ describe("reject", () => {
       assert.deepEqual(r.problems, []);
       assert.match(fs.readFileSync(path.join(jobDir(root, 7), REJECTION_FILE), "utf8"), /not wanted/);
       assert.equal(readJob(root, "issue-7").history.at(-1)?.reason, "not wanted");
-      assert.equal(calls.length, 2);
+      assert.equal(calls.length, 3);
       assert.match(calls[0] as string, /^comment:.*not wanted/s);
       assert.equal(calls[1], "close:12");
+      assert.equal(calls[2], "cleanup:7");
     });
   }
 
@@ -118,7 +119,7 @@ describe("reject", () => {
     at(root, 7, "needs-info");
     const { calls, github } = stub();
     rejectJob(root, 7, "no", "herman", config, github, now);
-    assert.deepEqual(calls.map((c) => c.split(":")[0]), ["comment"]);
+    assert.deepEqual(calls.map((c) => c.split(":")[0]), ["comment", "cleanup"]);
   });
 
   it("refuses an empty reason and any other stage, with no file and no GitHub call", () => {
@@ -136,11 +137,12 @@ describe("reject", () => {
   it("keeps the rejection when GitHub fails, and says what was not done", () => {
     const root = sandbox();
     at(root, 7, "needs-human", { pr: 12 });
-    const github = { postComment: () => { throw new Error("offline"); }, closePr: () => { throw new Error("offline"); } };
+    const github = { postComment: () => { throw new Error("offline"); }, closePr: () => { throw new Error("offline"); }, cleanup: () => ["/wt has uncommitted or untracked files"] };
     const r = rejectJob(root, 7, "no", "herman", config, github, now);
     assert.equal(readJob(root, "issue-7").stage, "rejected");
-    assert.equal(r.problems.length, 2);
+    assert.equal(r.problems.length, 3);
     assert.match(r.problems.join("\n"), /offline/);
+    assert.match(r.problems.join("\n"), /uncommitted/);
   });
 });
 

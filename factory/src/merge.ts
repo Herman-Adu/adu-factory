@@ -42,6 +42,8 @@ export interface MergeDeps {
   mergePr: (pr: number, method: Config["mergeMethod"], sha: string) => void;
   postComment: (pr: number, body: string) => void;
   closeIssue: (issue: number) => void;
+  /** Removes the job's worktree and branches once it is merged. Returns the problems, never throws. */
+  cleanup: (issue: number) => string[];
   /** Blocks for `ms`. Injected so the wait for the repo-wide merge lock is testable with no waiting. */
   sleep: (ms: number) => void;
 }
@@ -114,6 +116,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
         job = transition(job, "merged", config, "merge", now, { prMerged: true });
         writeJob(root, job);
         attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
+        problems.push(...deps.cleanup(issue));
         return { ok: true, stage: job.stage, outcome: "already-merged", reason: null, problems };
       }
       return toHuman(`PR #${pr} is already merged but no passing pre-merge gate was recorded for it; check it, then run \`job reconcile ${issue}\``);
@@ -155,6 +158,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     job = transition(job, "merged", config, "merge", now, { prMerged: true });
     writeJob(root, job);
     attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
+    problems.push(...deps.cleanup(issue));
     return { ok: true, stage: job.stage, outcome: "merged", reason: null, problems };
   } finally {
     if (repoHeld) fs.rmSync(repoLock, { force: true });
