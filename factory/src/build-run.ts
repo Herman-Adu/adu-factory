@@ -28,7 +28,7 @@ export interface BuildRunDeps {
 }
 
 export type BuildRunResult =
-  | { ok: true; status: "READY" | "BLOCKED"; stage: Job["stage"]; costUsd: number | null; refused: string | null }
+  | { ok: true; status: "READY" | "BLOCKED"; stage: Job["stage"]; costUsd: number | null; refused: string | null; problem: string | null }
   | { ok: false; reason: string };
 
 /** The run finished cleanly. The builder returns prose, so there is no schema to check, only the ending. */
@@ -103,7 +103,16 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
     next = { ...next, verdicts: next.verdicts.map((v, i, all) => (i === all.length - 1 ? { ...v, raw: rawFile } : v)) };
 
     let refused: string | null = null;
+    let problem: string | null = null;
     if (report.status === "BLOCKED") {
+      // A builder can open a draft PR and then stop BLOCKED. Record it so reject can close it. Observing
+      // failing must not lose the verdict: the job still moves, and the problem is reported.
+      try {
+        const pr = deps.observe(wt.path, wt.branch, issue).pr;
+        if (pr !== null) next = { ...next, pr: pr.number };
+      } catch (e) {
+        problem = `could not observe the branch for an open PR, so none is recorded: ${e instanceof Error ? e.message : String(e)}`;
+      }
       next = transition(next, "needs-human", config, "builder", now);
     } else {
       const facts: BuildFacts = { ...deps.observe(wt.path, wt.branch, issue), report };
@@ -115,7 +124,7 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
       }
     }
     writeJob(root, next);
-    return { ok: true, status: report.status, stage: next.stage, costUsd: costUsd ?? null, refused };
+    return { ok: true, status: report.status, stage: next.stage, costUsd: costUsd ?? null, refused, problem };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
     fs.rmSync(lockFile, { force: true });

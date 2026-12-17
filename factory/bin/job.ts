@@ -244,6 +244,7 @@ async function main(argv: string[]): Promise<number> {
         return 3;
       }
       console.log(`build: STATUS ${r.status}, ${jobId(n)} is now ${r.stage}${r.costUsd === null ? "" : `, cost $${r.costUsd}`}`);
+      if (r.problem !== null) console.error(`warning, the move was recorded: ${r.problem}`); // the verdict is saved, so this is not a refusal
       if (r.refused !== null) {
         console.error(`not moved to gate: ${r.refused}`);
         return 3;
