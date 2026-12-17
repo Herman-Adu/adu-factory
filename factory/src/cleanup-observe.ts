@@ -4,18 +4,19 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 
 import type { CleanupDeps, JobTree } from "./cleanup.ts";
+import { issueOfBranch } from "./conventions.ts";
 import { parseWorktrees } from "./worktree.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
-  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } }).trim();
 
 const stderrOf = (e: unknown): string => {
   const err = e as { stderr?: unknown; stdout?: unknown; message?: unknown };
   return String(err.stderr || err.stdout || err.message || e).trim();
 };
 
-/** `<type>/<issue>-<slug>`: the branch a job's worktree is cut on. */
-const isJobBranch = (branch: string, issue: number): boolean => new RegExp(`^[a-z]+/${issue}-`).test(branch);
+/** The branch a job's worktree is cut on: the repo's own convention, `<type>/<issue>-<slug>`. */
+const isJobBranch = (branch: string, issue: number): boolean => issueOfBranch(branch) === issue;
 
 export function gitCleanupDeps(root: string): CleanupDeps {
   const trees = () => parseWorktrees(git(root, "worktree", "list", "--porcelain"));

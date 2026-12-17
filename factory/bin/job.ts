@@ -64,6 +64,9 @@ import { stubVerdict } from "../src/stubs.ts";
 
 class Usage extends Error {}
 
+/** The finished job's worktree and branches, removed; the problems for a person to finish. */
+const cleanupIssue = (root: string, issue: number): string[] => cleanupJob(issue, gitCleanupDeps(root));
+
 /** The branch and path for an issue, made by the repo's own worktree script, never by hand. */
 function makeWorktree(root: string, issue: number): WorktreeInfo {
   const script = path.join(root, "factory/bin/worktree.ts");
@@ -324,7 +327,7 @@ async function main(argv: string[]): Promise<number> {
         mergePr: (pr, method, sha) => gh.mergePr(repo, pr, method, sha, root),
         postComment: (pr, body) => gh.postComment(repo, pr, body, root),
         closeIssue: (issue) => gh.closeIssue(repo, issue, root),
-        cleanup: (issue) => cleanupJob(issue, gitCleanupDeps(root)),
+        cleanup: (issue) => cleanupIssue(root, issue),
         sleep: sleepSync,
       }, now);
       if (!r.ok) {
@@ -420,7 +423,7 @@ async function main(argv: string[]): Promise<number> {
       // /implement never closes tickets, so the spine does. That is what moves the frontier.
       gh.closeIssue(repo, n, root);
       console.log(`${jobId(n)}: merged, #${n} closed`);
-      const left = cleanupJob(n, gitCleanupDeps(root));
+      const left = cleanupIssue(root, n);
       for (const p of left) console.error(`${p}; do it by hand`);
       return left.length === 0 ? 0 : 1;
     }
@@ -438,7 +441,7 @@ async function main(argv: string[]): Promise<number> {
       const r = rejectJob(root, n, fs.readFileSync(0, "utf8"), flag(args, "by") ?? operator(), config, {
         postComment: (body) => gh.postComment(repo, n, body, root),
         closePr: (pr) => gh.closePr(repo, pr, root),
-        cleanup: (issue) => cleanupJob(issue, gitCleanupDeps(root)),
+        cleanup: (issue) => cleanupIssue(root, issue),
       }, now);
       console.log(`${jobId(n)}: rejected`);
       for (const p of r.problems) console.error(`${p}; do it by hand`);
