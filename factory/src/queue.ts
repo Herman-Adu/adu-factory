@@ -66,7 +66,10 @@ export const costOf = (j: Job): number => j.verdicts.reduce((sum, v) => sum + (v
 
 const money = (n: number) => `$${n.toFixed(2)}`;
 
-function duration(ms: number): string {
+/** Time worked on a job: start to finish, or to its last change while it is parked or running. One figure for `job summary` and the dashboard. */
+export const workedMs = (j: Job): number => Date.parse(j.timings.finishedAt ?? j.timings.updatedAt) - Date.parse(j.timings.startedAt);
+
+export function duration(ms: number): string {
   const m = Math.floor(ms / 60_000);
   if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
   return m > 0 ? `${m}m` : `${Math.floor(ms / 1000)}s`;
@@ -79,7 +82,7 @@ export function summaryTable(jobs: Job[]): string {
     ["job", "issue", "stage", "round", "PR", "cost", "time"],
     ...jobs.map((j) => [
       jobId(j.issue), String(j.issue), j.stage, String(j.round), j.pr === null ? "-" : `#${j.pr}`, money(costOf(j)),
-      duration(Date.parse(j.timings.finishedAt ?? j.timings.updatedAt) - Date.parse(j.timings.startedAt)),
+      duration(workedMs(j)),
     ]),
   ];
   const width = rows[0]!.map((_, c) => Math.max(...rows.map((r) => (r[c] as string).length)));

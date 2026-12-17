@@ -37,6 +37,9 @@
   .card.running { border-color: color-mix(in srgb, var(--active) 40%, var(--line)); }
   .card.waiting { border-color: var(--stop); }
   .card.finished { opacity: .75; }
+  .card.rejected .title { text-decoration: line-through; }
+  .outcome { font: 600 10px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--stop); }
+  .outcome.merged { color: var(--done); }
   .top { display: flex; align-items: center; gap: 8px; font: 12px var(--mono); color: var(--muted); }
   .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--active); animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .25; } }
@@ -58,6 +61,10 @@
   .flag.needs-human { border-color: var(--stop); color: var(--stop); }
   .flag.needs-info { border-color: var(--changes); color: var(--changes); }
   .flag span { color: var(--text); }
+  .flag .why { display: block; margin-top: 4px; color: var(--muted); font: 11px var(--mono); overflow-wrap: anywhere; }
+  .col-head .who { font: 10px var(--mono); color: var(--faint); }
+  footer { padding: 0 28px 28px; font: 12px var(--mono); color: var(--muted); }
+  footer code { color: var(--text); margin-right: 14px; }
 
   .scrim { position: fixed; inset: 0; background: rgba(4, 5, 9, .6); display: none; }
   .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(900px, 100vw); background: var(--panel); border-left: 1px solid var(--line); display: none; grid-template-rows: auto 1fr; }
@@ -69,6 +76,10 @@
   .d-body { display: grid; grid-template-columns: 210px 1fr; min-height: 0; }
   .files { border-right: 1px solid var(--line); padding: 12px 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
   .file { text-align: left; background: none; border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .group { margin: 8px 8px 2px; font: 600 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+  .file .tone { display: inline-block; width: 1.2em; }
+  .file .tone.PASS { color: var(--pass); } .file .tone.CHANGES { color: var(--changes); } .file .tone.FAIL { color: var(--stop); }
+  .verdict { margin: 0 0 14px; }
   .file:hover, .file[aria-current="true"] { background: var(--card-hover); color: var(--text); }
   .doc { overflow-y: auto; padding: 20px 26px 60px; min-width: 0; }
   .note { color: var(--faint); }
@@ -110,6 +121,9 @@
 </header>
 <div id="banners" role="alert"></div>
 <main class="board" id="board"></main>
+<footer>
+  <code>/factory run</code><code>/factory run &lt;n&gt;</code><code>/factory &lt;your words&gt;</code>
+</footer>
 
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title">
@@ -130,11 +144,11 @@
 // Every string from the server goes through esc() before it is put in markup. The drawer's
 // document HTML is built and escaped on the server (see markdown.ts).
 const COLUMNS = [
-  { label: 'Intake', stages: ['queued', 'intake', 'needs-info'] },
-  { label: 'Build', stages: ['build', 'gate'] },
-  { label: 'Review', stages: ['review'] },
-  { label: 'Approve', stages: ['approve', 'merging'] },
-  { label: 'Needs human', stages: ['needs-human'], cls: 'human' },
+  { label: 'Intake', who: 'intake', role: 'intake', stages: ['queued', 'intake', 'needs-info'] },
+  { label: 'Build', who: 'builder, gate', role: 'builder', stages: ['build', 'gate'] },
+  { label: 'Review', who: 'routed reviewers', role: 'reviewer', stages: ['review'] },
+  { label: 'Approve', who: 'approver, merge', role: 'approver', stages: ['approve', 'merging'] },
+  { label: 'Needs human', who: 'you', stages: ['needs-human'], cls: 'human' },
   { label: 'Done', stages: ['merged', 'rejected'], cls: 'done' },
 ]
 const ICON = { PASS: '✓', CHANGES: '↻', FAIL: '✗', pending: '…' }
@@ -147,13 +161,8 @@ let board = { jobs: [], problems: [], totals: { jobs: 0, running: 0, costUsd: 0 
 let open = null // { id, path }
 let returnFocus = null
 
-function elapsed(startedAt, finishedAt) {
-  const ms = Math.max(0, (finishedAt ? Date.parse(finishedAt) : Date.now()) - Date.parse(startedAt))
-  const min = Math.floor(ms / 60000)
-  if (min < 60) return `${min}m`
-  if (min < 1440) return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}m`
-  return `${Math.floor(min / 1440)}d${Math.floor((min % 1440) / 60)}h`
-}
+// "Group" and tone of a job file: round-N/..., round-N-gate.md, else the job's own.
+const groupOf = (path) => { const m = /^round-(\d+)(?:\/|-)/.exec(path); return m ? `Round ${m[1]}` : 'Job' }
 
 const chip = (c, round) =>
   `<span class="chip ${esc(c.state)}" title="${esc(round)} ${esc(c.label)}: ${esc(c.state)}">${ICON[c.state]} ${esc(c.label)}</span>`
@@ -164,14 +173,14 @@ function links(j) {
 }
 
 function card(j) {
-  const cls = ['card', j.running ? 'running' : '', j.waiting ? 'waiting' : '', j.stage === 'merged' || j.stage === 'rejected' ? 'finished' : ''].join(' ')
+  const cls = ['card', j.running ? 'running' : '', j.waiting ? 'waiting' : '', j.stage === 'merged' || j.stage === 'rejected' ? 'finished' : '', j.outcome === 'rejected' ? 'rejected' : ''].join(' ')
   const rounds = j.rounds.map((r) =>
     `<div class="round"><span class="r">R${r.round}</span>${chip(r.gate, `round ${r.round}`)}${r.reviewers.map((c) => chip(c, `round ${r.round}`)).join('')}</div>`).join('')
   const flag = j.waiting
-    ? `<div class="flag ${esc(j.waiting.kind)}"><b>${j.waiting.kind === 'needs-human' ? '⚑' : '?'} ${esc(j.waiting.kind)} · ${esc(j.waiting.label)}</b><span>${esc(j.waiting.next)}</span></div>`
+    ? `<div class="flag ${esc(j.waiting.kind)}"><b>${j.waiting.kind === 'needs-human' ? '⚑' : '?'} ${esc(j.waiting.kind)} · ${esc(j.waiting.label)}</b><span>${esc(j.waiting.next)}</span>${j.waiting.reason ? `<span class="why">why: ${esc(j.waiting.reason)}</span>` : ''}</div>`
     : ''
   return `<article class="${cls}" data-job="${esc(j.id)}" tabindex="0" role="button" aria-label="${esc(`${j.id}, ${j.stage}: ${j.title}`)}">
-    <div class="top">${j.running ? '<span class="pulse" title="an agent is running" role="img" aria-label="running"></span>' : ''}<span>${esc(j.id)}</span><span>· ${esc(j.stage)}</span></div>
+    <div class="top">${j.running ? '<span class="pulse" title="an agent is running" role="img" aria-label="running"></span>' : ''}<span>${esc(j.id)}</span><span>· ${esc(j.stage)}</span>${j.outcome ? `<span class="outcome ${esc(j.outcome)}">${j.outcome === 'rejected' ? '✗' : '✓'} ${esc(j.outcome)}</span>` : ''}</div>
     <p class="title">${esc(j.title)}</p>
     <div class="links">${links(j)}</div>
     ${rounds ? `<div class="rounds">${rounds}</div>` : ''}
@@ -179,17 +188,19 @@ function card(j) {
       ${j.risk ? `<span class="risk-${esc(j.risk)}">risk ${esc(j.risk)}</span>` : '<span>risk —</span>'}
       <span>${esc(j.surface)}</span>
       <span>$${j.costUsd.toFixed(2)}</span>
-      <span class="elapsed" data-start="${esc(j.startedAt)}" data-end="${esc(j.finishedAt || '')}">${elapsed(j.startedAt, j.finishedAt)}</span>
+      <span class="elapsed">${esc(j.elapsed)}</span>
     </div>
     ${flag}
   </article>`
 }
 
+const who = (c) => (board.tiers && c.role ? `${c.who} · ${board.tiers[c.role]}` : c.who)
+
 function render() {
   const focused = document.activeElement?.dataset?.job
   $('board').innerHTML = COLUMNS.map((c) => {
     const jobs = board.jobs.filter((j) => c.stages.includes(j.stage))
-    return `<section class="col ${c.cls || ''}"><div class="col-head"><h2>${esc(c.label)}</h2><span class="count">${jobs.length}</span></div>
+    return `<section class="col ${c.cls || ''}"><div class="col-head"><h2>${esc(c.label)}</h2><span class="who">${esc(who(c))}</span><span class="count">${jobs.length}</span></div>
       ${jobs.map(card).join('') || '<div class="empty">—</div>'}</section>`
   }).join('')
   $('banners').innerHTML = board.problems.map((p) => `<div class="banner">⚠ ${esc(p.file)}: ${esc(p.message)}</div>`).join('')
@@ -211,7 +222,7 @@ async function getJson(url) {
 }
 
 function fillHead(j) {
-  $('d-meta').textContent = `${j.id} · ${j.stage} · round ${j.rounds.length} · $${j.costUsd.toFixed(2)}`
+  $('d-meta').textContent = `${j.id} · ${j.stage} · round ${j.rounds.length} · $${j.costUsd.toFixed(2)} · ${j.elapsed}`
   $('d-title').textContent = j.title
   $('d-links').innerHTML = links(j)
 }
@@ -225,15 +236,25 @@ async function loadDrawer(keepScroll) {
     if (!open.path || !files.some((f) => f.path === open.path)) {
       open.path = (files.find((f) => f.path === 'issue.md') || files.find((f) => f.path.endsWith('.md')) || files[0] || {}).path || null
     }
-    $('d-files').innerHTML = files.map((f) =>
-      `<button class="file" data-file="${esc(f.path)}" ${f.path === open.path ? 'aria-current="true"' : ''}>${esc(f.path)}</button>`).join('') || '<span class="note">No files yet.</span>'
+    const tones = board.jobs.find((x) => x.id === id)?.tones || {}
+    let group = null
+    $('d-files').innerHTML = files.map((f) => {
+      const g = groupOf(f.path)
+      const head = g !== group ? `<div class="group">${esc(g)}</div>` : ''
+      group = g
+      const t = tones[f.path]
+      const tone = t ? `<span class="tone ${esc(t)}" role="img" aria-label="${esc(t)}">${ICON[t]}</span>` : '<span class="tone"></span>'
+      return `${head}<button class="file" data-file="${esc(f.path)}" ${f.path === open.path ? 'aria-current="true"' : ''}>${tone}${esc(f.path)}</button>`
+    }).join('') || '<span class="note">No files yet.</span>'
     if (!open.path) { $('d-doc').innerHTML = '<p class="note">Nothing here yet.</p>'; return }
     const doc = await getJson(`/api/jobs/${encodeURIComponent(id)}/file?path=${encodeURIComponent(open.path)}`)
     if (!open || open.id !== id || open.path !== doc.path) return
     const top = $('d-doc').scrollTop
     const summary = doc.summaryHtml === null ? '' : `<section class="summary"><h4>Summary</h4>${doc.summaryHtml}</section>`
     const body = doc.summaryHtml === null ? doc.bodyHtml : `<details><summary>Rest of the file</summary>${doc.bodyHtml}</details>`
-    $('d-doc').innerHTML = `<div class="md">${summary}${body}</div>`
+    const t = (board.jobs.find((x) => x.id === id)?.tones || {})[doc.path]
+    const badge = t ? `<p class="verdict"><span class="chip ${esc(t)}">${ICON[t]} ${esc(t)}</span></p>` : ''
+    $('d-doc').innerHTML = `<div class="md">${badge}${summary}${body}</div>`
     $('d-doc').scrollTop = keepScroll ? top : 0
   } catch (err) {
     $('d-doc').innerHTML = `<p class="note">${esc(err.message)}</p>`
@@ -282,11 +303,6 @@ events.addEventListener('files', (e) => {
 })
 events.onopen = () => { $('conn').className = 'conn'; $('conn').textContent = '● live' }
 events.onerror = () => { $('conn').className = 'conn down'; $('conn').textContent = '✗ disconnected, retrying' }
-
-// Elapsed time moves on its own clock, with no request.
-setInterval(() => {
-  for (const el of document.querySelectorAll('.elapsed')) el.textContent = elapsed(el.dataset.start, el.dataset.end || null)
-}, 30000)
 </script>
 </body>
 </html>

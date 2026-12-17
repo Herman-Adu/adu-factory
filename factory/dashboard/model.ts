@@ -5,6 +5,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { duration, workedMs } from "../src/queue.ts";
+import { decisionFile } from "../src/approve.ts";
+import { reviewFile } from "../src/review.ts";
 import { route } from "../src/route.ts";
 import { JobSchema, STAGES, type Config, type Job } from "../src/schemas.ts";
 import { migrateJob } from "../src/store.ts";
@@ -13,7 +16,9 @@ import { JOB_ID, jobsDir } from "./files.ts";
 export type ChipState = "PASS" | "CHANGES" | "FAIL" | "pending";
 export interface Chip { label: string; state: ChipState }
 export interface RoundView { round: number; gate: Chip; reviewers: Chip[] }
-export interface Waiting { kind: "needs-info" | "needs-human"; label: string; next: string }
+export interface Waiting { kind: "needs-info" | "needs-human"; label: string; next: string; /** Why the job is parked: the last recorded history reason, cut short. */ reason: string | null }
+/** The role a column's agents work as, and the tier `config.models` gives it. */
+export type Tiers = Record<"intake" | "builder" | "reviewer" | "approver", string>;
 
 export interface JobView {
   id: string;
@@ -30,6 +35,12 @@ export interface JobView {
   startedAt: string;
   finishedAt: string | null;
   updatedAt: string;
+  /** Time worked, worded as `job summary` words it: it stops while the job is parked. */
+  elapsed: string;
+  /** How a finished job ended, so a rejected one does not read as a merged one. */
+  outcome: "merged" | "rejected" | null;
+  /** The state of each job file that carries a verdict, by path relative to the job folder. */
+  tones: Record<string, ChipState>;
   /** An agent is working on this stage. */
   running: boolean;
   waiting: Waiting | null;
@@ -39,6 +50,8 @@ export interface Problem { file: string; message: string }
 export interface Board {
   jobs: JobView[];
   problems: Problem[];
+  /** From `config.models`; null when the config could not be read. */
+  tiers: Tiers | null;
   totals: { jobs: number; running: number; costUsd: number };
 }
 
@@ -96,19 +109,41 @@ function roundsOf(job: Job, config: Config | null): RoundView[] {
   return rounds;
 }
 
+const REASON_CHARS = 200;
+
+/** The last reason the job's history recorded, cut short; the page escapes it. */
+function reasonOf(job: Job): string | null {
+  const last = job.history.filter((h) => h.reason).at(-1)?.reason?.trim();
+  if (!last) return null;
+  return last.length > REASON_CHARS ? `${last.slice(0, REASON_CHARS - 1)}…` : last;
+}
+
 function waitingOf(job: Job): Waiting | null {
+  const reason = reasonOf(job);
   if (job.stage === "needs-info") {
-    return { kind: "needs-info", label: "asked the author", next: `Waiting on the author. Answer arrives on issue #${job.issue}; the job then returns to intake.` };
+    return { kind: "needs-info", label: "asked the author", next: `Waiting on the author. Answer on issue #${job.issue}; the job then returns to intake.`, reason };
   }
   if (job.stage === "needs-human") {
     const pr = job.pr ? `Merge PR #${job.pr} to approve it, or` : "Review it, then";
-    return { kind: "needs-human", label: "your call", next: `${pr} comment to send the job back to build.` };
+    return { kind: "needs-human", label: "your call", next: `${pr} send the job back with feedback: /factory <your words>.`, reason };
   }
   return null;
 }
 
+/** Verdict per job file, from job.json alone, so the drawer needs no per-file read. */
+function tonesOf(job: Job, rounds: RoundView[]): Record<string, ChipState> {
+  const tones: Record<string, ChipState> = {};
+  for (const r of rounds) tones[`round-${r.round}-gate.md`] = r.gate.state;
+  for (const v of job.verdicts) {
+    if (v.agent.startsWith("reviewer-")) tones[reviewFile(v.round, v.agent)] = chipOfVerdict(v.verdict);
+    else if (v.agent === "approver") tones[decisionFile(v.round)] = chipOfVerdict(v.verdict);
+  }
+  return tones;
+}
+
 export function viewOf(id: string, job: Job, config: Config | null, repo: string | null, folder: string): JobView {
   const base = repo ? `https://github.com/${repo}` : null;
+  const rounds = roundsOf(job, config);
   return {
     id,
     issue: job.issue,
@@ -119,11 +154,14 @@ export function viewOf(id: string, job: Job, config: Config | null, repo: string
     stage: job.stage,
     surface: job.surface,
     risk: job.risk,
-    rounds: roundsOf(job, config),
+    rounds,
     costUsd: job.verdicts.reduce((sum, v) => sum + (v.costUsd ?? 0), 0),
     startedAt: job.timings.startedAt,
     finishedAt: job.timings.finishedAt,
     updatedAt: job.timings.updatedAt,
+    elapsed: duration(workedMs(job)),
+    outcome: job.stage === "merged" || job.stage === "rejected" ? job.stage : null,
+    tones: tonesOf(job, rounds),
     running: RUNNING_STAGES.has(job.stage),
     waiting: waitingOf(job),
   };
@@ -172,6 +210,7 @@ export function readBoard(root: string, config: Config | null, repo: string | nu
   return {
     jobs,
     problems,
+    tiers: config ? { ...config.models } : null,
     totals: {
       jobs: jobs.length,
       running: jobs.filter((j) => j.running).length,
