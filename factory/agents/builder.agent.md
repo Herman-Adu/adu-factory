@@ -61,7 +61,7 @@ what it printed, or the file and line that shows it. A criterion with no evidenc
   then `git merge --no-edit origin/<base>` with the base from your prompt, fix each conflicted file keeping
   both sides' intent, `git add` those files by name and `git commit --no-edit`. Merge nothing but
   `origin/<base>`. If it cannot be resolved cleanly, `git merge --abort` and report BLOCKED. Then push
-  normally. A forced push, a hard reset and a push to the base are refused; do not look for a way round.
+  normally. A forced push, a hard reset and a push to the base are not allowed; do not look for a way round.
   Do not reformat files while resolving. The gate runs on the merged result, protected paths included.
 - Check for a PR with `gh pr view <branch>` (it exits non-zero when there is none; `gh pr list` is
   not allowed). If the branch has none, open it as a

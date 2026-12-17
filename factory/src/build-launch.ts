@@ -16,28 +16,30 @@ export const BUILD_TIMEOUT_MS = 45 * 60_000;
 /** A job's worktree, made by the repo's worktree script. */
 export interface WorktreeInfo { path: string; branch: string; base: string }
 
+const bash = (rule: string) => `Bash(${rule})`;
+
 /**
  * The Bash rules the builder may run; anything else that would prompt is denied. A `:*` rule is a
- * prefix and lets any arguments ride along, so only the commands that are safe with any argument
- * get one. A push, a merge and a fetch are exact: its own branch, `origin/<base>`, `origin`, and
- * nothing appended. That is what a conflict round needs (fetch, merge the base, resolve, commit,
+ * prefix and lets any arguments ride along (it is the existing allowance for local git and the
+ * npm/node tools, and is not narrowed here). A push, a merge and a fetch are exact: its own branch,
+ * `origin/<base>`, `origin`, and nothing appended. That is what a conflict round needs (fetch, merge the base, resolve, commit,
  * push) and no more: no `gh pr ready`, no `gh pr merge`, no push of another ref or of the base.
  */
 export const buildBash = (branch: string, base: string): string[] => [
   ...["git status", "git diff", "git log", "git show", "git branch", "git rev-parse", "git add", "git commit", "git restore",
-    "gh pr create", "gh pr view", "gh pr edit", "npm", "npx", "node"].map((c) => `Bash(${c}:*)`),
-  ...["git fetch origin", `git merge origin/${base}`, `git merge --no-edit origin/${base}`, "git merge --abort",
-    `git push -u origin ${branch}`, `git push origin ${branch}`].map((c) => `Bash(${c})`),
+    "gh pr create", "gh pr view", "gh pr edit", "npm", "npx", "node"].map((c) => bash(`${c}:*`)),
+  ...["git fetch origin", `git merge --no-edit origin/${base}`, "git merge --abort",
+    `git push -u origin ${branch}`, `git push origin ${branch}`].map(bash),
 ];
 
 /**
  * A second lock behind the exact rules: refused even if an allow rule is ever widened. Rule syntax is
  * Claude Code's (code.claude.com/docs/en/permissions): `:*` is a trailing wildcard, `*` matches anywhere.
  */
-export const BUILD_DENIED: string[] = [
+export const BUILD_DENIED_BASH: string[] = [
   "git push --force:*", "git push -f:*", "git push --force-with-lease:*", "git push * --force*", "git push * -f",
   "git push --delete:*", "git reset:*",
-].map((c) => `Bash(${c})`);
+].map(bash);
 
 /**
  * The argv for one build run. The working directory is the worktree: `--restricted` confines
@@ -53,7 +55,7 @@ export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: stri
     "--agents", opts.agentsFile,
     "--tools", opts.agent.tools.join(","),
     "--allowedTools", [...opts.agent.tools.filter((t) => t !== "Bash"), ...buildBash(opts.branch, opts.base)].join(","),
-    "--disallowedTools", BUILD_DENIED.join(","),
+    "--disallowedTools", BUILD_DENIED_BASH.join(","),
     "--add-dir", opts.jobDir,
     "--permission-mode", "acceptEdits",
     "--permission-prompts", "none",
