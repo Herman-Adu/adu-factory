@@ -322,6 +322,7 @@ async function main(argv: string[]): Promise<number> {
         mergePr: (pr, method, sha) => gh.mergePr(repo, pr, method, sha, root),
         postComment: (pr, body) => gh.postComment(repo, pr, body, root),
         closeIssue: (issue) => gh.closeIssue(repo, issue, root),
+        sleep: sleepSync,
       }, now);
       if (!r.ok) {
         console.error(`merge refused, nothing changed: ${r.reason}`);

@@ -44,6 +44,7 @@ function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean } = {}) {
     mergePr: (pr, method, sha) => { log.push(`merge ${pr} ${method} ${sha}`); state.merged = true; },
     postComment: (pr, body) => { log.push(`comment ${pr}: ${body}`); },
     closeIssue: (n) => { log.push(`close ${n}`); },
+    sleep: () => { log.push("sleep"); },
     ...over,
   };
   return { deps, log };
@@ -74,6 +75,58 @@ describe("runMerge: the path", () => {
     const root = setup({ stage: "merging" });
     const r = runMerge(root, 7, on, stub().deps, now);
     assert.ok(r.ok && r.outcome === "merged");
+  });
+});
+
+describe("runMerge: one merge at a time per repository (#119)", () => {
+  const repoLock = (root: string) => path.join(root, "factory/jobs/merge.lock");
+
+  it("a job waits for the repo's merge turn, then syncs against the base the other job left", () => {
+    const root = setup();
+    // Another job is mid-merge: it holds the repo lock until its merge lands, which moves the base.
+    assert.equal(acquireLock(repoLock(root), now), null);
+    let base = 1;
+    const s = stub({
+      sync: () => { s.log.push(`sync@${base}`); return { ok: true, head: `head-on-${base}` }; },
+      sleep: () => { s.log.push("sleep"); base = 2; fs.rmSync(repoLock(root), { force: true }); },
+      mergePr: (pr, _m, sha) => {
+        if (sha !== `head-on-${base}`) throw new Error("the head is behind the base");
+        s.log.push(`merge ${pr} ${sha}`);
+        state.merged = true;
+      },
+    }, {});
+    const state = { merged: false };
+    s.deps.isPrMerged = () => state.merged;
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.ok(r.ok && r.outcome === "merged", JSON.stringify(r));
+    assert.deepEqual(s.log.slice(0, 2), ["sleep", "sync@2"]);
+    assert.ok(s.log.includes("checks head-on-2"), "the checks run on the head that is merged");
+    assert.ok(s.log.includes("merge 12 head-on-2"));
+    assert.ok(!fs.existsSync(repoLock(root)), "the repo lock is released");
+  });
+
+  it("releases the repo lock when the merge ends in needs-human", () => {
+    const root = setup();
+    runMerge(root, 7, on, stub({ sync: () => ({ ok: false, reason: "conflict" }) }).deps, now);
+    assert.ok(!fs.existsSync(repoLock(root)));
+  });
+
+  it("gives up after the bounded wait, changing nothing", () => {
+    const root = setup();
+    assert.equal(acquireLock(repoLock(root), now), null);
+    const s = stub();
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.ok(!r.ok && /repo merge lock/.test(r.reason), JSON.stringify(r));
+    assert.ok(s.log.filter((l) => l === "sleep").length > 1);
+    assert.ok(!s.log.some((l) => l === "sync" || l.startsWith("merge")));
+    assert.equal(readJob(root, "issue-7").stage, "approve");
+    assert.ok(fs.existsSync(repoLock(root)), "another job's lock is not removed");
+  });
+
+  it("a refusal that is not a stale base still goes to needs-human", () => {
+    const root = setup();
+    const r = runMerge(root, 7, on, stub({ mergePr: () => { throw new Error("branch rule"); } }).deps, now);
+    assert.ok(r.ok && r.outcome === "needs-human" && /branch rule/.test(r.reason ?? ""));
   });
 });
 
