@@ -17,22 +17,31 @@ export const BUILD_TIMEOUT_MS = 45 * 60_000;
 export interface WorktreeInfo { path: string; branch: string; base: string }
 
 /**
- * The Bash commands the builder may run; anything else that would prompt is denied. Pushing and PR
- * work are narrowed to its own branch and to creating or reading a PR: no `gh pr ready`, no
- * `gh pr merge`, no push of another ref.
+ * The Bash rules the builder may run; anything else that would prompt is denied. A `:*` rule is a
+ * prefix and lets any arguments ride along, so only the commands that are safe with any argument
+ * get one. A push, a merge and a fetch are exact: its own branch, `origin/<base>`, `origin`, and
+ * nothing appended. That is what a conflict round needs (fetch, merge the base, resolve, commit,
+ * push) and no more: no `gh pr ready`, no `gh pr merge`, no push of another ref or of the base.
  */
-export const buildBash = (branch: string): string[] => [
-  "git status", "git diff", "git log", "git show", "git branch", "git rev-parse", "git add", "git commit", "git restore",
-  `git push -u origin ${branch}`, `git push origin ${branch}`,
-  "gh pr create", "gh pr view", "gh pr edit", "npm", "npx", "node",
+export const buildBash = (branch: string, base: string): string[] => [
+  ...["git status", "git diff", "git log", "git show", "git branch", "git rev-parse", "git add", "git commit", "git restore",
+    "gh pr create", "gh pr view", "gh pr edit", "npm", "npx", "node"].map((c) => `Bash(${c}:*)`),
+  ...["git fetch origin", `git merge origin/${base}`, `git merge --no-edit origin/${base}`, "git merge --abort",
+    `git push -u origin ${branch}`, `git push origin ${branch}`].map((c) => `Bash(${c})`),
 ];
+
+/** A second lock behind the exact rules: these are refused even if an allow rule is ever widened. */
+export const buildDenied = (): string[] => [
+  "git push --force:*", "git push -f:*", "git push * --force*", "git push * -f", "git push * --force-with-lease*",
+  "git push --delete:*", "git reset:*",
+].map((c) => `Bash(${c})`);
 
 /**
  * The argv for one build run. The working directory is the worktree: `--restricted` confines
  * the file tools to it and to `jobDir`, so the builder cannot edit the main checkout or other jobs.
  * Not `--bare`: it would skip the settings the restricted launch relies on.
  */
-export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: string; branch: string }): string[] {
+export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: string; branch: string; base: string }): string[] {
   return [
     "-p",
     "--restricted",
@@ -40,7 +49,8 @@ export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: stri
     "--agent", opts.agent.name,
     "--agents", opts.agentsFile,
     "--tools", opts.agent.tools.join(","),
-    "--allowedTools", [...opts.agent.tools.filter((t) => t !== "Bash"), ...buildBash(opts.branch).map((c) => `Bash(${c}:*)`)].join(","),
+    "--allowedTools", [...opts.agent.tools.filter((t) => t !== "Bash"), ...buildBash(opts.branch, opts.base)].join(","),
+    "--disallowedTools", buildDenied().join(","),
     "--add-dir", opts.jobDir,
     "--permission-mode", "acceptEdits",
     "--permission-prompts", "none",

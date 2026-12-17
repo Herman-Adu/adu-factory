@@ -96,6 +96,9 @@ them is a separate change in `Herman-Adu/factory-fixture`.
   with `main` can conflict after the first merges. That is a ticket-design failure, not a pipeline one:
   record it as "ticket conflict", not as a pipeline FAIL, and file the split (one file per function) in
   the fixture. A pass is still both jobs `merged`.
+  The builder can now run the conflict round unattended (#123: `git fetch origin`, `git merge origin/<base>`,
+  a plain push; force push, hard reset and any other merge stay denied). **Not yet re-proved live:** re-run
+  S4's conflict path and record it here before ticking #123's last criterion.
 - **S10's builder is told the protected paths**, so it will probably stop BLOCKED in round 1. Record that
   as S6a, not a pass (the scenario row says so). A real S10 needs a ticket whose gate fails on a path
   that is not protected; none exists yet, so S10 may stay "no rounds exhausted".
