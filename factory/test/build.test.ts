@@ -155,7 +155,7 @@ function promptInput(over: Record<string, unknown> = {}) {
 
 describe("the launch", () => {
   const agent = loadAgents(path.join(factoryDir, "agents")).find((a) => a.name === "builder");
-  const args = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x" });
+  const args = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x", base: "main" });
   const after = (flag: string) => args[args.indexOf(flag) + 1];
   it("carries the turn and budget caps", () => {
     assert.equal(after("--max-turns"), String(BUILD_MAX_TURNS));
@@ -168,9 +168,58 @@ describe("the launch", () => {
   });
   it("allows Bash only for named commands, and pushes only its own branch", () => {
     const allowed = after("--allowedTools") ?? "";
-    assert.match(allowed, /Bash\(git push -u origin feat\/7-x:\*\)/);
+    assert.match(allowed, /Bash\(git push -u origin feat\/7-x\)/);
     for (const banned of ["gh pr ready", "gh pr merge", "Bash(git push:*)", "Bash(gh:*)"]) assert.ok(!allowed.includes(banned), banned);
     assert.ok(!/(^|,)Bash(,|$)/.test(allowed), "bare Bash would allow everything");
+  });
+  describe("a conflict round", () => {
+    const rules = (flag: string) => (after(flag) ?? "").split(",");
+    const allowed = rules("--allowedTools");
+    const denied = rules("--disallowedTools");
+    /** Claude Code's Bash rule semantics (code.claude.com/docs/en/permissions): no `*` is an exact match,
+     * a trailing `:*` is a prefix, and `*` elsewhere matches any run of characters. */
+    const matches = (rule: string, command: string) => {
+      const body = /^Bash\((.*)\)$/.exec(rule)?.[1];
+      if (body === undefined) return false;
+      const prefix = body.endsWith(":*");
+      const pattern = prefix ? body.slice(0, -2) : body;
+      if (prefix) return command === pattern || command.startsWith(`${pattern} `);
+      const escaped = pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
+      return new RegExp(`^${escaped.join(".*")}$`).test(command);
+    };
+    const permitted = (command: string) => allowed.some((r) => matches(r, command)) && !denied.some((r) => matches(r, command));
+
+    it("permits exactly the git a conflict round needs", () => {
+      for (const c of [
+        "git fetch origin", "git merge --no-edit origin/main", "git merge --abort", "git add src/greet.ts",
+        "git commit --no-edit", "git push origin feat/7-x", "git push -u origin feat/7-x",
+      ]) assert.ok(permitted(c), c);
+    });
+    it("allows a push, a merge and a fetch only as the exact command, so no flag or ref rides along", () => {
+      for (const r of allowed.filter((r) => /^Bash\(git (push|merge|fetch)/.test(r))) assert.ok(!r.endsWith(":*)"), r);
+    });
+    it("refuses a forced push, a hard reset, another ref's merge, a push of the base and a wider fetch", () => {
+      for (const c of [
+        "git push --force origin feat/7-x", "git push origin feat/7-x --force", "git push -f origin feat/7-x",
+        "git push origin feat/7-x -f", "git push --force-with-lease origin feat/7-x", "git push --delete origin feat/7-x",
+        "git push origin feat/7-x --force-with-lease", "git push origin main", "git push origin feat/7-x:main",
+        "git reset --hard origin/main", "git reset --soft HEAD~1", "git merge origin/other", "git merge feat/8-y",
+        "git merge origin/main", "git fetch --all", "git fetch origin main",
+      ]) assert.ok(!permitted(c), c);
+    });
+    it("denies a forced push, a delete and any reset outright, as a second lock", () => {
+      for (const c of [
+        "git push --force origin feat/7-x", "git push origin feat/7-x --force", "git push -f origin feat/7-x",
+        "git push origin feat/7-x -f", "git push --force-with-lease origin feat/7-x", "git push --delete origin feat/7-x",
+        "git reset --hard origin/main",
+      ]) assert.ok(denied.some((r) => matches(r, c)), c);
+    });
+    it("names the base from the job, not a fixed main", () => {
+      const other = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x", base: "develop" });
+      const list = other[other.indexOf("--allowedTools") + 1] ?? "";
+      assert.match(list, /Bash\(git merge --no-edit origin\/develop\)/);
+      assert.ok(!list.includes("origin/main"));
+    });
   });
   it("the prompt names paths and checks, and never carries the ticket", () => {
     const p = buildPrompt(promptInput());

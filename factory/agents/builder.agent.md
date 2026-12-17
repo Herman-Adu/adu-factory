@@ -57,6 +57,12 @@ what it printed, or the file and line that shows it. A criterion with no evidenc
 - Commit on the branch with short messages like those in `git log --oneline`. Add files by naming
   them, never with `git add -A`. When you finish, `git status --porcelain` must show nothing.
 - Push your branch and no other: `git push -u origin <branch>`.
+- When the feedback says the branch conflicts with the base, resolve it in the worktree: `git fetch origin`,
+  then `git merge --no-edit origin/<base>` with the base from your prompt, fix each conflicted file keeping
+  both sides' intent, `git add` those files by name and `git commit --no-edit`. Merge nothing but
+  `origin/<base>`. If it cannot be resolved cleanly, `git merge --abort` and report BLOCKED. Then push
+  normally. A forced push, a hard reset and a push to the base are not allowed; do not look for a way round.
+  Do not reformat files while resolving. The gate runs on the merged result, protected paths included.
 - Check for a PR with `gh pr view <branch>` (it exits non-zero when there is none; `gh pr list` is
   not allowed). If the branch has none, open it as a
   draft against the base, with a title in the repo's Conventional Commit style and a body that says

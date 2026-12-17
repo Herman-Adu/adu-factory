@@ -93,4 +93,33 @@ describe("runGate", () => {
     assert.equal(r.passed, false);
     assert.deepEqual(r.protectedViolations, ["factory/café.json"]);
   });
+
+  describe("after the builder merges origin/<base> to resolve a conflict (#123)", () => {
+    /** The branch touches `changed`; main then gains `landed`, and the branch merges origin/main. */
+    function merged(changed: string, landed: string) {
+      const work = fixture(changed);
+      const git = (...a: string[]) => execFileSync("git", a, { cwd: work, stdio: "pipe" });
+      git("checkout", "main");
+      fs.mkdirSync(path.dirname(path.join(work, landed)), { recursive: true });
+      fs.writeFileSync(path.join(work, landed), "from main");
+      git("add", ".");
+      git("commit", "-m", "main moves on");
+      git("push", "origin", "main");
+      git("checkout", "feat/1-x");
+      git("merge", "--no-edit", "origin/main");
+      return work;
+    }
+
+    it("judges only the branch's own change, not what the merge brought in from the base", () => {
+      const r = runGate(opts(merged("src/a.ts", "factory/landed.json"), `node -e "process.exit(0)"`));
+      assert.equal(r.passed, true);
+      assert.deepEqual(r.protectedViolations, []);
+    });
+
+    it("still fails a protected path the branch changed, merge commit or not", () => {
+      const r = runGate(opts(merged("factory/checks.json", "src/landed.ts"), `node -e "process.exit(0)"`));
+      assert.equal(r.passed, false);
+      assert.deepEqual(r.protectedViolations, ["factory/checks.json"]);
+    });
+  });
 });

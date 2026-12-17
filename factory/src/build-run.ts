@@ -72,7 +72,7 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
     const feedback = feedbackFiles(jobDir, launched.round);
     const agentsFile = path.join(work, "agents.json");
     fs.writeFileSync(agentsFile, agentsJson(agent, config));
-    const args = buildArgs({ agent, agentsFile, jobDir, branch: wt.branch });
+    const args = buildArgs({ agent, agentsFile, jobDir, branch: wt.branch, base: wt.base });
     const prompt = buildPrompt({
       issue, round: launched.round, worktree: wt.path, branch: wt.branch, base: wt.base, jobDir, inputFile,
       reportFile: path.join(jobDir, BUILD_FILE), config, checks, feedback,
