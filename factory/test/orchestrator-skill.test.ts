@@ -81,6 +81,14 @@ describe("the factory skill", () => {
     assert.doesNotMatch(body, /edit `?job\.json|write `?job\.json/i);
   });
 
+  it("reports a verdict only from a line it read: the report command, never the queue or `advance`", () => {
+    assert.ok(commands.includes("node factory/bin/job.ts report <n>"), "the skill never runs `report <n>`");
+    const reporting = body.slice(body.indexOf("## Reporting"), body.indexOf("## Quiet context"));
+    assert.match(reporting, /never infer a verdict/i);
+    assert.match(reporting, /not read/);
+    assert.doesNotMatch(body, /`advance <n> intake`, then the `intake` step/, "advance and the step must be separate commands");
+  });
+
   it("degrades: a stage with no agent is reported as waiting, not failed", () => {
     assert.match(body, /`wait`:[^]*not a failure/);
   });
