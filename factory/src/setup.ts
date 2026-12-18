@@ -3,6 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { reason } from "./doctor.ts";
+
 export const GITIGNORE_LINES = ["factory/jobs/"];
 
 /** Appends the lines `.gitignore` lacks. Returns the lines it added (none on a second run). */
@@ -46,6 +48,6 @@ export function setupTarget(target: string, labels: string[], github: SetupGithu
   try {
     return { gitignoreAdded, labelsCreated: ensureLabels(github.labels(), labels, github.create) };
   } catch (e) {
-    return { gitignoreAdded, labelsCreated: null, labelsError: (e instanceof Error ? e.message : String(e)).split("\n")[0] as string };
+    return { gitignoreAdded, labelsCreated: null, labelsError: reason(e) };
   }
 }

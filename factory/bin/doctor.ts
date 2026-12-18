@@ -2,15 +2,15 @@
 // Exits 1 when any check fails; a warn does not change the exit code.
 import path from "node:path";
 
-import { exitCodeOf, formatFindings, worst } from "../src/doctor.ts";
+import { exitCodeOf, formatFindings, reason, worst, type Finding } from "../src/doctor.ts";
 import { diagnose } from "../src/doctor-run.ts";
 
 const target = path.resolve(process.argv[2] ?? process.cwd());
-let findings;
+let findings: Finding[];
 try {
   findings = diagnose(target);
 } catch (e) {
-  console.error(`doctor: ${(e as Error).message.split("\n")[0]}`);
+  console.error(`doctor: ${reason(e)}`);
   process.exit(1);
 }
 console.log(formatFindings(findings));
