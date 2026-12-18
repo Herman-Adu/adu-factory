@@ -197,10 +197,6 @@ export function checkStates(repo: string, sha: string, cwd?: string): Record<str
   return toCheckStates(runs, (status["statuses"] as Raw[]) ?? []);
 }
 
-/**
- * Re-runs the workflow runs behind the cancelled check runs on `sha` (REST "Re-run a workflow": `POST
- * actions/runs/{id}/rerun`, the call that recovered #72 live). The run id is in the check run's `details_url`.
- */
 /** The pure half of `rerunCancelled`: the workflow run ids behind the cancelled check runs named in `contexts`. */
 export function cancelledRunIds(runs: Raw[], contexts: string[]): string[] {
   const ids = new Set<string>();
@@ -212,6 +208,10 @@ export function cancelledRunIds(runs: Raw[], contexts: string[]): string[] {
   return [...ids];
 }
 
+/**
+ * Re-runs the workflow runs behind the cancelled check runs on `sha` (REST "Re-run a workflow": `POST
+ * actions/runs/{id}/rerun`, the call that recovered #72 live). The run id is in the check run's `details_url`.
+ */
 export function rerunCancelled(repo: string, sha: string, contexts: string[], cwd?: string): void {
   const pages = api(["--paginate", "--slurp", `repos/${repo}/commits/${sha}/check-runs?per_page=100`], cwd);
   const runs = (Array.isArray(pages) ? pages : []).flatMap((p) => ((p as Raw)["check_runs"] as Raw[]) ?? []);
