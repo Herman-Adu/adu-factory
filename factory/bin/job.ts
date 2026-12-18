@@ -322,6 +322,7 @@ async function main(argv: string[]): Promise<number> {
         awaitChecks: (base, sha) => waitForChecks({
           required: () => gh.requiredChecks(repo, base, root),
           states: () => gh.checkStates(repo, sha, root),
+          rerun: (contexts) => gh.rerunCancelled(repo, sha, contexts, root),
           sleep: sleepSync,
           now: () => Date.now(),
         }),

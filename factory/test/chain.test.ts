@@ -318,6 +318,12 @@ describe("the stations and this repo's conventions workflow agree", () => {
     assert.deepEqual(REQUIRED_CHECKS, ["verify", "conventions"]);
   });
 
+  it("CI keeps a draft run out of the group a ready run cancels in, or a skipped run cancels the real one (#137)", () => {
+    const wf = read(template, ".github/workflows/ci.yml");
+    assert.match(wf, /^  group: .*pull_request\.draft && 'draft' \|\| 'ready'/m);
+    assert.match(wf, /^  cancel-in-progress: /m);
+  });
+
   it("CI runs the verify runner, so its steps are the config's steps", () => {
     assert.match(read(template, ".github/workflows/ci.yml"), /- run: npm run verify$/m);
   });
