@@ -16,9 +16,12 @@ import path from "node:path";
 
 import { assertRegularPath, installAgents, lstatOrNull } from "../src/agents.ts";
 import { installChain, repoOfRemote } from "../src/chain.ts";
+import { formatFindings, worst } from "../src/doctor.ts";
+import { diagnose, ghGet, realProbe } from "../src/doctor-run.ts";
+import { ensureGitignore, ensureLabels } from "../src/setup.ts";
 import { installClaudeVerdict } from "../src/claude-version.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
-import { configVersionProblem } from "../src/store.ts";
+import { configVersionProblem, loadConfig } from "../src/store.ts";
 import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
 import { chainFiles } from "../src/chain-manifest.mjs";
 
@@ -161,6 +164,38 @@ try {
 } catch (e) {
   fail(e instanceof RollbackFailed ? e.message : `${(e as Error).message}. Nothing was changed, fix the cause and re-run.`);
 }
-console.log("install: next, add `zod` to the target's dependencies, `factory/jobs/` to its .gitignore, and run its Node on the .nvmrc major.");
+// Setup: the only writes after the copy, each safe to repeat. A second install adds nothing here.
+{
+  const added = ensureGitignore(target);
+  console.log(added.length > 0 ? `install: added ${added.join(", ")} to .gitignore` : "install: .gitignore already lists factory/jobs/");
+  try {
+    if (remote === null) throw new Error("no GitHub origin");
+    const config = loadConfig(target);
+    const have = (ghGet(target, `repos/${remote}/labels?per_page=100`) as Array<Record<string, unknown>>).map((l) => String(l["name"]));
+    const made = ensureLabels(have, [config.queueLabel, ...config.waitingLabels], (name) =>
+      execFileSync("gh", ["api", "-X", "POST", `repos/${remote}/labels`, "-f", `name=${name}`], { cwd: target, stdio: ["ignore", "pipe", "pipe"] }));
+    console.log(made.length > 0 ? `install: created the label(s) ${made.join(", ")}` : "install: the queue and waiting labels already exist");
+  } catch (e) {
+    console.warn(`install: warning: labels were not set up (${(e as Error).message.split("\n")[0]}); the doctor below says what is missing`);
+  }
+}
+
+console.log("install: next, add `zod` to the target's dependencies and run its Node on the .nvmrc major.");
 console.log('install: the chain also needs these package.json scripts: "verify": "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull"; list the verify steps in worktree.config.json.');
 console.log("install: then, or the chain will not work: (1) the CI job `verify` skips drafts, runs on `ready_for_review` and runs `npm ci` then `npm run verify`; (2) the branch ruleset has Copilot review of draft pull requests turned on; (3) CLAUDE.md and docs/agents/rungs.md (kept if present) describe the chain as the template does. Details: the template's README, \"Steps in each installed repo\".");
+
+// The doctor ends the install: a broken install says so, and the files stay (the copy is already atomic).
+console.log("\ninstall: doctor");
+let verdict: ReturnType<typeof worst>;
+try {
+  const findings = await diagnose(target, realProbe(target));
+  console.log(formatFindings(findings));
+  verdict = worst(findings);
+} catch (e) {
+  console.error(`install: the doctor could not run: ${(e as Error).message.split("\n")[0]}`);
+  verdict = "fail";
+}
+if (verdict === "fail") {
+  console.error("install: the files are installed, but the doctor found a FAIL above. Fix it and run `node factory/bin/doctor.ts` in the target.");
+  process.exitCode = 1;
+}

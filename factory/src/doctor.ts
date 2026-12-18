@@ -1,0 +1,180 @@
+// The doctor: small pure checks of an installed repo. Each takes what it reads as arguments and
+// returns a finding (ok, warn or fail, with the one-line fix). Nothing here writes, and nothing here
+// calls the network: `gh` and the filesystem reach a check only through `Probe`, so a test hands it
+// a fake. `bin/doctor.ts` builds the real probe.
+import crypto from "node:crypto";
+
+import { FactoryLockSchema, type Config } from "./schemas.ts";
+import { toRequiredContexts } from "./github.ts";
+
+export type Level = "ok" | "warn" | "fail";
+export interface Finding {
+  check: string;
+  level: Level;
+  /** What was found. */
+  message: string;
+  /** The one-line fix, for a warn or a fail. */
+  fix?: string;
+}
+
+/** Everything a check may read. `gh` returns the parsed body of a GET, every page flattened for a list. */
+export interface Probe {
+  /** Text of a file under the target, or null when it is absent. */
+  read: (rel: string) => string | null;
+  /** `gh api <path>`; throws when the call fails. */
+  gh: (path: string) => unknown;
+  /** True when git ignores the path (`git check-ignore`). */
+  ignored: (rel: string) => boolean;
+  /** `owner/name` of the target's origin, or null. */
+  repo: string | null;
+}
+
+type Raw = Record<string, unknown>;
+const ok = (check: string, message: string): Finding => ({ check, level: "ok", message });
+const warn = (check: string, message: string, fix: string): Finding => ({ check, level: "warn", message, fix });
+const fail = (check: string, message: string, fix: string): Finding => ({ check, level: "fail", message, fix });
+
+/** The same normalisation the lock's hashes were taken with: CRLF read as LF. */
+const sha256 = (text: string) => crypto.createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
+
+function parseJson(text: string | null): unknown {
+  if (text === null) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0] as string;
+
+/** How far the installed pin is behind the template's `main`. */
+export function checkLockBehind(probe: Probe): Finding {
+  const name = "lock-behind";
+  const lock = FactoryLockSchema.safeParse(parseJson(probe.read("factory.lock.json")));
+  if (!lock.success) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
+  const { template, sha } = lock.data;
+  try {
+    const c = probe.gh(`repos/${template}/compare/${sha}...main`) as Raw;
+    const behind = Number(c["ahead_by"]);
+    if (!Number.isInteger(behind)) return warn(name, `could not tell how far ${sha.slice(0, 12)} is behind ${template}`, "check the lock's sha exists in the template");
+    return behind === 0
+      ? ok(name, `pinned ${sha.slice(0, 12)} is the template's main`)
+      : warn(name, `pinned ${sha.slice(0, 12)} is ${behind} commit(s) behind ${template} main`, "re-run the template's `node factory/bin/install.ts <this repo>`");
+  } catch (e) {
+    return warn(name, `could not compare the pin with ${template}: ${reason(e)}`, "run `gh auth status`, then re-run the doctor");
+  }
+}
+
+/** A chain or agent file whose hash no longer matches the lock was edited locally (or is gone). */
+export function checkChainEdited(probe: Probe): Finding {
+  const name = "chain-edited";
+  const lock = FactoryLockSchema.safeParse(parseJson(probe.read("factory.lock.json")));
+  if (!lock.success) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
+  const files: Record<string, string> = { ...lock.data.chain };
+  for (const [f, h] of Object.entries(lock.data.agents ?? {})) files[`factory/agents/${f}`] = h;
+  const edited: string[] = [];
+  for (const [rel, hash] of Object.entries(files)) {
+    const text = probe.read(rel);
+    if (text === null || sha256(text) !== hash) edited.push(rel);
+  }
+  if (edited.length === 0) return ok(name, `${Object.keys(files).length} chain and agent file(s) match the lock`);
+  const shown = edited.slice(0, 5).join(", ") + (edited.length > 5 ? `, and ${edited.length - 5} more` : "");
+  return fail(name, `edited or missing against the lock: ${shown}`, "these are template-owned: revert them, or change the template and re-install");
+}
+
+/**
+ * The CI workflow is the repo's own file, so it is judged from its text, not by byte equality: the
+ * contract is what the chain depends on (see the README, "Steps in each installed repo").
+ */
+export function checkCiContract(workflow: string | null): Finding {
+  const name = "ci-contract";
+  if (workflow === null) return fail(name, ".github/workflows/ci.yml is missing", "add a workflow with a `verify` job; see the template's .github/workflows/ci.yml");
+  const problems: string[] = [];
+  if (!/^\s{2}verify:/m.test(workflow)) problems.push("no job named `verify`");
+  if (!/ready_for_review/.test(workflow)) problems.push("does not run on `ready_for_review`, so marking a draft ready starts no verify");
+  const verifyIf = /^\s{2}verify:[\s\S]*?^\s{4}if:\s*(.+)$/m.exec(workflow)?.[1] ?? "";
+  if (!/pull_request\.draft/.test(verifyIf)) problems.push("the `verify` job does not skip drafts (`if` has no `pull_request.draft`)");
+  const group = /^\s*group:\s*(.+)$/m.exec(workflow)?.[1] ?? "";
+  if (!/pull_request\.draft/.test(group)) problems.push("the concurrency group has no draft state, so a skipped draft run cancels the real `ready_for_review` run (#137)");
+  if (!/npm ci/.test(workflow) || !/npm run verify/.test(workflow)) problems.push("does not run `npm ci` then `npm run verify`");
+  return problems.length === 0
+    ? ok(name, "ci.yml meets the chain's contract")
+    : fail(name, problems.join("; "), "copy the template's .github/workflows/ci.yml, or apply the fix named above to yours");
+}
+
+const SCRIPTS = { verify: "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull" };
+
+/** The `package.json` scripts the chain calls, `zod`, and the `.nvmrc` CI reads. */
+export function checkPackage(probe: Probe): Finding[] {
+  const pkg = parseJson(probe.read("package.json")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> } | undefined;
+  if (pkg === undefined) return [fail("package-json", "package.json is missing or unreadable", "add one with the scripts and `zod` the install printed")];
+  const out: Finding[] = [];
+  const missing = Object.entries(SCRIPTS).filter(([k, v]) => pkg.scripts?.[k] !== v).map(([k, v]) => `"${k}": "${v}"`);
+  out.push(missing.length === 0 ? ok("package-scripts", "the chain's package.json scripts are present") : fail("package-scripts", `missing or different: ${missing.join(", ")}`, "add them to package.json `scripts`"));
+  out.push(pkg.dependencies?.["zod"] !== undefined || pkg.devDependencies?.["zod"] !== undefined ? ok("zod", "zod is a dependency") : fail("zod", "zod is not a dependency", "npm install zod"));
+  out.push(probe.read(".nvmrc") !== null ? ok("nvmrc", ".nvmrc is present") : fail("nvmrc", ".nvmrc is missing; CI's setup-node reads it", "add .nvmrc with Node's major (24 or later)"));
+  return out;
+}
+
+/** The queue label and the waiting labels must exist on the repo. */
+export function checkLabels(have: string[], config: Pick<Config, "queueLabel" | "waitingLabels">): Finding {
+  const want = [config.queueLabel, ...config.waitingLabels];
+  const missing = want.filter((l) => !have.includes(l));
+  return missing.length === 0
+    ? ok("labels", `${want.join(", ")} exist`)
+    : fail("labels", `missing labels: ${missing.join(", ")}`, "re-run install (it creates them), or create them in the repo");
+}
+
+/** `.gitignore` lists the job directory, and git agrees. */
+export function checkIgnore(probe: Probe): Finding {
+  const listed = (probe.read(".gitignore") ?? "").split(/\r?\n/).some((l) => l.trim() === "factory/jobs/");
+  if (!listed) return fail("gitignore", "`.gitignore` does not list factory/jobs/", "re-run install (it appends the line), or add `factory/jobs/` yourself");
+  return probe.ignored("factory/jobs/x")
+    ? ok("gitignore", "factory/jobs/ is ignored")
+    : fail("gitignore", "`git check-ignore` does not ignore factory/jobs/ although .gitignore lists it (a negation or a nested rule wins)", "fix the rule that un-ignores it");
+}
+
+/** The branch ruleset must require every check the chain waits for. */
+export function checkRequiredChecks(rules: Raw[], required: string[], branch: string): Finding {
+  const have = toRequiredContexts(rules);
+  const missing = required.filter((c) => !have.includes(c));
+  return missing.length === 0
+    ? ok("required-checks", `the ruleset for ${branch} requires ${required.join(", ")}`)
+    : fail("required-checks", `the rules for ${branch} do not require: ${missing.join(", ")}`, `add ${missing.join(", ")} as required status check(s) in the branch ruleset`);
+}
+
+/** `mergeMethod` must be one the repo allows. `repo` is the body of `repos/{owner}/{repo}`. */
+export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Finding {
+  const flag = { squash: "allow_squash_merge", merge: "allow_merge_commit", rebase: "allow_rebase_merge" }[method];
+  return repo[flag] === true
+    ? ok("merge-method", `the repo allows ${method} merges`)
+    : fail("merge-method", `config.json mergeMethod is "${method}" but the repo does not allow it`, `allow ${method} merges in the repo settings, or change mergeMethod`);
+}
+
+/** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash. */
+export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod">, required: string[]): Finding[] {
+  const out: Finding[] = [checkLockBehind(probe), checkChainEdited(probe), checkCiContract(probe.read(".github/workflows/ci.yml")), ...checkPackage(probe), checkIgnore(probe)];
+  const guard = (check: string, f: (repo: string) => Finding) => {
+    if (probe.repo === null) return out.push(warn(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
+    try {
+      out.push(f(probe.repo));
+    } catch (e) {
+      out.push(warn(check, `could not read from GitHub: ${reason(e)}`, "run `gh auth status`, then re-run the doctor"));
+    }
+  };
+  guard("labels", (repo) => checkLabels((probe.gh(`repos/${repo}/labels?per_page=100`) as Raw[]).map((l) => String(l["name"])), config));
+  guard("merge-method", (repo) => checkMergeMethod(probe.gh(`repos/${repo}`) as Raw, config.mergeMethod));
+  guard("required-checks", (repo) => {
+    const branch = String((probe.gh(`repos/${repo}`) as Raw)["default_branch"]);
+    return checkRequiredChecks(probe.gh(`repos/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`) as Raw[], required, branch);
+  });
+  return out;
+}
+
+export const worst = (findings: Finding[]): Level => (findings.some((f) => f.level === "fail") ? "fail" : findings.some((f) => f.level === "warn") ? "warn" : "ok");
+
+export function formatFindings(findings: Finding[]): string {
+  const tag = { ok: "ok  ", warn: "warn", fail: "FAIL" } as const;
+  return findings.map((f) => `${tag[f.level]} ${f.check}: ${f.message}${f.fix ? `\n       fix: ${f.fix}` : ""}`).join("\n");
+}

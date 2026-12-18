@@ -79,6 +79,7 @@ S1 ran with `ready-for-agent` as the queue label, before it was renamed to `read
 
 ## Before every run
 
+- [ ] `node factory/bin/doctor.ts` in the fixture is free of `FAIL` (it reads, never writes: lock vs template, edited chain files, the `ci.yml` contract, labels, ruleset, merge method). Fix every `FAIL` before any other line here; a `warn` is read and recorded.
 - [ ] The fixture lock sha equals adu-factory `main` for the runtime files (compare `factory.lock.json`
       with `git log -1 -- factory chain` on `main`). Record the fixture sha and the template sha.
 - [ ] The stale local job `factory/jobs/issue-3`, a leftover in `build`, is dealt with (finished or
