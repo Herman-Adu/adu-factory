@@ -9,6 +9,7 @@ is filled by the runs in `docs/e2e-proof.md`.
 | --- | --- | --- | --- | --- |
 | `.claude/skills/factory` (orchestrator) | `chain/skills/factory`, `docs/orchestrator.md` | built | same run and talk modes; no write tool, spine commands only. Not copied: v2 lets the skill post the comment itself, here the spine does | S1..S7 pending |
 | `factory/bin/job` | `factory/bin/job.ts` | built | state machine with refusals, plus `reject`, `answer`, `new-issue`, `summary`, `reconcile`, schema-versioned `job.json` | pending |
+| report of each step (v2: "read its decision" at every step) | `job.ts report <n>`, `chain/skills/factory` "Reporting" | built, better | v2 asks the skill to read each decision; ours prints the report line from `job.json`, so the skill cannot state a verdict it did not read. Found in #99 (`advance` output read as the intake result) | pending (#139 re-proof) |
 | `factory/bin/gate` | `factory/bin/gate.ts` | built | also writes `round-<n>-gate.md`, has a pre-merge phase, protected paths | pending |
 | `factory/bin/route` | `factory/src/route.ts` | built | config-driven routing by surface and risk (`config.json`) | pending |
 | `factory/checks.sh` | the repo's own checks, listed in the builder prompt and run by the gate | built, different | the launch is `--restricted`, so no `Stop` hook; the gate runs the checks right after | pending |
