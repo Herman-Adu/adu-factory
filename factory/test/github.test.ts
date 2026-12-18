@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { toIssueFacts } from "../src/github.ts";
+import { isLabelAbsent, toIssueFacts } from "../src/github.ts";
 
 const raw = (over: Record<string, unknown> = {}) => ({
   state: "open", labels: [{ name: "ready-for-agent" }, { name: "surface:ui" }], body: "the body", ...over,
@@ -51,5 +51,13 @@ describe("toIssueFacts", () => {
 
   it("flags a pull request", () => {
     assert.equal(toIssueFacts(5, raw({ pull_request: {} }), []).isPullRequest, true);
+  });
+});
+
+describe("isLabelAbsent", () => {
+  it("is true only for a missing label, not a missing issue or another failure", () => {
+    assert.equal(isLabelAbsent("gh: Label does not exist (HTTP 404)"), true);
+    assert.equal(isLabelAbsent("gh: Not Found (HTTP 404)"), false);
+    assert.equal(isLabelAbsent("gh: Resource not accessible (HTTP 403)"), false);
   });
 });

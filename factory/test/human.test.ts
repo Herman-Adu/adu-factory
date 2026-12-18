@@ -127,7 +127,9 @@ describe("reject", () => {
     const root = sandbox();
     at(root, 7, "needs-human");
     const { github } = stub();
-    const r = rejectJob(root, 7, "no", "herman", config, { ...github, removeLabel: (l: string) => { if (l === "ready-for-factory") throw new Error("offline"); } }, now);
+    const tried: string[] = [];
+    const r = rejectJob(root, 7, "no", "herman", config, { ...github, removeLabel: (l: string) => { tried.push(l); if (l === "ready-for-factory") throw new Error("offline"); } }, now);
+    assert.deepEqual(tried, ["ready-for-factory", "needs-info", "needs-human"]);
     assert.equal(readJob(root, "issue-7").stage, "rejected");
     assert.equal(r.problems.length, 1);
     assert.match(r.problems[0] as string, /ready-for-factory.*offline/);
