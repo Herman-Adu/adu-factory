@@ -51,9 +51,9 @@ export function realProbe(target: string): Probe {
 }
 
 /** The checks the target's own worktree scripts wait for. Read from the target, so the doctor never disagrees with the chain it checks. */
-async function requiredChecksOf(target: string): Promise<string[]> {
+async function requiredChecksOf(target: string): Promise<string[] | null> {
   const file = path.join(target, "scripts/worktree/checks.mjs");
-  if (!fs.existsSync(file)) return ["verify", "conventions"];
+  if (!fs.existsSync(file)) return null;
   const mod = (await import(pathToFileURL(file).href)) as { REQUIRED_CHECKS: string[] };
   return mod.REQUIRED_CHECKS;
 }

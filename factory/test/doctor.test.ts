@@ -29,6 +29,16 @@ describe("ci contract", () => {
     assert.doesNotMatch(f.message, /; /, "only the one problem is reported");
   });
   it("passes the current ci.yml", () => assert.equal(checkCiContract(currentCi).level, "ok"));
+  it("is not satisfied by the words in comments", () => {
+    const f = checkCiContract("# ready_for_review, npm ci, npm run verify, pull_request.draft\non:\n  pull_request:\n    types: [opened]\njobs:\n  verify:\n    steps: []\n");
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /ready_for_review/);
+  });
+  it("does not borrow another job's `if` or a group from outside `concurrency`", () => {
+    const wf = "on:\n  pull_request:\n    types: [ready_for_review]\njobs:\n  verify:\n    runs-on: x\n    steps:\n      - run: npm ci\n      - run: npm run verify\n  other:\n    if: github.event.pull_request.draft\n    runs-on: x\n";
+    const f = checkCiContract(wf);
+    assert.match(f.message, /does not skip drafts/);
+  });
   it("fails a missing file, and a workflow with no verify job or no ready_for_review", () => {
     assert.equal(checkCiContract(null).level, "fail");
     const f = checkCiContract("on:\n  pull_request:\n    types: [opened]\njobs:\n  build:\n    steps: []\n");
@@ -116,6 +126,10 @@ describe("runDoctor", () => {
     assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "ci-contract", "package-json", "gitignore", "labels", "merge-method", "required-checks"]);
     assert.equal(worst(findings), "fail");
     assert.ok(calls.every((c) => c.startsWith("repos/")));
+  });
+  it("an unknown required list is a warn, not a guess", () => {
+    const gh = (p: string) => (p === "repos/o/r" ? { default_branch: "main" } : []);
+    assert.equal(runDoctor(probe({}, gh), config, null).find((f) => f.check === "required-checks")?.level, "warn");
   });
   it("a gh failure is a warn naming the check, not a crash", () => {
     const findings = runDoctor(probe({}), config, ["verify"]);

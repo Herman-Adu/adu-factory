@@ -90,12 +90,17 @@ export function checkChainEdited(probe: Probe): Finding {
 export function checkCiContract(workflow: string | null): Finding {
   const name = "ci-contract";
   if (workflow === null) return fail(name, ".github/workflows/ci.yml is missing", "add a workflow with a `verify` job; see the template's .github/workflows/ci.yml");
+  // Comments are dropped first: the workflow's own comments name ready_for_review and npm, and must not satisfy the contract.
+  workflow = workflow.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).map((l) => l.replace(/\s+#.*$/, "")).join("\n");
   const problems: string[] = [];
-  if (!/^\s{2}verify:/m.test(workflow)) problems.push("no job named `verify`");
+  if (!/^ {2}verify:/m.test(workflow)) problems.push("no job named `verify`");
   if (!/ready_for_review/.test(workflow)) problems.push("does not run on `ready_for_review`, so marking a draft ready starts no verify");
-  const verifyIf = /^\s{2}verify:[\s\S]*?^\s{4}if:\s*(.+)$/m.exec(workflow)?.[1] ?? "";
+  // Only the verify job's own block (to the next job at the same indent), and only the concurrency block's group.
+  const verifyBlock = /^ {2}verify:[ \t]*\n((?: {3,}.*\n?|[ \t]*\n)*)/m.exec(workflow)?.[1] ?? "";
+  const verifyIf = /^ {4}if:[ \t]*(.+)$/m.exec(verifyBlock)?.[1] ?? "";
   if (!/pull_request\.draft/.test(verifyIf)) problems.push("the `verify` job does not skip drafts (`if` has no `pull_request.draft`)");
-  const group = /^\s*group:\s*(.+)$/m.exec(workflow)?.[1] ?? "";
+  const concurrency = /^concurrency:[ \t]*\n((?: +.*\n?)*)/m.exec(workflow)?.[1] ?? "";
+  const group = /^ +group:[ \t]*(.+)$/m.exec(concurrency)?.[1] ?? "";
   if (!/pull_request\.draft/.test(group)) problems.push("the concurrency group has no draft state, so a skipped draft run cancels the real `ready_for_review` run (#137)");
   if (!/npm ci/.test(workflow) || !/npm run verify/.test(workflow)) problems.push("does not run `npm ci` then `npm run verify`");
   return problems.length === 0
@@ -153,7 +158,7 @@ export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Find
 }
 
 /** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash. */
-export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod">, required: string[]): Finding[] {
+export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod">, required: string[] | null): Finding[] {
   const out: Finding[] = [checkLockBehind(probe), checkChainEdited(probe), checkCiContract(probe.read(".github/workflows/ci.yml")), ...checkPackage(probe), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding) => {
     if (probe.repo === null) return out.push(warn(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
@@ -166,6 +171,7 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
   guard("labels", (repo) => checkLabels((probe.gh(`repos/${repo}/labels?per_page=100`) as Raw[]).map((l) => String(l["name"])), config));
   guard("merge-method", (repo) => checkMergeMethod(probe.gh(`repos/${repo}`) as Raw, config.mergeMethod));
   guard("required-checks", (repo) => {
+    if (required === null) return warn("required-checks", "scripts/worktree/checks.mjs is missing, so the checks the chain waits for are unknown", "re-run install");
     const branch = String((probe.gh(`repos/${repo}`) as Raw)["default_branch"]);
     return checkRequiredChecks(probe.gh(`repos/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`) as Raw[], required, branch);
   });
