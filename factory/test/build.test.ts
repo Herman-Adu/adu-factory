@@ -323,7 +323,7 @@ describe("runBuild", () => {
     assert.ok(r.ok && r.stage === "needs-human" && r.problem === null);
     assert.equal(readJob(root, "issue-7").pr, 42);
     const closed: number[] = [];
-    rejectJob(root, 7, "no", "herman", config, { postComment: () => {}, closePr: (pr) => closed.push(pr), cleanup: () => [] }, now);
+    rejectJob(root, 7, "no", "herman", config, { postComment: () => {}, closePr: (pr) => closed.push(pr), removeLabel: () => {}, cleanup: () => [] }, now);
     assert.deepEqual(closed, [42]);
   });
   it("BLOCKED with no PR still reaches needs-human with pr null", () => {

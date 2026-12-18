@@ -21,7 +21,7 @@
 //   node factory/bin/job.ts resume <issue>               what to do next, from files
 //   node factory/bin/job.ts reopen <issue> --reason "<text>" --by <name>   human only: rejected -> intake
 //   node factory/bin/job.ts feedback <issue> [--by who]   needs-human -> build; the text is on stdin
-//   node factory/bin/job.ts reject <issue> [--by who]      needs-info|needs-human -> rejected; the reason is on stdin, posted on the issue, the PR closed
+//   node factory/bin/job.ts reject <issue> [--by who]      needs-info|needs-human -> rejected; the reason is on stdin, posted on the issue, the PR closed, the queue and waiting labels removed; the issue stays open
 //   node factory/bin/job.ts answer <issue> [--by who]      needs-info: the answer is on stdin, posted on the issue; the queue then resumes the job
 //   node factory/bin/job.ts new-issue --surface <name>     a new feature: stdin is the title line, then the body; opens the issue labelled for the queue, prints its number
 //   node factory/bin/job.ts summary [<issue>...]           one table: job, issue, stage, round, PR, cost, time, and a total
@@ -449,6 +449,7 @@ async function main(argv: string[]): Promise<number> {
       const r = rejectJob(root, n, fs.readFileSync(0, "utf8"), flag(args, "by") ?? operator(), config, {
         postComment: (body) => gh.postComment(repo, n, body, root),
         closePr: (pr) => gh.closePr(repo, pr, root),
+        removeLabel: (label) => gh.removeLabel(repo, n, label, root),
         cleanup: (issue) => cleanupIssue(root, issue),
       }, now);
       console.log(`${jobId(n)}: rejected`);

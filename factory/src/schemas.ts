@@ -81,6 +81,8 @@ export const ConfigSchema = z.object({
   // 2: adds riskFloor.
   schemaVersion: z.literal(CONFIG_SCHEMA_VERSION),
   queueLabel: z.string().min(1),
+  /** Labels that mark a job waiting on a person; a rejection takes them off the issue with the queue label. */
+  waitingLabels: z.array(z.string().min(1)).default(["needs-info", "needs-human"]),
   concurrency: z.number().int().min(1),
   maxRounds: z.number().int().min(1),
   autoMerge: z.boolean(),

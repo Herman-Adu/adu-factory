@@ -94,7 +94,7 @@ describe("feedback", () => {
 describe("reject", () => {
   const stub = () => {
     const calls: string[] = [];
-    return { calls, github: { postComment: (body: string) => void calls.push(`comment:${body}`), closePr: (pr: number) => void calls.push(`close:${pr}`), cleanup: (n: number) => { calls.push(`cleanup:${n}`); return []; } } };
+    return { calls, github: { postComment: (body: string) => void calls.push(`comment:${body}`), closePr: (pr: number) => void calls.push(`close:${pr}`), cleanup: (n: number) => { calls.push(`cleanup:${n}`); return []; }, removeLabel: (label: string) => void calls.push(`unlabel:${label}`) } };
   };
 
   for (const stage of ["needs-info", "needs-human"] as const) {
@@ -107,19 +107,40 @@ describe("reject", () => {
       assert.deepEqual(r.problems, []);
       assert.match(fs.readFileSync(path.join(jobDir(root, 7), REJECTION_FILE), "utf8"), /not wanted/);
       assert.equal(readJob(root, "issue-7").history.at(-1)?.reason, "not wanted");
-      assert.equal(calls.length, 3);
+      assert.equal(calls.length, 6);
       assert.match(calls[0] as string, /^comment:.*not wanted/s);
       assert.equal(calls[1], "close:12");
-      assert.equal(calls[2], "cleanup:7");
+      assert.deepEqual(calls.slice(2, 5), ["unlabel:ready-for-factory", "unlabel:needs-info", "unlabel:needs-human"]);
+      assert.equal(calls[5], "cleanup:7");
     });
   }
+
+  it("says the issue is left open for the person to close", () => {
+    const root = sandbox();
+    at(root, 7, "needs-info");
+    const { calls, github } = stub();
+    rejectJob(root, 7, "no", "herman", config, github, now);
+    assert.match(calls[0] as string, /left open/);
+  });
+
+  it("reports a label call that fails and still rejects the job", () => {
+    const root = sandbox();
+    at(root, 7, "needs-human");
+    const { github } = stub();
+    const tried: string[] = [];
+    const r = rejectJob(root, 7, "no", "herman", config, { ...github, removeLabel: (l: string) => { tried.push(l); if (l === "ready-for-factory") throw new Error("offline"); } }, now);
+    assert.deepEqual(tried, ["ready-for-factory", "needs-info", "needs-human"]);
+    assert.equal(readJob(root, "issue-7").stage, "rejected");
+    assert.equal(r.problems.length, 1);
+    assert.match(r.problems[0] as string, /ready-for-factory.*offline/);
+  });
 
   it("closes no PR when the job has none", () => {
     const root = sandbox();
     at(root, 7, "needs-info");
     const { calls, github } = stub();
     rejectJob(root, 7, "no", "herman", config, github, now);
-    assert.deepEqual(calls.map((c) => c.split(":")[0]), ["comment", "cleanup"]);
+    assert.deepEqual(calls.map((c) => c.split(":")[0]), ["comment", "unlabel", "unlabel", "unlabel", "cleanup"]);
   });
 
   it("refuses an empty reason and any other stage, with no file and no GitHub call", () => {
@@ -137,10 +158,10 @@ describe("reject", () => {
   it("keeps the rejection when GitHub fails, and says what was not done", () => {
     const root = sandbox();
     at(root, 7, "needs-human", { pr: 12 });
-    const github = { postComment: () => { throw new Error("offline"); }, closePr: () => { throw new Error("offline"); }, cleanup: () => ["/wt has uncommitted or untracked files"] };
+    const github = { postComment: () => { throw new Error("offline"); }, closePr: () => { throw new Error("offline"); }, cleanup: () => ["/wt has uncommitted or untracked files"], removeLabel: () => { throw new Error("offline"); } };
     const r = rejectJob(root, 7, "no", "herman", config, github, now);
     assert.equal(readJob(root, "issue-7").stage, "rejected");
-    assert.equal(r.problems.length, 3);
+    assert.equal(r.problems.length, 6);
     assert.match(r.problems.join("\n"), /offline/);
     assert.match(r.problems.join("\n"), /uncommitted/);
   });
