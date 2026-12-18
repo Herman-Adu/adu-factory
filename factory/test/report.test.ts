@@ -28,6 +28,16 @@ describe("reportLine", () => {
     });
     assert.equal(reportLine(j), "issue-76 review: security APPROVE, quality CHANGES -> approve");
   });
+  it("reports a gate failure as FAIL, not as the builder's earlier PROCEED", () => {
+    const history = [{ stage: "gate", at, by: "builder" }, { stage: "build", at, by: "orchestrator" }];
+    const verdicts = [{ agent: "builder", round: 1, verdict: "PROCEED", at }] as Job["verdicts"];
+    assert.equal(reportLine(job({ stage: "build", history, verdicts } as Partial<Job>)), "issue-76 gate: FAIL -> build");
+    assert.equal(reportLine(job({ stage: "review", history: [history[0]!, { stage: "review", at, by: "orchestrator" }], verdicts } as Partial<Job>)), "issue-76 gate: PASS -> review");
+  });
+  it("reports an approver ESCALATE as it is", () => {
+    const j = job({ stage: "needs-human", verdicts: [{ agent: "approver", round: 1, verdict: "ESCALATE", at }] });
+    assert.equal(reportLine(j), "issue-76 approver: ESCALATE -> needs-human");
+  });
   it("reports a merged job from its stage, and a fresh job as having no verdict", () => {
     assert.equal(reportLine(job({ stage: "merged" })), "issue-76 merge: merged -> merged");
     assert.equal(reportLine(job({ stage: "queued" })), "issue-76 no verdict recorded -> queued");

@@ -11,6 +11,10 @@ const SINGLE_AGENT_STEPS = new Set(["intake", "builder", "approver"]);
  */
 export function reportLine(job: Job): string {
   const id = jobId(job.issue);
+  // The gate records no verdict: a job that left it was moved by the orchestrator on the gate's exit code.
+  if (job.history.length >= 2 && job.history.at(-2)!.stage === "gate") {
+    return `${id} gate: ${job.stage === "review" ? "PASS" : "FAIL"} -> ${job.stage}`;
+  }
   const last = job.verdicts.at(-1);
   if (job.stage === "merged") return `${id} merge: merged -> merged`;
   if (last === undefined) return `${id} no verdict recorded -> ${job.stage}`;
