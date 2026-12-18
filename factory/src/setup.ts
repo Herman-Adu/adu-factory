@@ -21,3 +21,31 @@ export function ensureLabels(existing: string[], wanted: string[], create: (name
   for (const l of missing) create(l);
   return missing;
 }
+
+export interface SetupGithub {
+  /** Names of the labels the repo has (every page). */
+  labels: () => string[];
+  create: (name: string) => void;
+}
+
+export interface SetupResult {
+  gitignoreAdded: string[];
+  /** Labels created; null when GitHub could not be reached, with the reason in `labelsError`. */
+  labelsCreated: string[] | null;
+  labelsError?: string;
+}
+
+/**
+ * Everything install sets up after the copy. Safe to repeat: the second run returns nothing added and
+ * nothing created. A label problem is reported, never thrown: the doctor then says what is missing.
+ * @param github null when the target has no GitHub origin
+ */
+export function setupTarget(target: string, labels: string[], github: SetupGithub | null): SetupResult {
+  const gitignoreAdded = ensureGitignore(target);
+  if (github === null) return { gitignoreAdded, labelsCreated: null, labelsError: "no GitHub origin" };
+  try {
+    return { gitignoreAdded, labelsCreated: ensureLabels(github.labels(), labels, github.create) };
+  } catch (e) {
+    return { gitignoreAdded, labelsCreated: null, labelsError: (e instanceof Error ? e.message : String(e)).split("\n")[0] as string };
+  }
+}

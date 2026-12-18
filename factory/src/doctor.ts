@@ -4,7 +4,7 @@
 // a fake. `bin/doctor.ts` builds the real probe.
 import crypto from "node:crypto";
 
-import { FactoryLockSchema, type Config } from "./schemas.ts";
+import { FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
 import { toRequiredContexts } from "./github.ts";
 
 export type Level = "ok" | "warn" | "fail";
@@ -30,6 +30,7 @@ export interface Probe {
 }
 
 type Raw = Record<string, unknown>;
+type Lock = FactoryLock;
 const ok = (check: string, message: string): Finding => ({ check, level: "ok", message });
 const warn = (check: string, message: string, fix: string): Finding => ({ check, level: "warn", message, fix });
 const fail = (check: string, message: string, fix: string): Finding => ({ check, level: "fail", message, fix });
@@ -46,14 +47,19 @@ function parseJson(text: string | null): unknown {
   }
 }
 
-const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0] as string;
+export const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0] as string;
+
+/** The lock, parsed once for the checks that read it. */
+export function readLock(probe: Probe): Lock | null {
+  const lock = FactoryLockSchema.safeParse(parseJson(probe.read("factory.lock.json")));
+  return lock.success ? lock.data : null;
+}
 
 /** How far the installed pin is behind the template's `main`. */
-export function checkLockBehind(probe: Probe): Finding {
+export function checkLockBehind(probe: Probe, lock: Lock | null = readLock(probe)): Finding {
   const name = "lock-behind";
-  const lock = FactoryLockSchema.safeParse(parseJson(probe.read("factory.lock.json")));
-  if (!lock.success) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
-  const { template, sha } = lock.data;
+  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
+  const { template, sha } = lock;
   try {
     const c = probe.gh(`repos/${template}/compare/${sha}...main`) as Raw;
     const behind = Number(c["ahead_by"]);
@@ -67,12 +73,11 @@ export function checkLockBehind(probe: Probe): Finding {
 }
 
 /** A chain or agent file whose hash no longer matches the lock was edited locally (or is gone). */
-export function checkChainEdited(probe: Probe): Finding {
+export function checkChainEdited(probe: Probe, lock: Lock | null = readLock(probe)): Finding {
   const name = "chain-edited";
-  const lock = FactoryLockSchema.safeParse(parseJson(probe.read("factory.lock.json")));
-  if (!lock.success) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
-  const files: Record<string, string> = { ...lock.data.chain };
-  for (const [f, h] of Object.entries(lock.data.agents ?? {})) files[`factory/agents/${f}`] = h;
+  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
+  const files: Record<string, string> = { ...lock.chain };
+  for (const [f, h] of Object.entries(lock.agents ?? {})) files[`factory/agents/${f}`] = h;
   const edited: string[] = [];
   for (const [rel, hash] of Object.entries(files)) {
     const text = probe.read(rel);
@@ -107,6 +112,13 @@ export function checkCiContract(workflow: string | null): Finding {
     ? ok(name, "ci.yml meets the chain's contract")
     : fail(name, problems.join("; "), "copy the template's .github/workflows/ci.yml, or apply the fix named above to yours");
 }
+
+/**
+ * The checks the chain's `finish-work` waits for. A copy of `REQUIRED_CHECKS` in chain/worktree/checks.mjs,
+ * which cannot be imported here (install copies factory/src, not chain/); factory/test/chain.test.ts fails
+ * if the two differ. Reading the target's script instead would run its code inside a read-only command.
+ */
+export const CHAIN_REQUIRED_CHECKS = ["verify", "conventions"];
 
 const SCRIPTS = { verify: "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull" };
 
@@ -158,8 +170,9 @@ export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Find
 }
 
 /** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash. */
-export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod">, required: string[] | null): Finding[] {
-  const out: Finding[] = [checkLockBehind(probe), checkChainEdited(probe), checkCiContract(probe.read(".github/workflows/ci.yml")), ...checkPackage(probe), checkIgnore(probe)];
+export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod">, required: string[] = CHAIN_REQUIRED_CHECKS): Finding[] {
+  const lock = readLock(probe);
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkCiContract(probe.read(".github/workflows/ci.yml")), ...checkPackage(probe), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding) => {
     if (probe.repo === null) return out.push(warn(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {
@@ -169,16 +182,21 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
     }
   };
   guard("labels", (repo) => checkLabels((probe.gh(`repos/${repo}/labels?per_page=100`) as Raw[]).map((l) => String(l["name"])), config));
-  guard("merge-method", (repo) => checkMergeMethod(probe.gh(`repos/${repo}`) as Raw, config.mergeMethod));
+  let repoBody: Raw | null = null;
+  const repoFacts = (repo: string): Raw => (repoBody ??= probe.gh(`repos/${repo}`) as Raw);
+  guard("merge-method", (repo) => checkMergeMethod(repoFacts(repo), config.mergeMethod));
   guard("required-checks", (repo) => {
-    if (required === null) return warn("required-checks", "scripts/worktree/checks.mjs is missing, so the checks the chain waits for are unknown", "re-run install");
-    const branch = String((probe.gh(`repos/${repo}`) as Raw)["default_branch"]);
+    const branch = String(repoFacts(repo)["default_branch"]);
     return checkRequiredChecks(probe.gh(`repos/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`) as Raw[], required, branch);
   });
   return out;
 }
 
-export const worst = (findings: Finding[]): Level => (findings.some((f) => f.level === "fail") ? "fail" : findings.some((f) => f.level === "warn") ? "warn" : "ok");
+const RANK: Record<Level, number> = { ok: 0, warn: 1, fail: 2 };
+export const worst = (findings: Finding[]): Level => findings.reduce<Level>((w, f) => (RANK[f.level] > RANK[w] ? f.level : w), "ok");
+
+/** What `install` and `doctor` exit with: a fail is 1, a warn is still 0. */
+export const exitCodeOf = (findings: Finding[]): number => (worst(findings) === "fail" ? 1 : 0);
 
 export function formatFindings(findings: Finding[]): string {
   const tag = { ok: "ok  ", warn: "warn", fail: "FAIL" } as const;

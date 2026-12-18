@@ -1,6 +1,7 @@
 // The doctor's checks, each on its own with a fake probe: no network, no real repo.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,9 +9,10 @@ import { describe, it } from "node:test";
 
 import {
   checkChainEdited, checkCiContract, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkRequiredChecks,
-  formatFindings, runDoctor, worst, type Probe,
+  exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
-import { ensureGitignore, ensureLabels } from "../src/setup.ts";
+import { ensureGitignore, ensureLabels, setupTarget } from "../src/setup.ts";
+import { diagnose } from "../src/doctor-run.ts";
 
 const sha = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 const fixture = (n: string) => fs.readFileSync(path.join(import.meta.dirname, "fixtures", n), "utf8");
@@ -127,10 +129,6 @@ describe("runDoctor", () => {
     assert.equal(worst(findings), "fail");
     assert.ok(calls.every((c) => c.startsWith("repos/")));
   });
-  it("an unknown required list is a warn, not a guess", () => {
-    const gh = (p: string) => (p === "repos/o/r" ? { default_branch: "main" } : []);
-    assert.equal(runDoctor(probe({}, gh), config, null).find((f) => f.check === "required-checks")?.level, "warn");
-  });
   it("a gh failure is a warn naming the check, not a crash", () => {
     const findings = runDoctor(probe({}), config, ["verify"]);
     for (const c of ["labels", "merge-method", "required-checks"]) assert.equal(findings.find((f) => f.check === c)?.level, "warn");
@@ -156,5 +154,57 @@ describe("setup is repeatable", () => {
     assert.deepEqual(made, ["b"]);
     assert.deepEqual(ensureLabels(["a", "b"], ["a", "b"], (n) => made.push(n)), []);
     assert.deepEqual(made, ["b"]);
+  });
+});
+
+describe("setupTarget (what install runs after the copy)", () => {
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "doctor-setup-"));
+  const fakeGithub = (have: string[]) => {
+    const created: string[] = [];
+    return { created, github: { labels: () => [...have, ...created], create: (n: string) => { created.push(n); } } };
+  };
+  it("a second run is a no-op for labels and .gitignore", () => {
+    const dir = tmp();
+    const g = fakeGithub(["a"]);
+    const first = setupTarget(dir, ["a", "b", "c"], g.github);
+    assert.deepEqual(first, { gitignoreAdded: ["factory/jobs/"], labelsCreated: ["b", "c"] });
+    const second = setupTarget(dir, ["a", "b", "c"], g.github);
+    assert.deepEqual(second, { gitignoreAdded: [], labelsCreated: [] });
+    assert.deepEqual(g.created, ["b", "c"]);
+    fs.rmSync(dir, { recursive: true });
+  });
+  it("a GitHub failure or no origin is reported, never thrown, and .gitignore is still set up", () => {
+    const dir = tmp();
+    const down = { labels: () => { throw new Error("gh: HTTP 401\nmore"); }, create: () => {} };
+    assert.deepEqual(setupTarget(dir, ["a"], down), { gitignoreAdded: ["factory/jobs/"], labelsCreated: null, labelsError: "gh: HTTP 401" });
+    assert.deepEqual(setupTarget(dir, ["a"], null), { gitignoreAdded: [], labelsCreated: null, labelsError: "no GitHub origin" });
+    fs.rmSync(dir, { recursive: true });
+  });
+});
+
+describe("the exit code (install and doctor)", () => {
+  const f = (level: "ok" | "warn" | "fail") => ({ check: "x", level, message: "m" });
+  it("a fail is 1; a warn or all ok is 0", () => {
+    assert.equal(exitCodeOf([f("ok"), f("fail"), f("warn")]), 1);
+    assert.equal(exitCodeOf([f("ok"), f("warn")]), 0);
+    assert.equal(exitCodeOf([]), 0);
+  });
+});
+
+describe("the doctor writes nothing", () => {
+  const snapshot = (dir: string): string[] =>
+    fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort()
+      .map((f) => `${f}:${fs.readFileSync(f, "utf8")}`);
+  it("the real probe over a real directory leaves every file as it was", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-ro-"));
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    fs.mkdirSync(path.join(dir, "factory"));
+    fs.copyFileSync(path.join(import.meta.dirname, "../config.json"), path.join(dir, "factory/config.json"));
+    fs.writeFileSync(path.join(dir, "package.json"), "{}");
+    const before = snapshot(dir);
+    const findings = diagnose(dir);
+    assert.ok(findings.length >= 8, "every check ran");
+    assert.deepEqual(snapshot(dir), before);
+    fs.rmSync(dir, { recursive: true });
   });
 });

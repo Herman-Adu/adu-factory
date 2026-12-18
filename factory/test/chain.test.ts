@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { chainFiles } from "../src/chain-manifest.mjs";
 import { installChain, repoOfRemote } from "../src/chain.ts";
+import { CHAIN_REQUIRED_CHECKS } from "../src/doctor.ts";
 import { BRANCH, TITLE, TYPES, branchFromIssue, checkConventions } from "../src/conventions.ts";
 
 // The engine is untyped plain JS on purpose; load it without a declaration file.
@@ -316,6 +317,7 @@ describe("the stations and this repo's conventions workflow agree", () => {
     assert.match(wf, /types: \[opened, synchronize, reopened, ready_for_review\]/);
     assert.match(wf, /^    if: github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft$/m);
     assert.deepEqual(REQUIRED_CHECKS, ["verify", "conventions"]);
+    assert.deepEqual(CHAIN_REQUIRED_CHECKS, REQUIRED_CHECKS, "the doctor's copy (factory/src/doctor.ts) must match the chain's");
   });
 
   it("CI keeps a draft run out of the group a ready run cancels in, or a skipped run cancels the real one (#137)", () => {

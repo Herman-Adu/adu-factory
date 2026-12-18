@@ -16,9 +16,9 @@ import path from "node:path";
 
 import { assertRegularPath, installAgents, lstatOrNull } from "../src/agents.ts";
 import { installChain, repoOfRemote } from "../src/chain.ts";
-import { formatFindings, worst } from "../src/doctor.ts";
+import { exitCodeOf, formatFindings, reason } from "../src/doctor.ts";
 import { diagnose, ghGet, realProbe } from "../src/doctor-run.ts";
-import { ensureGitignore, ensureLabels } from "../src/setup.ts";
+import { setupTarget } from "../src/setup.ts";
 import { installClaudeVerdict } from "../src/claude-version.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
 import { configVersionProblem, loadConfig } from "../src/store.ts";
@@ -166,18 +166,14 @@ try {
 }
 // Setup: the only writes after the copy, each safe to repeat. A second install adds nothing here.
 {
-  const added = ensureGitignore(target);
-  console.log(added.length > 0 ? `install: added ${added.join(", ")} to .gitignore` : "install: .gitignore already lists factory/jobs/");
-  try {
-    if (remote === null) throw new Error("no GitHub origin");
-    const config = loadConfig(target);
-    const have = (ghGet(target, `repos/${remote}/labels?per_page=100`) as Array<Record<string, unknown>>).map((l) => String(l["name"]));
-    const made = ensureLabels(have, [config.queueLabel, ...config.waitingLabels], (name) =>
-      execFileSync("gh", ["api", "-X", "POST", `repos/${remote}/labels`, "-f", `name=${name}`], { cwd: target, stdio: ["ignore", "pipe", "pipe"] }));
-    console.log(made.length > 0 ? `install: created the label(s) ${made.join(", ")}` : "install: the queue and waiting labels already exist");
-  } catch (e) {
-    console.warn(`install: warning: labels were not set up (${(e as Error).message.split("\n")[0]}); the doctor below says what is missing`);
-  }
+  const config = loadConfig(target);
+  const setup = setupTarget(target, [config.queueLabel, ...config.waitingLabels], remote === null ? null : {
+    labels: () => (ghGet(target, `repos/${remote}/labels?per_page=100`) as Array<Record<string, unknown>>).map((l) => String(l["name"])),
+    create: (name) => { execFileSync("gh", ["api", "-X", "POST", `repos/${remote}/labels`, "-f", `name=${name}`], { cwd: target, stdio: ["ignore", "pipe", "pipe"] }); },
+  });
+  console.log(setup.gitignoreAdded.length > 0 ? `install: added ${setup.gitignoreAdded.join(", ")} to .gitignore` : "install: .gitignore already lists factory/jobs/");
+  if (setup.labelsCreated === null) console.warn(`install: warning: labels were not set up (${setup.labelsError}); the doctor below says what is missing`);
+  else console.log(setup.labelsCreated.length > 0 ? `install: created the label(s) ${setup.labelsCreated.join(", ")}` : "install: the queue and waiting labels already exist");
 }
 
 console.log("install: next, add `zod` to the target's dependencies and run its Node on the .nvmrc major.");
@@ -186,16 +182,15 @@ console.log("install: then, or the chain will not work: (1) the CI job `verify` 
 
 // The doctor ends the install: a broken install says so, and the files stay (the copy is already atomic).
 console.log("\ninstall: doctor");
-let verdict: ReturnType<typeof worst>;
+let code = 1;
 try {
-  const findings = await diagnose(target, realProbe(target));
+  const findings = diagnose(target, realProbe(target));
   console.log(formatFindings(findings));
-  verdict = worst(findings);
+  code = exitCodeOf(findings);
 } catch (e) {
-  console.error(`install: the doctor could not run: ${(e as Error).message.split("\n")[0]}`);
-  verdict = "fail";
+  console.error(`install: the doctor could not run: ${reason(e)}`);
 }
-if (verdict === "fail") {
+if (code !== 0) {
   console.error("install: the files are installed, but the doctor found a FAIL above. Fix it and run `node factory/bin/doctor.ts` in the target.");
-  process.exitCode = 1;
+  process.exitCode = code;
 }

@@ -3,7 +3,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { repoOfRemote } from "./chain.ts";
 import { runDoctor, type Finding, type Probe } from "./doctor.ts";
@@ -50,15 +49,6 @@ export function realProbe(target: string): Probe {
   };
 }
 
-/** The checks the target's own worktree scripts wait for. Read from the target, so the doctor never disagrees with the chain it checks. */
-async function requiredChecksOf(target: string): Promise<string[] | null> {
-  const file = path.join(target, "scripts/worktree/checks.mjs");
-  if (!fs.existsSync(file)) return null;
-  const mod = (await import(pathToFileURL(file).href)) as { REQUIRED_CHECKS: string[] };
-  return mod.REQUIRED_CHECKS;
-}
-
-export async function diagnose(target: string, probe: Probe = realProbe(target)): Promise<Finding[]> {
-  const config = loadConfig(target);
-  return runDoctor(probe, config, await requiredChecksOf(target));
+export function diagnose(target: string, probe: Probe = realProbe(target)): Finding[] {
+  return runDoctor(probe, loadConfig(target));
 }
