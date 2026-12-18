@@ -168,4 +168,6 @@ Check the job's stage with `show <n>` first, so you pick the case from facts and
 from the wording; a command the spine refuses (wrong stage, no free slot) is
 reported as it says, never worked around. Never add `--by` or any other word of theirs
 to a command line.
-Never edit a file, never close an issue or a PR yourself: `reject` does both.
+Never edit a file, never close an issue or a PR yourself. `reject` closes the PR and
+takes the queue label off the issue; the issue itself stays open for the person to
+close as not planned. Never say the issue is closed.

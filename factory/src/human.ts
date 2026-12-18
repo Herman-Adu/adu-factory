@@ -36,6 +36,8 @@ export function feedback(root: string, issue: number, text: string, by: string, 
 export interface RejectGithub {
   postComment(body: string): void;
   closePr(pr: number): void;
+  /** Takes a label off the issue. A label the issue does not carry is not an error. */
+  removeLabel(label: string): void;
   /** Removes the job's worktree and branches. Returns the problems, never throws. */
   cleanup(issue: number): string[];
 }
@@ -57,9 +59,10 @@ export function rejectJob(root: string, issue: number, reason: string, by: strin
   const attempt = (what: string, f: () => void) => {
     try { f(); } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); }
   };
-  attempt(`could not post the reason on #${issue}`, () => github.postComment(`Rejected by ${by}.\n\n${why}`));
+  attempt(`could not post the reason on #${issue}`, () => github.postComment(`Rejected by ${by}.\n\n${why}\n\nThis issue is left open: close it as not planned if it should not come back.`));
   const pr = job.pr;
   if (pr !== null) attempt(`could not close PR #${pr}`, () => github.closePr(pr));
+  for (const label of [config.queueLabel, ...config.waitingLabels]) attempt(`could not remove the ${label} label from #${issue}`, () => github.removeLabel(label));
   problems.push(...github.cleanup(issue));
   return { job, problems };
 }

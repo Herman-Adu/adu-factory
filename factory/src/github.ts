@@ -112,6 +112,16 @@ export function closePr(repo: string, pr: number, cwd?: string): void {
   api(["-X", "PATCH", `repos/${repo}/pulls/${pr}`, "-f", "state=closed"], cwd);
 }
 
+/** Takes a label off an issue. A label the issue does not carry (404) is already the wanted state. */
+export function removeLabel(repo: string, n: number, label: string, cwd?: string): void {
+  try {
+    api(["-X", "DELETE", `repos/${repo}/issues/${n}/labels/${encodeURIComponent(label)}`], cwd);
+  } catch (e) {
+    const text = `${e instanceof Error ? e.message : ""} ${String((e as { stderr?: unknown }).stderr ?? "")}`;
+    if (!/404|Label does not exist/i.test(text)) throw e;
+  }
+}
+
 /** Create-only: there is no edit and no delete here, so a posted comment is never rewritten. */
 export function postComment(repo: string, n: number, body: string, cwd?: string): void {
   api(["-X", "POST", `repos/${repo}/issues/${n}/comments`, "-f", `body=${body}`], cwd);
