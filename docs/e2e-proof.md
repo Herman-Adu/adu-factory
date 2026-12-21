@@ -100,10 +100,10 @@ them is a separate change in `Herman-Adu/factory-fixture`.
   a plain push; force push, hard reset and any other merge stay denied). **Re-proved live (2026-12-17, #68):** merge commit `f5859fa` with two parents, a plain push, no force push.
 - **S10 and S3 cannot be forced by a ticket** (three attempts, $1.59: #29, #86, #91). The builder is told the protected paths and returns ESCALATE (recorded as BLOCKED) in round 1, as #42 did, which is S6a again; a ticket that needs a protected path is refused by intake before build (#91), which v2 does not do; a careful builder and two reviewers do not produce a reviewer CHANGES (#29, #86). The scenario rows say "not provoked"; do not call a run that lands there a pass.
 
-## After the proof: making the fixture private
+## After the proof: the fixture stays public
 
 **Decision (2026-12-21): the fixture stays public.** Going private gains the proof nothing and starts drawing on
-included Actions usage. Neither earlier concern (rulesets, Actions minutes) blocks a later flip:
+included Actions usage. On what was read, neither earlier concern (rulesets, Actions minutes) stands in the way of a later flip:
 
 - Rulesets (`main-protection`: required `verify` and `conventions`, squash only) are documented as available
   on a private repo on this plan: GitHub's docs source says rulesets are available "in public and private repositories with"
@@ -189,14 +189,14 @@ These totals are the proof's own: the merge-path re-proof of job #94 came after 
 - template sha / autoMerge: `ac078a4`, `false` (fixture#88, PR #89, `e76beda`)
 - tickets and jobs: fixture #78, job #78, PR #90, merge `b9bfa26`
 - result: PASS
-- stages reached, rounds, verdicts: queued 16:00:22 to approve 16:03:41, one round; intake PROCEED (medium), builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE, approver APPROVE. The job stopped at `approve`; the queue line read `merge PR #90, then run job reconcile 78`. A person merged PR #90 (16:06:54Z); the operator typed `reconcile 78 (PR #90 is merged)` and GitHub closed #78 at the merge (16:06:56Z, by `b9bfa26`), and `job reconcile 78` then moved the job to `merged`. Worktree and branches gone, fixture `main` at `b9bfa26`
+- stages reached, rounds, verdicts: queued 16:00:22 to approve 16:03:41, one round; intake PROCEED (medium), builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE, approver APPROVE. The job stopped at `approve`; the queue line read `merge PR #90, then run job reconcile 78`. A person merged PR #90 (16:06:54Z); GitHub closed #78 at the merge (16:06:56Z, by `b9bfa26`). The operator then typed `reconcile 78 (PR #90 is merged)` and `job reconcile 78` moved the job to `merged`. Worktree and branches gone, fixture `main` at `b9bfa26`
 - cost: $0.52 (job.json: $0.0261 + $0.2206 + $0.0890 + $0.1099 + $0.0718)
 - wall time: about 3 min 20 s to approve; `merged` is stamped 16:07:49
 - hand-edits or hand-typed job commands: none; the merge is the designed manual step. The typed `reconcile 78 (PR #90 is merged)` line is not a documented form: after the merge, type `/factory run`. The queue then says `PR #n is merged: reconcile` (`planQueue` plans it from the job, because `Closes #n` has already closed the issue) and the skill runs `job reconcile` (`SKILL.md`, "Next step, by stage"). GitHub closes the issue at the merge, so `, #n closed` in the output means the factory's own close call succeeded on an already closed issue
 - findings: #144 (`merged` stamped with reconcile's own time, not GitHub's `merged_at`), #145 (closed #78 keeps `ready-for-factory`)
 - source: #99 comment of 2026-12-21 16:10
 
-### S2 re-run: merge-path re-proof of #144, #145 and #154 (2026-12-21)
+### S2 re-run: merge-path re-proof of #144 and #145; #154 not shown (2026-12-21)
 - template sha / autoMerge: `467e4d2`, `false` (the fixture's `factory.lock.json` and `factory/config.json`)
 - tickets and jobs: fixture #94, job #94, PR #95, merge `6bab641`
 - result: PASS. #144 and #145 **proved live on the `job reconcile` path**; #154 **not shown live**
