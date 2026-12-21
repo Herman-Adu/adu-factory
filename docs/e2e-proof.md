@@ -330,7 +330,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-21).
 - **#144 (fixed, `a510208`, PR #152).** `merged` was stamped with the merge start (or reconcile's own run time), not GitHub's `merged_at`: #83, #76, #77, #86 on the merge path, #78 on the reconcile path. It now takes the host's `merged_at`. Re-proved live on the `job reconcile` path (#94); the `job merge` path is unit-tested only. The other runs above record what happened before the fix.
 - **#145 (fixed, `e32fc38`, PR #153).** A merged job's issue kept `ready-for-factory` (reproduced on #83, #76, #77, #86 and #78). `runMerge` and `reconcileJob` now remove it. Re-proved live on the `job reconcile` path (#94); the `job merge` path is unit-tested only.
 - **#154 (fixed, `467e4d2`, PR #155; unit-tested, output not read live).** `job merge` printed `, #n closed` when the close had failed.
-- **#156 (open).** `runIntake` stamps the intake verdict and the stage move with the time before the agent ran.
+- **#156 (fixed; unit-tested, not shown live).** `runIntake` stamped the intake verdict and the stage move with the time before the agent ran. It now reads a required `clock` after the agent returns, so a comment posted while intake ran no longer counts as a reply.
 - **#157 (open).** Merge-path cleanup from the same reviews, including the job read-back missing from the already-merged failing-close test of #154.
 - **#146 (open).** `reviewer-ui` and `reviewer-ux` read the diff only, not the running page.
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
@@ -340,6 +340,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-21).
 - **#114 (closed).** Recording S1; superseded by this document.
 - **#119, #120, #121, #122 with #115, #123, #134, #140 (fixed).** The merge race (not shown by a lock log), reconcile at any stage, a BLOCKED build's PR, cleanup on finish, the builder's `git fetch` and `git merge`, the reject label, the installer's doctor.
 - **Gap: `job merge` has not run live since #144, #145 and #154** (the re-proof used `autoMerge: false`). The path itself ran live before them (S1, S8, #76 and #77).
+- **Gap: the #156 intake stamp is not shown live**; it is unit-tested (`intake-run.test.ts`).
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
 - **Gap: closing a PR on reject** is unit-tested only.
