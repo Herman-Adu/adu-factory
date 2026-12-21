@@ -73,18 +73,18 @@ export function runIntake(
     const gate = launchAgent({ readVersion: deps.readVersion, spawn: () => { stdout = deps.runClaude(args, intakePrompt(inputFile)); return { exitCode: 0 }; } });
     if (!gate.launched) return { ok: false, reason: gate.message };
     // `now` is from before the agent ran and may be minutes old: it dates the lock, nothing else.
-    const returned = deps.clock();
+    const returnedAt = deps.clock();
 
     const run = stdout === null ? { unreadable: "claude did not run to completion (spawn failure or timeout)" } : lastResult(stdout);
     // Verdict and stage are one write, and only for the round the agent was launched against.
-    const r = recordIntake(root, n, run, config, returned, {
+    const r = recordIntake(root, n, run, config, returnedAt, {
       expect: launched,
-      move: (recorded, decision) => transition(recorded, NEXT[decision.verdict] ?? "intake", config, "intake", returned),
+      move: (recorded, decision) => transition(recorded, NEXT[decision.verdict] ?? "intake", config, "intake", returnedAt),
     });
     if (!r.recorded) return { ok: false, reason: r.reason };
 
     // The verdict and stage are on the job; now post. A failed post cannot lose either.
-    const c = postIntakeComment(root, n, r.verdictIndex, r.decision, r.result, deps.postComment, returned);
+    const c = postIntakeComment(root, n, r.verdictIndex, r.decision, r.result, deps.postComment, returnedAt);
     return { ok: true, decision: r.decision, result: r.result, stage: r.job.stage, commented: c.posted, why: c.posted ? null : c.why };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
