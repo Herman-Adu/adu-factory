@@ -102,12 +102,18 @@ them is a separate change in `Herman-Adu/factory-fixture`.
 
 ## After the proof: making the fixture private
 
-The fixture is public today. **Decision (2026-12-21): not made private in #147; the flip waits for the two checks below, which are only partly done.** Verify, do not assume:
+**Decision (2026-12-21): the fixture stays public.** Going private gains the proof nothing and starts drawing on
+included Actions usage. Neither earlier doubt blocks a later flip:
 
-- [ ] Rulesets (`main-protection`: required `verify` and `conventions`, squash only) are, to my knowledge, available on private repos only on a paid plan. Checked: `gh api user` reports the owner's plan as `pro`, and the ruleset `main-protection` is `active` on the fixture. Not checked against GitHub's plan table; confirm that a Pro account keeps rulesets on a private repo, or the protection that the merge path depends on may stop applying.
-- [ ] Actions minutes: public repos run standard hosted runners free; private repos draw on the plan's included minutes. Not checked (no billing figure was read). Going private saves nothing and can only start using them. Confirm against GitHub's billing page for the account.
-
-Until both are ticked, the fixture stays public.
+- Rulesets (`main-protection`: required `verify` and `conventions`, squash only) work on a private repo on
+  this account: GitHub's docs source says rulesets are available "in public and private repositories with"
+  Pro, Team and Enterprise Cloud
+  ([`repo-rules.md`](https://github.com/github/docs/blob/main/data/reusables/gated-features/repo-rules.md)),
+  and the owner's plan is `pro`. Not probed on a private repo.
+- Actions usage: Pro includes [$18 a month](https://docs.github.com/en/billing/concepts/product-billing/github-actions),
+  about 3,000 Linux minutes at $0.006, and standard runners on public repos are free. The billing API on
+  2026-12-21 showed 2,595 Linux minutes for December across five repos, of which only 1,553 ($9.32) were on
+  private repos; the fixture's own were 134. It would have fitted.
 
 ## Scenarios
 
@@ -156,16 +162,17 @@ template sha. Then, for each defect: fix it in adu-factory in this PR, or file a
 ## Runs
 
 Every figure below is read from a #99 comment (`Herman-Adu/adu-factory#99`, one per run) or from a fixture
-`factory/jobs/issue-<n>/job.json`; none is from memory. "Cost" is the sum of the `costUsd` in the job's
+`factory/jobs/issue-<n>/job.json` (the merge-path re-proof also reads its PR and issue timeline on GitHub); none is from memory. "Cost" is the sum of the `costUsd` in the job's
 `verdicts`: API-equivalent, agents only, not a bill. Wall time is `queued` to the last stage in `history`, so
 it includes any wait for a person. Template shas for the 2026-12-17 runs (S5, S6a, S6b, S9, S11a, S11b) have
 no #99 comment of their own: they come from the fixture's `factory.lock.json` history (the re-install merged
 before the run), which is why they are worded "by the lock history". All runs: the operator typed `/factory ...`
-only, except where a row says a person merged or reconciled by hand (S2, S4 first run, S8 first run, the #72
-attempt), which is recorded in that row.
+only, except where a row says a person merged or reconciled by hand (S2 and its re-run, S4 first run, S8 first
+run, the #72 attempt), which is recorded in that row.
 
 Totals: 23 jobs in the fixture, 17 merged and 6 rejected, $12.41 by `job summary` (equal to the sum of the
 verdict costs in the 23 `job.json` files); $12.54 with #91's $0.13, which cleanup removed from the folder.
+These totals are the proof's own: the merge-path re-proof of job #94 came after it and is not in them.
 
 ### S1 happy path (2026-12-16)
 - template sha / autoMerge: `5e7076e`, `autoMerge: true` (fixture `819c821` to `b7b1566`; queue label was still `ready-for-agent`, #117)
@@ -182,12 +189,26 @@ verdict costs in the 23 `job.json` files); $12.54 with #91's $0.13, which cleanu
 - template sha / autoMerge: `ac078a4`, `false` (fixture#88, PR #89, `e76beda`)
 - tickets and jobs: fixture #78, job #78, PR #90, merge `b9bfa26`
 - result: PASS
-- stages reached, rounds, verdicts: queued 16:00:22 to approve 16:03:41, one round; intake PROCEED (medium), builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE, approver APPROVE. The job stopped at `approve`; the queue line read `merge PR #90, then run job reconcile 78`. A person merged PR #90 (16:06:54Z); `job reconcile 78` moved it to `merged` and closed #78 (16:06:56Z). Worktree and branches gone, fixture `main` at `b9bfa26`
+- stages reached, rounds, verdicts: queued 16:00:22 to approve 16:03:41, one round; intake PROCEED (medium), builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE, approver APPROVE. The job stopped at `approve`; the queue line read `merge PR #90, then run job reconcile 78`. A person merged PR #90 (16:06:54Z); the operator typed `reconcile 78 (PR #90 is merged)` and `job reconcile 78` moved it to `merged` and closed #78 (16:06:56Z). Worktree and branches gone, fixture `main` at `b9bfa26`
 - cost: $0.52 (job.json: $0.0261 + $0.2206 + $0.0890 + $0.1099 + $0.0718)
 - wall time: about 3 min 20 s to approve; `merged` is stamped 16:07:49
-- hand-edits or hand-typed job commands: none; the merge and the `reconcile 78 (PR #90 is merged)` line are the designed manual steps
+- hand-edits or hand-typed job commands: none; the merge is the designed manual step. The typed `reconcile 78 (PR #90 is merged)` line is not a documented form: after the merge, type `/factory run`. The queue then says `PR #n is merged: reconcile` (`planQueue` plans it from the job, because `Closes #n` has already closed the issue) and the skill runs `job reconcile` (`SKILL.md`, "Next step, by stage"). GitHub closes the issue at the merge, so `, #n closed` in the output means the factory's own close call succeeded on an already closed issue
 - findings: #144 (`merged` stamped with reconcile's own time, not GitHub's `merged_at`), #145 (closed #78 keeps `ready-for-factory`)
 - source: #99 comment of 2026-12-21 16:10
+
+### S2 re-run: merge-path re-proof of #144, #145 and #154 (2026-12-21)
+- template sha / autoMerge: `467e4d2`, `false` (the fixture's `factory.lock.json` and `factory/config.json`)
+- tickets and jobs: fixture #94, job #94, PR #95, merge `6bab641`
+- result: PASS. #144 and #145 **proved live on the `job reconcile` path**; #154 **not shown live**
+- stages reached, rounds, verdicts: queued 20:31:52, intake, build, gate, review, approve; the approver's `APPROVE` at 20:35:32, one round, risk medium. intake and builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE. A person merged PR #95 (`gh pr merge 95 --squash`, 20:43:37Z), then `/factory run` planned `reconcile` from the job, although `Closes #94` had already closed the issue (#120 again)
+- #144: `merged` and `finishedAt` are 20:43:37.000Z, equal to GitHub's `merged_at` (on S2's #78 the stamp was 55 s late)
+- #145: `ready-for-factory` is gone from #94; the issue timeline shows it removed at 20:49:03Z, after the merge, so it was there until `reconcile`
+- #154: it changes only the line `job merge` prints (`mergeLine`), and with `autoMerge: false` this run never calls `job merge`, so it could not show it. `job reconcile`'s own `, #94 closed` line is older (#145) and was not read either: the skill ran the command in the background and reported from `job report`
+- not shown: the `job merge` side of #144, #145 and #154 (`runMerge`) has not run since those fixes; unit tests only
+- cost: $0.72 (job.json: $0.0534 + $0.2775 + $0.1115 + $0.1854 + $0.0941)
+- wall time: about 3 min 40 s to approve; `merged` 20:43:37
+- hand-edits or hand-typed job commands: none; the merge is the designed manual step
+- source: `job.json` of #94; GitHub PR #95 and the timeline of fixture issue #94
 
 ### S3 reviewer CHANGES to round 2: NOT PROVOKED (two attempts)
 - template sha / autoMerge: `d059eb2` (#29), `ac078a4` (#86); `true`
@@ -306,15 +327,19 @@ One line each. Open means the issue is open at the time of writing (2026-12-21).
 
 - **#137 (fixed, `118221a`).** A sync push on a draft PR cancelled the real `ready_for_review` run, so the merge was refused on correct code. `ci.yml` keeps draft state in the group name and `waitForChecks` re-runs a `cancelled` required check once. CI layer proved live on #77; the re-run layer is unit-tested only. `ci.yml` itself is not in `chain-manifest.mjs`, so the installer does not ship it.
 - **#139 (fixed).** The skill stated verdicts it had not read; `job report` prints only recorded lines. Proved live on #83, #78, #86 and #91.
-- **#144 (fixed, `a510208`, PR #152).** `merged` was stamped with the merge start (or reconcile's own run time), not GitHub's `merged_at`: #83, #76, #77, #86 on the merge path, #78 on the reconcile path. It now takes the host's `merged_at`; the runs above record what happened before the fix.
-- **#145 (fixed in code, not yet re-proved live).** A merged job's issue kept `ready-for-factory` (reproduced on #83, #76, #77, #86 and #78). `runMerge` and `reconcileJob` now remove it; one fixture run on a re-installed template must show the label gone after `merged`, then record it here.
+- **#144 (fixed, `a510208`, PR #152).** `merged` was stamped with the merge start (or reconcile's own run time), not GitHub's `merged_at`: #83, #76, #77, #86 on the merge path, #78 on the reconcile path. It now takes the host's `merged_at`. Re-proved live on the `job reconcile` path (#94); the `job merge` path is unit-tested only. The other runs above record what happened before the fix.
+- **#145 (fixed, `e32fc38`, PR #153).** A merged job's issue kept `ready-for-factory` (reproduced on #83, #76, #77, #86 and #78). `runMerge` and `reconcileJob` now remove it. Re-proved live on the `job reconcile` path (#94); the `job merge` path is unit-tested only.
+- **#154 (fixed, `467e4d2`, PR #155; unit-tested, output not read live).** `job merge` printed `, #n closed` when the close had failed.
+- **#156 (open).** `runIntake` stamps the intake verdict and the stage move with the time before the agent ran.
+- **#157 (open).** Merge-path cleanup from the same reviews, including the job read-back missing from the already-merged failing-close test of #154.
 - **#146 (open).** `reviewer-ui` and `reviewer-ux` read the diff only, not the running page.
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
 - **#135 (open).** The job does not record the worktree and branch, so cleanup works from guesses (the leftovers of #33, #34 and #72).
 - **#136 (open).** The leftovers of #125's dashboard parity work.
 - **#116 (open).** Intake's surface-mismatch question should name both surfaces (#27).
-- **#114 (open; close it when this PR merges).** Recording S1; superseded by this document.
+- **#114 (closed).** Recording S1; superseded by this document.
 - **#119, #120, #121, #122 with #115, #123, #134, #140 (fixed).** The merge race (not shown by a lock log), reconcile at any stage, a BLOCKED build's PR, cleanup on finish, the builder's `git fetch` and `git merge`, the reject label, the installer's doctor.
+- **Gap: `job merge` has not run live since #144, #145 and #154** (the re-proof used `autoMerge: false`). The path itself ran live before them (S1, S8, #76 and #77).
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
 - **Gap: closing a PR on reject** is unit-tested only.
