@@ -52,6 +52,8 @@ const gateFailed = (g: GateResult | null, job: Job) => g !== null && !g.passed &
 export interface Facts {
   /** The job's PR is merged on the git host (a human merged it: auto-merge is off). */
   prMerged?: boolean;
+  /** When the host merged the PR (ISO 8601). The `merged` entry and `finishedAt` take it instead of the caller's clock. */
+  mergedAt?: string;
   /** What the builder left behind: its report, the pushed branch, the draft PR, the tree. Needed for build -> gate. */
   build?: BuildFacts;
   /** Why a person ended the job. Required for needs-info/needs-human -> rejected; kept in the history entry. */
@@ -159,7 +161,8 @@ export function transition(job: Job, to: Stage, config: Config, by: string, now:
   const why = refusal(job, to, config, facts);
   if (why !== null) throw new IllegalMove(job.stage, to, why);
 
-  const at = now.toISOString();
+  // The host knows when the PR merged; our clock only knows when we looked.
+  const at = to === "merged" && facts.mergedAt !== undefined ? facts.mergedAt : now.toISOString();
   const backToBuild = to === "build" && job.stage !== "intake";
   const done = to === "merged" || to === "rejected";
   return {

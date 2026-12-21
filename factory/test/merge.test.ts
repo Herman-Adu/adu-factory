@@ -31,14 +31,14 @@ function setup(over: Partial<Job> = {}, approver: "APPROVE" | "ESCALATE" | null 
 }
 
 /** Stub git and GitHub: every call is logged in order, and each can be made to fail. */
-function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean } = {}) {
+function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean; mergedAt?: string } = {}) {
   const log: string[] = [];
   const deps: MergeDeps = {
     worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
     sync: () => { log.push("sync"); return { ok: true, head: "abc123" }; },
     gate: (_wt, round) => { log.push("gate"); return gateResult({ round }); },
     push: (_wt, branch) => { log.push(`push ${branch}`); },
-    isPrMerged: () => state.merged === true,
+    prMergedAt: () => (state.merged === true ? state.mergedAt ?? now.toISOString() : null),
     markReady: (pr) => { log.push(`ready ${pr}`); },
     awaitChecks: (_base, sha) => { log.push(`checks ${sha}`); return { ok: true }; },
     mergePr: (pr, method, sha) => { log.push(`merge ${pr} ${method} ${sha}`); state.merged = true; },
@@ -79,6 +79,33 @@ describe("runMerge: the path", () => {
   });
 });
 
+describe("runMerge: the merged stamp is when it merged (#144)", () => {
+  it("stamps each step with the clock then, and merged with the host's merged_at, equal to finishedAt", () => {
+    const root = setup();
+    let t = now.getTime();
+    const tick = () => new Date((t += 20_000));
+    const hostTime = "2026-12-16T00:01:05.000Z";
+    const s = stub({ clock: tick, awaitChecks: () => { t += 60_000; return { ok: true }; } }, { mergedAt: hostTime });
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.ok(r.ok && r.outcome === "merged", JSON.stringify(r));
+    const job = readJob(root, "issue-7");
+    const at = (stage: string) => job.history.filter((h) => h.stage === stage).at(-1)?.at as string;
+    assert.ok(Date.parse(at("merging")) > now.getTime(), "merging is stamped by the clock, not the start");
+    assert.equal(at("merged"), hostTime);
+    assert.ok(Date.parse(at("merged")) > Date.parse(at("merging")));
+    assert.equal(job.timings.finishedAt, at("merged"));
+  });
+
+  it("an already merged PR is stamped with the host's time too", () => {
+    const root = setup();
+    const hostTime = "2026-12-15T23:00:00.000Z";
+    runMerge(root, 7, on, stub({}, { merged: true, mergedAt: hostTime }).deps, now);
+    const job = readJob(root, "issue-7");
+    assert.equal(job.history.at(-1)?.at, hostTime);
+    assert.equal(job.timings.finishedAt, hostTime);
+  });
+});
+
 describe("runMerge: one merge at a time per repository (#119)", () => {
   const repoLock = (root: string) => path.join(root, "factory/jobs/merge.lock");
 
@@ -96,7 +123,7 @@ describe("runMerge: one merge at a time per repository (#119)", () => {
         s.log.push(`merge ${pr} ${sha}`);
         state.merged = true;
       },
-      isPrMerged: () => state.merged,
+      prMergedAt: () => (state.merged ? now.toISOString() : null),
     });
     const r = runMerge(root, 7, on, s.deps, now);
     assert.ok(r.ok && r.outcome === "merged", JSON.stringify(r));
