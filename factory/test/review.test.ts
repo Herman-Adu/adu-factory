@@ -226,6 +226,15 @@ describe("runReviews", () => {
     assert.ok(!fs.existsSync(path.join(jobDir, "review.lock")), "the lock is released");
   });
 
+  it("stamps the verdicts and the move with the clock after the reviewers ran, not the start time (#144)", async () => {
+    const { root } = setup();
+    const at = new Date(now.getTime() + 600_000);
+    await runReviews(root, 7, config, { ...stub(both(approve)).deps, clock: () => at }, now);
+    const job = readJob(root, "issue-7");
+    assert.ok(job.verdicts.every((v) => v.at === at.toISOString()));
+    assert.equal(job.history.at(-1)?.at, at.toISOString());
+  });
+
   it("runs the reviewers on the model their risk picks, in the worktree, and puts no ticket in the prompt", async () => {
     const { root } = setup({}, "low");
     const s = stub(both(approve));

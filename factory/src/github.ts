@@ -99,9 +99,13 @@ export function findOpenPr(repo: string, branch: string, cwd?: string): { number
   return pr ? { number: Number(pr["number"]), draft: pr["draft"] === true, body: String(pr["body"] ?? "") } : null;
 }
 
-export function isPrMerged(repo: string, pr: number, cwd?: string): boolean {
-  return (api([`repos/${repo}/pulls/${pr}`], cwd) as Raw)["merged"] === true;
+/** When the host merged the PR (its `merged_at`, ISO 8601), or null while it is not merged. The host is the one witness of the time. */
+export function prMergedAt(repo: string, pr: number, cwd?: string): string | null {
+  const p = api([`repos/${repo}/pulls/${pr}`], cwd) as Raw;
+  return p["merged"] === true && typeof p["merged_at"] === "string" ? new Date(p["merged_at"]).toISOString() : null;
 }
+
+export const isPrMerged = (repo: string, pr: number, cwd?: string): boolean => prMergedAt(repo, pr, cwd) !== null;
 
 export function closeIssue(repo: string, n: number, cwd?: string): void {
   api(["-X", "PATCH", `repos/${repo}/issues/${n}`, "-f", "state=closed", "-f", "state_reason=completed"], cwd);

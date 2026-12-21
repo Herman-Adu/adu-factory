@@ -127,6 +127,16 @@ describe("the happy path, with auto-merge off", () => {
     assert.equal(j.stage, "merged");
     assert.notEqual(j.timings.finishedAt, null);
   });
+
+  it("stamps merged and finishedAt with the host's merged_at, not the caller's clock (#144)", () => {
+    let j = go(gate(go(atBuild(), "gate")), "review");
+    j = go(approveAll(j), "approve");
+    j = go(recordVerdict(j, "approver", "ESCALATE", t0), "needs-human");
+    const hostTime = "2026-01-01T00:00:00.000Z";
+    j = transition(j, "merged", config, "reconcile", t0, { prMerged: true, mergedAt: hostTime });
+    assert.equal(j.history.at(-1)?.at, hostTime);
+    assert.equal(j.timings.finishedAt, hostTime);
+  });
 });
 
 describe("rounds", () => {

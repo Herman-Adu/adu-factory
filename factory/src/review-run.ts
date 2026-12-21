@@ -29,6 +29,8 @@ export interface ReviewRunDeps {
   diff: (worktree: string, base: string) => string;
   /** Runs `claude` in `cwd` with the prompt on stdin; its stdout, or null when it could not run or timed out. */
   runClaude: (args: string[], prompt: string, cwd: string) => Promise<string | null>;
+  /** The time now, read after the agent returns: the run takes minutes, so the start time would stamp the verdict too early. Defaults to `now`. */
+  clock?: () => Date;
 }
 
 export interface ReviewOutcome {
@@ -114,6 +116,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
       return { ok: false, reason: "the job changed while the reviewers ran; these results are for an older state and were not recorded" };
     }
 
+    const at = deps.clock ? deps.clock() : now;
     const reviews: ReviewOutcome[] = [];
     const failed: { agent: string; reason: string }[] = [];
     for (const { name, run } of runs) {
@@ -123,7 +126,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
       const { verdict, override } = decideReview(accepted.review);
       const cost = (run as Record<string, unknown>)["total_cost_usd"];
       const costUsd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
-      job = recordVerdict(job, name, verdict, now, undefined, costUsd);
+      job = recordVerdict(job, name, verdict, at, undefined, costUsd);
       job = { ...job, verdicts: job.verdicts.map((v, i, all) => (i === all.length - 1 ? { ...v, raw: rawFile } : v)) };
       fs.writeFileSync(path.join(jobDir, reviewFile(job.round, name)), renderReview(name, accepted.review, verdict, override));
       reviews.push({ agent: name, verdict, costUsd: costUsd ?? null });
@@ -131,7 +134,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
 
     // The existing rules decide, and only once every routed reviewer has spoken.
     const to = nextAfterReview(job, config);
-    if (to !== null) job = transition(job, to, config, "review-run", now);
+    if (to !== null) job = transition(job, to, config, "review-run", at);
     writeJob(root, job);
     return { ok: true, reviews, failed, stage: job.stage };
   } finally {
