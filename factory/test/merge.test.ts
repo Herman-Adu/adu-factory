@@ -144,7 +144,7 @@ describe("reconcileJob: a person merged the PR", () => {
     const root = setup({ stage: "needs-human" });
     const r = recon();
     const out = reconcileJob(root, 7, off, r.deps, now);
-    assert.deepEqual(out.problems, []);
+    assert.deepEqual(out, { closed: true, problems: [] });
     assert.deepEqual(r.log, ["asked 12", "close 7", "unlabel 7 ready-for-factory", "cleanup 7"]);
     const job = readJob(root, "issue-7");
     assert.equal(job.stage, "merged");
@@ -157,8 +157,24 @@ describe("reconcileJob: a person merged the PR", () => {
     const r = recon({ removeLabel: () => { throw new Error("offline"); } });
     const out = reconcileJob(root, 7, off, r.deps, now);
     assert.deepEqual(out.problems, ["could not remove the ready-for-factory label from #7: offline"]);
+    assert.equal(out.closed, true, "the issue did close");
     assert.equal(readJob(root, "issue-7").stage, "merged");
     assert.ok(r.log.includes("cleanup 7"));
+  });
+
+  it("a failing close is a problem, not closed, and the label and cleanup still run", () => {
+    const root = setup({ stage: "needs-human" });
+    const r = recon({ closeIssue: () => { throw new Error("offline"); } });
+    const out = reconcileJob(root, 7, off, r.deps, now);
+    assert.deepEqual(out, { closed: false, problems: ["could not close #7: offline"] });
+    assert.equal(readJob(root, "issue-7").stage, "merged");
+    assert.deepEqual(r.log, ["asked 12", "unlabel 7 ready-for-factory", "cleanup 7"]);
+  });
+
+  it("a cleanup problem alone still reports the issue closed", () => {
+    const root = setup({ stage: "needs-human" });
+    const out = reconcileJob(root, 7, off, recon({ cleanup: () => ["worktree has uncommitted files"] }).deps, now);
+    assert.deepEqual(out, { closed: true, problems: ["worktree has uncommitted files"] });
   });
 
   it("a retry on a job already merged does not ask the host again, and still closes and unlabels", () => {
