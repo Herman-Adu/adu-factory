@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { postRecordedIntake, runIntake, type IntakeRunDeps } from "../src/intake-run.ts";
+import { hasReply } from "../src/queue.ts";
 import type { IssueFacts } from "../src/intake.ts";
 import { ConfigSchema } from "../src/schemas.ts";
 import { reopen, transition } from "../src/stages.ts";
@@ -13,6 +14,7 @@ import { createJob, newJob, readJob, writeJob } from "../src/store.ts";
 const factoryDir = path.resolve(import.meta.dirname, "..");
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
 const now = new Date("2026-12-04T00:00:00Z");
+const afterAgent = new Date("2026-12-04T00:04:00Z");
 const surface = config.surfaces[0] as string;
 const issue: IssueFacts = { number: 7, state: "open", isPullRequest: false, labels: [`surface:${surface}`], body: "do a thing", parentIssueUrl: null, comments: [] };
 
@@ -28,7 +30,7 @@ const answer = (over: Record<string, unknown> = {}) => ({ verdict: "PROCEED", ri
 
 function deps(stdout: string | null, posts: string[] = [], version: string | null = "2.1.400 (Claude Code)"): IntakeRunDeps & { calls: string[][] } {
   const calls: string[][] = [];
-  return { calls, readVersion: () => version, runClaude: (a) => { calls.push(a); return stdout; }, postComment: (b) => { posts.push(b); } };
+  return { calls, readVersion: () => version, runClaude: (a) => { calls.push(a); return stdout; }, postComment: (b) => { posts.push(b); }, clock: () => afterAgent };
 }
 
 describe("runIntake", () => {
@@ -142,6 +144,31 @@ describe("runIntake", () => {
     const job = readJob(root, "issue-7");
     assert.equal(job.stage, "rejected");
     assert.equal(job.verdicts.length, 1);
+  });
+  it("stamps the verdict, the move and the comment marker with the time after the agent returned", () => {
+    const root = setup();
+    let time = now;
+    const d = deps(out(answer({ verdict: "REJECT", reason: "Out of scope." })));
+    const run = d.runClaude;
+    d.runClaude = (a, p) => { time = afterAgent; return run(a, p); };
+    d.clock = () => time;
+    assert.ok(runIntake(root, issue, null, config, d, now).ok);
+    const job = readJob(root, "issue-7");
+    const after = afterAgent.toISOString();
+    assert.equal(job.verdicts.at(-1)?.at, after);
+    assert.equal(job.history.at(-1)?.at, after);
+    assert.equal(job.timings.updatedAt, after);
+    assert.equal(job.timings.finishedAt, after);
+    const marker = JSON.parse(fs.readFileSync(path.join(root, "factory/jobs/issue-7/intake-comment-1.json"), "utf8"));
+    assert.equal(marker.claimedAt, after);
+  });
+  it("a comment made while intake ran is not a reply; one after the verdict time is", () => {
+    const root = setup();
+    runIntake(root, issue, null, config, deps(out(answer({ verdict: "NEEDS-INFO", questions: ["Which page?"] }))), now);
+    const job = readJob(root, "issue-7");
+    const comment = (createdAt: string) => ({ author: "owner", association: "OWNER", userType: "User", createdAt, body: "the home page" });
+    assert.equal(hasReply(job, [comment("2026-12-04T00:02:00Z")]), false);
+    assert.equal(hasReply(job, [comment("2026-12-04T00:05:00Z")]), true);
   });
   it("a failed post can be retried post-only on a rejected job, without the agent or a stage change", () => {
     const root = setup();

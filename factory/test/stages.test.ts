@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { BuildFacts } from "../src/build.ts";
-import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
+import { ConfigSchema, JobSchema, type GateResult, type Job } from "../src/schemas.ts";
 import { IllegalMove, isTerminal, recordGate, recordVerdict, refusal, reopen, transition, verdictOf } from "../src/stages.ts";
 import { newJob } from "../src/store.ts";
 import { route } from "../src/route.ts";
@@ -136,6 +136,17 @@ describe("the happy path, with auto-merge off", () => {
     j = transition(j, "merged", config, "reconcile", t0, { prMerged: true, mergedAt: hostTime });
     assert.equal(j.history.at(-1)?.at, hostTime);
     assert.equal(j.timings.finishedAt, hostTime);
+  });
+
+  it("orders history by position, not time: a host merged_at before the entry ahead of it stays last", () => {
+    let j = go(gate(go(atBuild(), "gate")), "review");
+    j = go(approveAll(j), "approve");
+    j = go(recordVerdict(j, "approver", "ESCALATE", t0), "needs-human");
+    const hostTime = "2026-01-01T00:00:00.000Z"; // a person merged while the job sat in needs-human
+    j = transition(j, "merged", config, "reconcile", t0, { prMerged: true, mergedAt: hostTime });
+    const stored = JobSchema.parse(JSON.parse(JSON.stringify(j)));
+    assert.deepEqual(stored.history.slice(-2).map((h) => [h.stage, h.at]), [["needs-human", t0.toISOString()], ["merged", hostTime]]);
+    assert.equal(stored.timings.updatedAt, hostTime);
   });
 });
 

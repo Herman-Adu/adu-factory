@@ -208,6 +208,7 @@ async function main(argv: string[]): Promise<number> {
           return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit
         },
         postComment: (body) => gh.postComment(repo, n, body, root),
+        clock: () => new Date(),
       }, now);
       if (!r.ok) {
         console.error(`intake run refused, nothing recorded: ${r.reason}`);

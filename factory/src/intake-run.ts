@@ -24,6 +24,11 @@ export interface IntakeRunDeps {
   runClaude: (args: string[], prompt: string) => string | null;
   /** Posts a comment on the ticket. */
   postComment: (body: string) => void;
+  /**
+   * The time now, read once, after the agent returns: the verdict, the stage move and the comment
+   * marker are stamped with it. Required, so a caller that forgets it does not compile (#156).
+   */
+  clock: () => Date;
 }
 
 export type IntakeRunResult =
@@ -67,17 +72,19 @@ export function runIntake(
     let stdout: string | null = null;
     const gate = launchAgent({ readVersion: deps.readVersion, spawn: () => { stdout = deps.runClaude(args, intakePrompt(inputFile)); return { exitCode: 0 }; } });
     if (!gate.launched) return { ok: false, reason: gate.message };
+    // `now` is from before the agent ran and may be minutes old: it dates the lock, nothing else.
+    const returnedAt = deps.clock();
 
     const run = stdout === null ? { unreadable: "claude did not run to completion (spawn failure or timeout)" } : lastResult(stdout);
     // Verdict and stage are one write, and only for the round the agent was launched against.
-    const r = recordIntake(root, n, run, config, now, {
+    const r = recordIntake(root, n, run, config, returnedAt, {
       expect: launched,
-      move: (recorded, decision) => transition(recorded, NEXT[decision.verdict] ?? "intake", config, "intake", now),
+      move: (recorded, decision) => transition(recorded, NEXT[decision.verdict] ?? "intake", config, "intake", returnedAt),
     });
     if (!r.recorded) return { ok: false, reason: r.reason };
 
     // The verdict and stage are on the job; now post. A failed post cannot lose either.
-    const c = postIntakeComment(root, n, r.verdictIndex, r.decision, r.result, deps.postComment, now);
+    const c = postIntakeComment(root, n, r.verdictIndex, r.decision, r.result, deps.postComment, returnedAt);
     return { ok: true, decision: r.decision, result: r.result, stage: r.job.stage, commented: c.posted, why: c.posted ? null : c.why };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

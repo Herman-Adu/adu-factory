@@ -51,6 +51,9 @@ export const JobSchema = z.object({
   // Allowed values are the project's, set in config.json, so this stays a slug here.
   surface: z.string().regex(/^[a-z][a-z-]*$/),
   risk: Risk.nullable(),
+  // Ordered by position (the order the moves were recorded), not by `at`: never sort it. `merged` takes
+  // the host's `merged_at` (#144), which can be earlier than the entry before it, and then
+  // `timings.updatedAt` moves backwards too. Every other entry's `at` is the factory's own clock.
   history: z.array(z.object({ stage: Stage, at: Iso, by: z.string(), reason: z.string().optional() })).min(1),
   gate: GateResult.nullable(),
   verdicts: z.array(
