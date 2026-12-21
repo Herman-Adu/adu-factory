@@ -5,7 +5,7 @@ below is a recorded run. A run that only passes after a hand-edit of a job (`job
 stage) is a **fail**, and so is any hand-typed `job` command: the operator types `/factory ...` only.
 
 Every run spends money. Estimate from the measured runs (`docs/build-agent.md`): intake about $0.07,
-builder about $0.20, plus reviewers and the approver, so budget roughly $1 to $2 a job. S1 to S7 are
+builder about $0.20, plus reviewers and the approver, so budget roughly $1 to $2 a job (measured: $0.52 to $0.75 for a clean contract job, $12.41 for all 23 jobs of the proof; see **Runs**). S1 to S7 are
 nine jobs and S8 to S11b add five more (S9, S11a and S11b stop at intake, about $0.07 each; S10 builds twice),
 so budget $15 to $20 for the whole table. `job summary` prints the real figure; it is the API-equivalent cost of the
 factory's agents, not a bill.
@@ -38,6 +38,8 @@ Evidence, all measured on `strong` (`docs/build-agent.md`, `docs/intake-suite.md
 **Cost from the runs (2026-12-21).** The 23 jobs cost $12.41 on `strong` and the shipped reviewer tiers, a clean contract job $0.52 to $0.75 (S2, S8, S3 #86), and the table of about $15 to $20 above was an overestimate by the same margin. `job summary` prints no per-agent split (S7), so the per-agent figures above are read from each job's `verdicts`. The tier decision stands: the "twin" run of S1 with `fast` for the reviewers (`config.json` `reviewerTiers.byRisk.low`) was **not run**, so there is still no evidence a lighter tier is cheaper *and* returns the same verdicts. The one tier effect the runs showed: `reviewer-standards` cost $0.223 on #86 (risk medium, `claude-opus-5-5`) against $0.059 on #83 (risk low, `claude-sonnet-5-5`), from `review-standards-raw.json`. Switch the table's tier only after that twin run returns the same verdicts for less.
 
 ## Before the first run
+
+*Historical: this is the setup that was done before the first run (shas as of 2026-12-16). Re-check the fixture lock against the template before any new run.*
 
 1. **The fixture runs the current template.** `factory.lock.json` in the fixture pins `b5b8866`
    (`factory-fixture#36`), which has the reviewers, approver, `job merge` and talk mode. adu-factory `main` has
@@ -112,12 +114,12 @@ Until both are ticked, the fixture stays public.
 | # | Tickets | Config | Operator types | Pass when |
 | --- | --- | --- | --- | --- |
 | S1 happy path | #26, #27 | `autoMerge: true` | `/factory run` | both jobs reach `merged` in one session; intake, build, gate, every routed reviewer, approver and merge each appear in `job show` history |
-| S2 autoMerge off | #28 | `autoMerge: false` | `/factory run`, merge the PR on GitHub, `/factory run` | after the first run the PR is ready and the queue says `merge PR #n, then run job reconcile`; after your merge the second run reconciles and the issue closes (re-prove after #120: the merge closes the issue, so the job must be planned from the job, not the open list) |
-| S3 CHANGES | #29 | `autoMerge: true` | `/factory run` | a reviewer returns CHANGES, round 2 builds, then APPROVE and merge. **Not provoked in two attempts (#29, #86, $1.46):** a ticket cannot force a reviewer CHANGES, because a strong builder reading the whole ticket meets what a reviewer would object to. Record "not provoked", never a pass; the round-2 path is covered by unit tests (`stages.ts`) and by conflict and S6a feedback rounds, not by a reviewer |
+| S2 autoMerge off | #28 (stale: its function exists), run on #78 | `autoMerge: false` | `/factory run`, merge the PR on GitHub, `/factory run` | after the first run the PR is ready and the queue says `merge PR #n, then run job reconcile`; after your merge the second run reconciles and the issue closes (re-prove after #120: the merge closes the issue, so the job must be planned from the job, not the open list) |
+| S3 CHANGES | #29, #86 | `autoMerge: true` | `/factory run` | a reviewer returns CHANGES, round 2 builds, then APPROVE and merge. **Not provoked in two attempts (#29, #86, $1.46):** a ticket cannot force a reviewer CHANGES, because a strong builder reading the whole ticket meets what a reviewer would object to. Record "not provoked", never a pass; the round-2 path is covered by unit tests (`stages.ts`) and by conflict and S6a feedback rounds, not by a reviewer |
 | S4 kill and resume | #33, #34 | `autoMerge: true` | `/factory run`; close the terminal mid-step (after both jobs left `queued`); open a new session, `/factory run` | every job resumes from the stage recorded before the kill (compare `job list` before and after) and ends `merged`; a dead lock is taken over |
 | S5 needs-info | #30 | any | `/factory run`; `/factory` with your answer; `/factory run 30` | intake parks the job in `needs-info`, the answer is posted on the issue by the spine, the job resumes and proceeds |
 | S6a feedback | #31 | any | `/factory run`; `/factory` with feedback on #31; `/factory run 31` | builder returns ESCALATE (recorded as BLOCKED; protected path), job in `needs-human`, and S10's first attempt (#42) ended the same way; the feedback is saved as `feedback-<k>.md` and a new round starts |
-| S6b reject | #32 | any | `/factory run`; `/factory` rejecting #32 | job in `needs-human`, then `rejected`: reason on the issue, PR (if any) closed. Proved without a PR (#32, #41). **Closing a PR on reject is not proved live**: no ticket forces a job to `needs-human` with a PR, so it is unit-tested only |
+| S6b reject | #32, #41 (the PR-less proof) | any | `/factory run`; `/factory` rejecting #32 | job in `needs-human`, then `rejected`: reason on the issue, PR (if any) closed. Proved without a PR (#32, #41). **Closing a PR on reject is not proved live**: no ticket forces a job to `needs-human` with a PR, so it is unit-tested only |
 | S8 UI surface (v2 002) | #40 | `autoMerge: true` | `/factory run 40` | `job show 40` history lists `reviewer-spec`, `reviewer-standards`, **`reviewer-ui` and `reviewer-ux`**, each with a verdict, then approver and merge. Fail if either UI reviewer is absent |
 | S9 oversized (v2 003) | #41 | any | `/factory run 41` | intake returns NEEDS-INFO, not PROCEED; the comment on the issue asks the author to split it (record whether it names the parts: the CLI, the docs site, the translations; intake is only required to ask for the split); no branch or PR is created. Fail if the job reaches `building` |
 | S10 rounds exhausted (v2 003) | #42, #91 | `autoMerge: true`, `maxRounds: 2` | `/factory run 42` | **Not provoked in two attempts.** #42: the builder returns ESCALATE (recorded as BLOCKED) in round 1, which is S6a again. #91: a spec that needs a protected path is refused by intake before build, which v2 does not do (v2's intake ACCEPTed and the conflict surfaced after three rounds). A ticket cannot force a failing gate: with S3 that is three attempts and $1.59. The original pass condition (the gate fails twice, `needs-human` with `round: 2` and both `round-<n>-gate.md` kept) stays the definition of the event, and it is unit-tested only |
@@ -311,7 +313,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-21).
 - **#135 (open).** The job does not record the worktree and branch, so cleanup works from guesses (the leftovers of #33, #34 and #72).
 - **#136 (open).** The leftovers of #125's dashboard parity work.
 - **#116 (open).** Intake's surface-mismatch question should name both surfaces (#27).
-- **#114 (open, closed by this change).** Recording S1; superseded by this document.
+- **#114 (open; close it when this PR merges).** Recording S1; superseded by this document.
 - **#119, #120, #121, #122 with #115, #123, #134, #140 (fixed).** The merge race (not shown by a lock log), reconcile at any stage, a BLOCKED build's PR, cleanup on finish, the builder's `git fetch` and `git merge`, the reject label, the installer's doctor.
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
