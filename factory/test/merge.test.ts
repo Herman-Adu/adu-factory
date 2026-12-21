@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { mergeRefusal, runMerge, type MergeDeps } from "../src/merge.ts";
+import { mergeRefusal, reconcileJob, runMerge, type MergeDeps } from "../src/merge.ts";
 import { waitForChecks, type CheckState } from "../src/merge-checks.ts";
 import { pushBranch, pushRefusal, syncBranch } from "../src/merge-observe.ts";
 import { acquireLock } from "../src/lock.ts";
@@ -44,6 +44,7 @@ function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean; mergedAt
     mergePr: (pr, method, sha) => { log.push(`merge ${pr} ${method} ${sha}`); state.merged = true; },
     postComment: (pr, body) => { log.push(`comment ${pr}: ${body}`); },
     closeIssue: (n) => { log.push(`close ${n}`); },
+    removeLabel: (n, label) => { log.push(`unlabel ${n} ${label}`); },
     cleanup: (n) => { log.push(`cleanup ${n}`); return []; },
     sleep: () => { log.push("sleep"); },
     ...over,
@@ -57,7 +58,7 @@ describe("runMerge: the path", () => {
     const s = stub();
     const r = runMerge(root, 7, on, s.deps, now);
     assert.deepEqual(r, { ok: true, stage: "merged", outcome: "merged", reason: null, problems: [] });
-    assert.deepEqual(s.log, ["sync", "gate", "push feat/7-x", "ready 12", "checks abc123", "merge 12 squash abc123", "close 7", "cleanup 7"]);
+    assert.deepEqual(s.log, ["sync", "gate", "push feat/7-x", "ready 12", "checks abc123", "merge 12 squash abc123", "close 7", "unlabel 7 ready-for-factory", "cleanup 7"]);
     const job = readJob(root, "issue-7");
     assert.equal(job.stage, "merged");
     assert.deepEqual([job.gate?.phase, job.gate?.passed], ["pre-merge", true]);
@@ -103,6 +104,69 @@ describe("runMerge: the merged stamp is when it merged (#144)", () => {
     const job = readJob(root, "issue-7");
     assert.equal(job.history.at(-1)?.at, hostTime);
     assert.equal(job.timings.finishedAt, hostTime);
+  });
+});
+
+describe("a merged job's issue loses the queue label (#145)", () => {
+  it("a failing label call is a problem and the job is still merged", () => {
+    const root = setup();
+    const s = stub({ removeLabel: () => { throw new Error("offline"); } });
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.ok(r.ok && r.outcome === "merged");
+    assert.deepEqual(r.problems, ["could not remove the ready-for-factory label from #7: offline"]);
+    assert.equal(readJob(root, "issue-7").stage, "merged");
+    assert.ok(s.log.includes("cleanup 7"), "the cleanup still runs");
+  });
+
+  it("an already merged PR loses the label too, and a failure there is a problem", () => {
+    const root = setup();
+    const r = runMerge(root, 7, on, stub({ removeLabel: () => { throw new Error("offline"); } }, { merged: true }).deps, now);
+    assert.ok(r.ok && r.outcome === "already-merged");
+    assert.equal(r.problems.length, 1);
+  });
+});
+
+describe("reconcileJob: a person merged the PR", () => {
+  const hostTime = "2026-12-15T23:00:00.000Z";
+  const recon = (over: Partial<Parameters<typeof reconcileJob>[3]> = {}) => {
+    const log: string[] = [];
+    const deps = {
+      prMergedAt: (pr: number) => { log.push(`asked ${pr}`); return hostTime; },
+      closeIssue: (n: number) => { log.push(`close ${n}`); },
+      removeLabel: (n: number, label: string) => { log.push(`unlabel ${n} ${label}`); },
+      cleanup: (n: number) => { log.push(`cleanup ${n}`); return []; },
+      ...over,
+    };
+    return { deps, log };
+  };
+
+  it("writes merged at the host's merged_at, closes the issue and removes the queue label (#144, #145)", () => {
+    const root = setup({ stage: "needs-human" });
+    const r = recon();
+    const out = reconcileJob(root, 7, off, r.deps, now);
+    assert.deepEqual(out.problems, []);
+    assert.deepEqual(r.log, ["asked 12", "close 7", "unlabel 7 ready-for-factory", "cleanup 7"]);
+    const job = readJob(root, "issue-7");
+    assert.equal(job.stage, "merged");
+    assert.equal(job.history.at(-1)?.at, hostTime);
+    assert.equal(job.timings.finishedAt, hostTime);
+  });
+
+  it("a failing label call is a problem; the job is merged and the cleanup still runs", () => {
+    const root = setup({ stage: "needs-human" });
+    const r = recon({ removeLabel: () => { throw new Error("offline"); } });
+    const out = reconcileJob(root, 7, off, r.deps, now);
+    assert.deepEqual(out.problems, ["could not remove the ready-for-factory label from #7: offline"]);
+    assert.equal(readJob(root, "issue-7").stage, "merged");
+    assert.ok(r.log.includes("cleanup 7"));
+  });
+
+  it("a retry on a job already merged asks nothing, and still closes and unlabels", () => {
+    const root = setup({ stage: "needs-human" });
+    reconcileJob(root, 7, off, recon().deps, now);
+    const r = recon();
+    reconcileJob(root, 7, off, r.deps, now);
+    assert.deepEqual(r.log, ["close 7", "unlabel 7 ready-for-factory", "cleanup 7"]);
   });
 });
 
@@ -328,7 +392,7 @@ describe("runMerge: a PR that is already merged is only recorded", () => {
     const s = stub({}, { merged: true });
     const r = runMerge(root, 7, on, s.deps, now);
     assert.deepEqual(r, { ok: true, stage: "merged", outcome: "already-merged", reason: null, problems: [] });
-    assert.deepEqual(s.log, ["close 7", "cleanup 7"]);
+    assert.deepEqual(s.log, ["close 7", "unlabel 7 ready-for-factory", "cleanup 7"]);
   });
   it("from merging after the merge went through but the move was not saved (the gate is on the job)", () => {
     const root = setup({ stage: "merging", gate: gateResult() });

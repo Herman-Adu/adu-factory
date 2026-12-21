@@ -45,6 +45,8 @@ export interface MergeDeps {
   mergePr: (pr: number, method: Config["mergeMethod"], sha: string) => void;
   postComment: (pr: number, body: string) => void;
   closeIssue: (issue: number) => void;
+  /** Takes a label off the issue. A label the issue does not carry is not an error (`github.removeLabel`). */
+  removeLabel: (issue: number, label: string) => void;
   /** Removes the job's worktree and branches once it is merged. Returns the problems, never throws. */
   cleanup: (issue: number) => string[];
   /** Blocks for `ms`. Injected so the wait for the repo-wide merge lock is testable with no waiting. */
@@ -120,6 +122,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
         job = transition(job, "merged", config, "merge", at(), { prMerged: true, mergedAt: alreadyMerged });
         writeJob(root, job);
         attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
+        attempt(`could not remove the ${config.queueLabel} label from #${issue}`, () => deps.removeLabel(issue, config.queueLabel));
         problems.push(...deps.cleanup(issue));
         return { ok: true, stage: job.stage, outcome: "already-merged", reason: null, problems };
       }
@@ -162,10 +165,43 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     job = transition(job, "merged", config, "merge", at(), { prMerged: true, mergedAt: confirmed });
     writeJob(root, job);
     attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
+    attempt(`could not remove the ${config.queueLabel} label from #${issue}`, () => deps.removeLabel(issue, config.queueLabel));
     problems.push(...deps.cleanup(issue));
     return { ok: true, stage: job.stage, outcome: "merged", reason: null, problems };
   } finally {
     if (repoHeld) fs.rmSync(repoLock, { force: true });
     fs.rmSync(lockFile, { force: true });
   }
+}
+
+/** What `job reconcile` asks of the git host and the checkout. Injected so tests stub it. */
+export interface ReconcileDeps {
+  prMergedAt: (pr: number) => string | null;
+  closeIssue: (issue: number) => void;
+  removeLabel: (issue: number, label: string) => void;
+  /** Removes the job's worktree and branches. Returns the problems, never throws. */
+  cleanup: (issue: number) => string[];
+}
+
+/**
+ * A person merged the PR: record `merged` at the host's `merged_at`, close the issue and take the queue label off it.
+ * Idempotent: a job already `merged` (an earlier run died after the move) still gets the close, the label and the cleanup.
+ * A failed side effect is a problem for a person to finish; it never undoes the merge.
+ */
+export function reconcileJob(root: string, issue: number, config: Config, deps: ReconcileDeps, now: Date): { job: Job; problems: string[] } {
+  let job = readJob(root, jobId(issue));
+  if (job.stage !== "merged") {
+    const mergedAt = job.pr === null ? null : deps.prMergedAt(job.pr);
+    job = transition(job, "merged", config, "reconcile", now, mergedAt === null ? {} : { prMerged: true, mergedAt });
+    writeJob(root, job);
+  }
+  const problems: string[] = [];
+  const attempt = (what: string, f: () => void) => {
+    try { f(); } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); }
+  };
+  // /implement never closes tickets, so the spine does. That is what moves the frontier.
+  attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
+  attempt(`could not remove the ${config.queueLabel} label from #${issue}`, () => deps.removeLabel(issue, config.queueLabel));
+  problems.push(...deps.cleanup(issue));
+  return { job, problems };
 }

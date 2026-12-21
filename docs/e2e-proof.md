@@ -306,8 +306,8 @@ One line each. Open means the issue is open at the time of writing (2026-12-21).
 
 - **#137 (fixed, `118221a`).** A sync push on a draft PR cancelled the real `ready_for_review` run, so the merge was refused on correct code. `ci.yml` keeps draft state in the group name and `waitForChecks` re-runs a `cancelled` required check once. CI layer proved live on #77; the re-run layer is unit-tested only. `ci.yml` itself is not in `chain-manifest.mjs`, so the installer does not ship it.
 - **#139 (fixed).** The skill stated verdicts it had not read; `job report` prints only recorded lines. Proved live on #83, #78, #86 and #91.
-- **#144 (open).** `merged` is stamped with the merge start (or reconcile's own run time), not GitHub's `merged_at`: #83, #76, #77, #86 on the merge path, #78 on the reconcile path.
-- **#145 (open).** A merged job's issue keeps `ready-for-factory` (reproduced on #78).
+- **#144 (fixed, `a510208`, PR #152).** `merged` was stamped with the merge start (or reconcile's own run time), not GitHub's `merged_at`: #83, #76, #77, #86 on the merge path, #78 on the reconcile path. It now takes the host's `merged_at`; the runs above record what happened before the fix.
+- **#145 (fixed in code, not yet re-proved live).** A merged job's issue kept `ready-for-factory` (reproduced on #83, #76, #77, #86 and #78). `runMerge` and `reconcileJob` now remove it; one fixture run on a re-installed template must show the label gone after `merged`, then record it here.
 - **#146 (open).** `reviewer-ui` and `reviewer-ux` read the diff only, not the running page.
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
 - **#135 (open).** The job does not record the worktree and branch, so cleanup works from guesses (the leftovers of #33, #34 and #72).
@@ -319,6 +319,6 @@ One line each. Open means the issue is open at the time of writing (2026-12-21).
 - **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
 - **Gap: closing a PR on reject** is unit-tested only.
 - **Gap: UI and UX reviewers read the diff only** (#146).
-- **Gap: `job summary` has no per-agent split and loses the cost of a job whose record cleanup removed** (#91's $0.13 left the total). Not filed.
+- **Gap: `job summary` has no per-agent split and cannot count a job whose record a person deleted** (#91's $0.13 left the total after an `rm` of its folder; no factory code removes a record). Retire a waiting job with `job reject`, not `rm`. Not filed.
 - **Gap: no `needs-info` label is applied while a job waits** (v2 applies one). An owner decision, not filed.
 - **Observed, not a defect: `reviewer-standards` treats the template files installed in the fixture as the repo's style** (#86).
