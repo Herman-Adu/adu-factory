@@ -16,6 +16,15 @@ and paste its stdout verbatim as the last thing in the final message. Do not
 retype, reorder or "fix" it. A `Stop` hook (`.claude/settings.json`) refuses a
 station turn whose final message lacks the `Rungs for Issue` header.
 
+The hook waits while the station is waiting: with a subagent, workflow, shell
+or monitor still in the Stop input's `background_tasks` it allows the turn to end, and it
+checks the turn that runs after the task reports back. It cannot tell a shell or
+monitor the station waits on from a dev server or log watch left running, so a
+leftover one skips the check. A teammate, cloud session, MCP task or scheduled
+wakeup is not waited for, since no station starts one. A report belongs to the
+station that launched the task, even after a prompt typed during the wait, unless
+that station had already printed its block.
+
 ## What the script reads
 
 | Rung | Ticked when |

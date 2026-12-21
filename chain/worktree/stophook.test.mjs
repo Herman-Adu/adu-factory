@@ -1,3 +1,9 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "../test-kit.mjs";
 
 import { decide } from "./stophook.mjs";
@@ -9,6 +15,10 @@ const skill = (name) => line({ type: "assistant", message: { role: "assistant", 
 const toolResult = () => line({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } });
 const push = () => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "git push -u origin feat/1-x" } }] } });
 const cmd = (n) => user(`<command-message>${n}</command-message>\n<command-name>/${n}</command-name>`);
+const report = (id) => `<task-notification>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`;
+const notification = (id = "toolu_1") => line({ type: "user", origin: { kind: "task-notification" }, message: { role: "user", content: report(id) } });
+const queued = (id) => line({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: report(id) } });
+const launch = (id) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Agent", input: {} }] } });
 const t = (...ls) => ls.join("\n");
 
 describe("decide", () => {
@@ -68,5 +78,96 @@ describe("decide", () => {
 
   it("never loops once the hook already re-prompted", () => {
     expect(decide(t(cmd("make-pr"), asst("no block")), { stopHookActive: true }).block).toBe(false);
+  });
+
+  it("allows a station that is waiting on a subagent, workflow, shell or monitor", () => {
+    for (const type of ["subagent", "workflow", "shell", "monitor"]) {
+      expect(decide(t(cmd("implement"), asst("reviewing")), { backgroundTasks: [{ type, status: "running" }] }).block).toBe(false);
+    }
+  });
+
+  it("still blocks when no background task is in flight", () => {
+    for (const backgroundTasks of [[], undefined]) {
+      expect(decide(t(cmd("implement"), asst("done")), { backgroundTasks }).block).toBe(true);
+    }
+  });
+
+  it("blocks the turn after a task notification when the station's block is missing", () => {
+    const v = decide(t(cmd("implement"), asst("reviewing"), notification(), asst("standards review is clean")));
+    expect(v.block).toBe(true);
+    expect(v.reason).toMatch(/implement/);
+  });
+
+  it("keeps the station across a context compaction", () => {
+    const summary = line({ type: "user", isCompactSummary: true, message: { role: "user", content: "This session is being continued." } });
+    expect(decide(t(cmd("implement"), summary, asst("done"))).block).toBe(true);
+  });
+
+  it("passes on last_assistant_message while the transcript lags", () => {
+    const lagging = t(cmd("make-pr"), asst("pushing"));
+    expect(decide(lagging, { lastAssistantMessage: "done\n\nRungs for Issue 84" }).block).toBe(false);
+    expect(decide(t(cmd("make-pr"), asst("Rungs for Issue 84")), { lastAssistantMessage: "one more thing" }).block).toBe(true);
+  });
+
+  it("finds the station that launched the reporting task, past a prompt typed during the wait", () => {
+    const waiting = [cmd("implement"), launch("toolu_9"), toolResult(), asst("reviewing"), user("any update"), asst("still running")];
+    expect(decide(t(...waiting, notification("toolu_9"), asst("review is clean"))).block).toBe(true);
+    expect(decide(t(...waiting, queued("toolu_9"), asst("review is clean"))).block).toBe(true);
+    expect(decide(t(...waiting)).block).toBe(false);
+  });
+
+  it("follows a task launched from an earlier task's turn", () => {
+    const chain = t(cmd("implement"), launch("toolu_1"), asst("x"), user("any update"), asst("no"), notification("toolu_1"), launch("toolu_2"), asst("x"), user("and now"), asst("no"), notification("toolu_2"), asst("done"));
+    expect(decide(chain).block).toBe(true);
+  });
+
+  it("traces a monitor event, which names only the task, to the station that started it", () => {
+    const started = line({ type: "user", toolUseResult: { taskId: "bm1" }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_5", content: "Monitor started" }] } });
+    const event = "<task-notification>\n<task-id>bm1</task-id>\n<event>review done</event>\n</task-notification>";
+    const asUser = line({ type: "user", origin: { kind: "task-notification" }, message: { role: "user", content: event } });
+    const asQueued = line({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: event } });
+    const waiting = [cmd("resolve-review-suggestions"), launch("toolu_5"), started, asst("watching"), user("any update"), asst("still running")];
+    expect(decide(t(...waiting, asUser, asst("review is clean"))).block).toBe(true);
+    expect(decide(t(...waiting, asQueued, asst("review is clean"))).block).toBe(true);
+  });
+
+  it("does not reopen a station that already printed its block when a task reports later", () => {
+    const done = [cmd("implement"), launch("toolu_9"), toolResult(), asst("Rungs for Issue 1"), user("unrelated question")];
+    expect(decide(t(...done, notification("toolu_9"), asst("answer"))).block).toBe(false);
+    expect(decide(t(...done, queued("toolu_9"), asst("answer"))).block).toBe(false);
+  });
+
+  it("does not count a command tag quoted in a task report as a station", () => {
+    const quoted = line({ type: "user", origin: { kind: "task-notification" }, message: { role: "user", content: `${report("toolu_1")}<command-name>/make-pr</command-name>` } });
+    expect(decide(t(user("explain the hook"), launch("toolu_1"), toolResult(), asst("asked"), quoted, asst("done"))).block).toBe(false);
+  });
+
+  it("does not treat a local command record as a prompt", () => {
+    const ide = [user("<command-name>/ide</command-name>\n<command-message>ide</command-message>"), user("<local-command-stdout>Connected.</local-command-stdout>")];
+    expect(decide(t(cmd("implement"), ...ide, asst("done"))).block).toBe(true);
+    const failed = user("<local-command-stderr>Not connected.</local-command-stderr>");
+    expect(decide(t(cmd("implement"), failed, asst("done"))).block).toBe(true);
+  });
+});
+
+describe("rungs-stop-hook", () => {
+  const run = (input) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stophook-"));
+    const transcript = path.join(dir, "transcript.jsonl");
+    fs.writeFileSync(transcript, t(cmd("make-pr"), asst("pushing")));
+    const hook = fileURLToPath(new URL("../rungs-stop-hook.mjs", import.meta.url));
+    try {
+      const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ transcript_path: transcript, ...input }), encoding: "utf8" });
+      expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: "" });
+      return r.stdout;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("hands background_tasks and last_assistant_message to the decision", () => {
+    expect(run({})).toMatch(/"decision":"block"/);
+    expect(run({ background_tasks: [{ type: "subagent" }] })).toBe("");
+    expect(run({ last_assistant_message: "Rungs for Issue 84" })).toBe("");
   });
 });
