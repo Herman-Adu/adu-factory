@@ -9,6 +9,7 @@ import path from "node:path";
 import { loadAgents } from "./agents.ts";
 import { BUILD_FILE, parseBuildMd, type BuildFacts } from "./build.ts";
 import { buildArgs, buildPrompt, feedbackFiles, type WorktreeInfo } from "./build-launch.ts";
+import type { Clock } from "./clock.ts";
 import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
 import { agentsJson, lastResult } from "./intake-launch.ts";
 import { launchAgent } from "./launch.ts";
@@ -17,7 +18,7 @@ import type { Config, Checks, Job } from "./schemas.ts";
 import { recordVerdict, refusal, transition } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
 
-export interface BuildRunDeps {
+export interface BuildRunDeps extends Clock {
   readVersion: () => string | null;
   /** The worktree for this issue on its own branch, made by the repo's worktree script. Throws when it cannot be. */
   worktree: (issue: number) => WorktreeInfo;
@@ -25,8 +26,6 @@ export interface BuildRunDeps {
   runClaude: (args: string[], prompt: string, cwd: string) => string | null;
   /** What git and GitHub say about the branch right now, with `report` left for the caller to fill. */
   observe: (worktree: string, branch: string, issue: number) => Omit<BuildFacts, "report">;
-  /** The time now, read after the agent returns: the run takes minutes, so the start time would stamp the verdict too early. Defaults to `now`. */
-  clock?: () => Date;
 }
 
 export type BuildRunResult =
@@ -98,7 +97,7 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
     const report = fs.existsSync(reportFile) ? parseBuildMd(fs.readFileSync(reportFile, "utf8")) : null;
     if (report === null || !report.ok) return { ok: false, reason: report === null ? "the builder wrote no build.md" : report.reason };
 
-    const at = deps.clock ? deps.clock() : now;
+    const at = deps.clock();
     const cost = (run as Record<string, unknown>)["total_cost_usd"];
     const costUsd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
     // BLOCKED is recorded as ESCALATE: a person must decide. READY is PROCEED: the work moves on.

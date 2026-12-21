@@ -34,6 +34,7 @@ function setup(over: Partial<Job> = {}, approver: "APPROVE" | "ESCALATE" | null 
 function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean; mergedAt?: string } = {}) {
   const log: string[] = [];
   const deps: MergeDeps = {
+    clock: () => now,
     worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
     sync: () => { log.push("sync"); return { ok: true, head: "abc123" }; },
     gate: (_wt, round) => { log.push("gate"); return gateResult({ round }); },
@@ -144,6 +145,7 @@ describe("job merge reports the issue closed only when the close succeeded (#154
     assert.equal(r.closed, false);
     assert.deepEqual(r.problems, ["could not close #7: offline"]);
     assert.equal(mergeLine(7, r), "issue-7: merged (the PR was already merged)");
+    assert.equal(readJob(root, "issue-7").stage, "merged");
   });
   it("a successful close is printed on both outcomes", () => {
     assert.equal(mergeLine(7, { stage: "merged", outcome: "merged", closed: true }), "issue-7: merged, #7 closed");

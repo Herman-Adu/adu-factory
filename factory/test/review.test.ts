@@ -183,6 +183,7 @@ function stub(answers: Record<string, string | null>, over: Partial<ReviewRunDep
   let live = 0;
   let peak = 0;
   const deps: ReviewRunDeps = {
+    clock: () => now,
     readVersion: () => "2.1.400 (Claude Code)",
     worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
     diff: () => "diff --git a/x b/x\n+x\n",

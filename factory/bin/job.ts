@@ -25,7 +25,7 @@
 //   node factory/bin/job.ts answer <issue> [--by who]      needs-info: the answer is on stdin, posted on the issue; the queue then resumes the job
 //   node factory/bin/job.ts new-issue --surface <name>     a new feature: stdin is the title line, then the body; opens the issue labelled for the queue, prints its number
 //   node factory/bin/job.ts summary [<issue>...]           one table: job, issue, stage, round, PR, cost, time, and a total
-//   node factory/bin/job.ts reconcile <issue>            human merged the PR: close the issue
+//   node factory/bin/job.ts reconcile <issue>            human merged the PR: record merged, close the issue, remove the queue label, the worktree and branches
 //
 // Exit codes: 0 ok, 1 error, 2 usage, 3 refused (illegal move / blocked ticket).
 import { spawn, spawnSync } from "node:child_process";
@@ -136,7 +136,7 @@ async function main(argv: string[]): Promise<number> {
         issues: gh.listQueued(repo, config.queueLabel, root),
         jobs, config, roles: agentRoles(root),
         replied: (job) => hasReply(job, gh.getIssue(repo, job.issue, root).comments),
-        prMerged: (job) => job.pr !== null && gh.isPrMerged(repo, job.pr, root),
+        prMerged: (job) => job.pr !== null && gh.prMergedAt(repo, job.pr, root) !== null,
       });
       for (const r of rows) console.log(formatRow(r));
       return 0;

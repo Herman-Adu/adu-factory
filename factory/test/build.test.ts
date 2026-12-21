@@ -271,6 +271,7 @@ function setup(): { root: string; jobDir: string } {
 function stub(jobDir: string, report: string | null, stdout: string | null = result(), world: Partial<Omit<BuildFacts, "report">> = {}) {
   const calls: { args: string[]; prompt: string; cwd: string }[] = [];
   const deps: BuildRunDeps = {
+    clock: () => now,
     readVersion: () => "2.1.400 (Claude Code)",
     worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
     runClaude: (args, prompt, cwd) => {
