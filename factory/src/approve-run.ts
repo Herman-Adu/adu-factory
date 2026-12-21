@@ -32,6 +32,8 @@ export interface ApproveRunDeps {
   markReady: (pr: number) => void;
   /** Comments on the PR. Throws when GitHub refuses. */
   postComment: (pr: number, body: string) => void;
+  /** The time now, read after the agent returns: the run takes minutes, so the start time would stamp the verdict too early. Defaults to `now`. */
+  clock?: () => Date;
 }
 
 export type ApproveRunResult =
@@ -103,13 +105,14 @@ export function runApprover(root: string, issue: number, config: Config, deps: A
       return { ok: false, reason: "the job changed while the approver ran; this result is for an older state and was not recorded" };
     }
 
+    const at = deps.clock ? deps.clock() : now;
     const decision = decideApproval(accepted.approval);
     const cost = (run as Record<string, unknown>)["total_cost_usd"];
     const costUsd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
-    job = recordVerdict(job, "approver", decision.verdict, now, undefined, costUsd);
+    job = recordVerdict(job, "approver", decision.verdict, at, undefined, costUsd);
     job = { ...job, verdicts: job.verdicts.map((v, i, all) => (i === all.length - 1 ? { ...v, raw: rawFile } : v)) };
     fs.writeFileSync(path.join(jobDir, decisionFile(job.round)), renderDecision(accepted.approval, decision));
-    if (decision.verdict === "ESCALATE") job = transition(job, "needs-human", config, "approver", now);
+    if (decision.verdict === "ESCALATE") job = transition(job, "needs-human", config, "approver", at);
     // The verdict is on disk before GitHub is told: a failed call cannot lose it.
     writeJob(root, job);
 

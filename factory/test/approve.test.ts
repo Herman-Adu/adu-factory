@@ -161,6 +161,13 @@ describe("runApprover", () => {
     assert.ok(!fs.existsSync(path.join(jobDir, "approve.lock")), "the lock is released");
   });
 
+  it("stamps the verdict with the clock after the agent ran, not the start time (#144)", () => {
+    const { root } = setup();
+    const at = new Date(now.getTime() + 600_000);
+    runApprover(root, 7, { ...config, autoMerge: false }, { ...stub(result(good())).deps, clock: () => at }, now);
+    assert.equal(readJob(root, "issue-7").verdicts.at(-1)?.at, at.toISOString());
+  });
+
   it("APPROVE with autoMerge on leaves the PR a draft for `job merge` to ready after its gate", () => {
     const { root } = setup();
     const s = stub(result(good()));

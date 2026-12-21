@@ -235,6 +235,7 @@ async function main(argv: string[]): Promise<number> {
           return p.error || p.status !== 0 ? null : p.stdout;
         },
         worktree: (issue) => makeWorktree(root, issue),
+        clock: () => new Date(),
         runClaude: (cargs, prompt, cwd) => {
           const p = spawnSync("claude", cargs, { cwd, input: prompt, encoding: "utf8", timeout: BUILD_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
           return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit
@@ -262,6 +263,7 @@ async function main(argv: string[]): Promise<number> {
           return p.error || p.status !== 0 ? null : p.stdout;
         },
         worktree: (issue) => makeWorktree(root, issue),
+        clock: () => new Date(),
         diff: branchDiff,
         // Async, so the reviewers run side by side; a non-zero exit or a timeout fails closed.
         runClaude: (cargs, prompt, cwd) => new Promise((resolve) => {
@@ -293,6 +295,7 @@ async function main(argv: string[]): Promise<number> {
           return p.error || p.status !== 0 ? null : p.stdout;
         },
         worktree: (issue) => makeWorktree(root, issue),
+        clock: () => new Date(),
         runClaude: (cargs, prompt, cwd) => {
           const p = spawnSync("claude", cargs, { cwd, input: prompt, encoding: "utf8", timeout: APPROVE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
           return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit

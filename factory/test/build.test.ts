@@ -301,6 +301,14 @@ describe("runBuild", () => {
     assert.equal(s.calls[0]?.cwd, "/wt");
     assert.equal(fs.existsSync(path.join(jobDir, "build.lock")), false);
   });
+  it("stamps the verdict and the move with the clock after the agent ran, not the start time (#144)", () => {
+    const { root, jobDir } = setup();
+    const at = new Date(now.getTime() + 600_000);
+    runBuild(root, 7, config, checks, { ...stub(jobDir, REPORT).deps, clock: () => at }, now);
+    const job = readJob(root, "issue-7");
+    assert.equal(job.verdicts.at(-1)?.at, at.toISOString());
+    assert.equal(job.history.at(-1)?.at, at.toISOString());
+  });
   it("READY but the facts disagree: the move is refused with the reason, the verdict is kept, the job stays in build", () => {
     for (const [world, why] of [[{ pushed: false }, /not pushed/], [{ pr: null }, /no open PR/], [{ treeClean: false }, /not clean/], [{ pr: { number: 4, draft: false, closes: true } }, /not a draft/]] as const) {
       const { root, jobDir } = setup();
