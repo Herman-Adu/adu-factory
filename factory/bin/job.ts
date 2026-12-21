@@ -25,7 +25,7 @@
 //   node factory/bin/job.ts answer <issue> [--by who]      needs-info: the answer is on stdin, posted on the issue; the queue then resumes the job
 //   node factory/bin/job.ts new-issue --surface <name>     a new feature: stdin is the title line, then the body; opens the issue labelled for the queue, prints its number
 //   node factory/bin/job.ts summary [<issue>...]           one table: job, issue, stage, round, PR, cost, time, and a total
-//   node factory/bin/job.ts reconcile <issue>            human merged the PR: record merged, close the issue, remove the queue label, the worktree and branches (a dirty worktree is kept)
+//   node factory/bin/job.ts reconcile <issue>            human merged the PR: record merged, close the issue, remove the queue label, the worktree and branches (a dirty worktree and its branch are kept)
 //
 // Exit codes: 0 ok, 1 error, 2 usage, 3 refused (illegal move / blocked ticket).
 import { spawn, spawnSync } from "node:child_process";
