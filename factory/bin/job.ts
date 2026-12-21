@@ -42,7 +42,7 @@ import { runApprover } from "../src/approve-run.ts";
 import { runGate } from "../src/gate.ts";
 import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
-import { runMerge } from "../src/merge.ts";
+import { reconcileJob, runMerge } from "../src/merge.ts";
 import { sleepSync, waitForChecks } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
 import { REVIEW_TIMEOUT_MS } from "../src/review-launch.ts";
@@ -335,6 +335,7 @@ async function main(argv: string[]): Promise<number> {
         mergePr: (pr, method, sha) => gh.mergePr(repo, pr, method, sha, root),
         postComment: (pr, body) => gh.postComment(repo, pr, body, root),
         closeIssue: (issue) => gh.closeIssue(repo, issue, root),
+        removeLabel: (issue, label) => gh.removeLabel(repo, issue, label, root),
         cleanup: (issue) => cleanupIssue(root, issue),
         sleep: sleepSync,
       }, now);
@@ -423,21 +424,16 @@ async function main(argv: string[]): Promise<number> {
 
     case "reconcile": {
       const n = issueArg(args[0]);
-      const job = readJob(root, jobId(n));
       const repo = gh.repoOf(root);
-      // Idempotent: if an earlier run wrote `merged` but the close failed, this retry
-      // must still close the issue, not trip over the terminal state.
-      if (job.stage !== "merged") {
-        const mergedAt = job.pr === null ? null : gh.prMergedAt(repo, job.pr, root);
-        const next = transition(job, "merged", config, "reconcile", now, mergedAt === null ? {} : { prMerged: true, mergedAt });
-        writeJob(root, next);
-      }
-      // /implement never closes tickets, so the spine does. That is what moves the frontier.
-      gh.closeIssue(repo, n, root);
-      console.log(`${jobId(n)}: merged, #${n} closed`);
-      const left = cleanupIssue(root, n);
-      for (const p of left) console.error(`${p}; do it by hand`);
-      return left.length === 0 ? 0 : 1;
+      const r = reconcileJob(root, n, config, {
+        prMergedAt: (pr) => gh.prMergedAt(repo, pr, root),
+        closeIssue: (issue) => gh.closeIssue(repo, issue, root),
+        removeLabel: (issue, label) => gh.removeLabel(repo, issue, label, root),
+        cleanup: (issue) => cleanupIssue(root, issue),
+      }, now);
+      console.log(`${jobId(n)}: merged${r.closed ? `, #${n} closed` : ""}`);
+      for (const p of r.problems) console.error(`${p}; do it by hand`);
+      return r.problems.length === 0 ? 0 : 1;
     }
 
     case "feedback": {

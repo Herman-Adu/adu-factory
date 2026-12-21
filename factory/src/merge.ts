@@ -45,6 +45,8 @@ export interface MergeDeps {
   mergePr: (pr: number, method: Config["mergeMethod"], sha: string) => void;
   postComment: (pr: number, body: string) => void;
   closeIssue: (issue: number) => void;
+  /** Takes a label off the issue. A label the issue does not carry is not an error (`github.removeLabel`). */
+  removeLabel: (issue: number, label: string) => void;
   /** Removes the job's worktree and branches once it is merged. Returns the problems, never throws. */
   cleanup: (issue: number) => string[];
   /** Blocks for `ms`. Injected so the wait for the repo-wide merge lock is testable with no waiting. */
@@ -76,6 +78,24 @@ export function mergeRefusal(job: Job, config: Config): string | null {
   return null;
 }
 
+/**
+ * What follows `merged`, on every path to it: close the issue (/implement never closes tickets, so the spine does:
+ * that is what moves the frontier), take the queue label off it, remove the worktree. A failed step is a problem
+ * for a person to finish; it never undoes the merge, and never stops the steps after it.
+ */
+function afterMerged(issue: number, config: Config, deps: Pick<MergeDeps, "closeIssue" | "removeLabel" | "cleanup">): { closed: boolean; problems: string[] } {
+  const problems: string[] = [];
+  const closed = attempt(problems, `could not close #${issue}`, () => deps.closeIssue(issue));
+  attempt(problems, `could not remove the ${config.queueLabel} label from #${issue}`, () => deps.removeLabel(issue, config.queueLabel));
+  problems.push(...deps.cleanup(issue));
+  return { closed, problems };
+}
+
+/** Runs one side effect. A throw becomes a problem for a person to finish; returns whether it succeeded. */
+function attempt(problems: string[], what: string, f: () => void): boolean {
+  try { f(); return true; } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); return false; }
+}
+
 export function runMerge(root: string, issue: number, config: Config, deps: MergeDeps, now: Date): MergeResult {
   const jobDir = path.join(root, "factory/jobs", jobId(issue));
   if (!fs.existsSync(jobDir)) return { ok: false, reason: `no job folder ${jobDir}` };
@@ -100,14 +120,10 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     const pr = job.pr as number;
     const at = () => (deps.clock ? deps.clock() : now);
     const problems: string[] = [];
-    const attempt = (what: string, f: () => void) => {
-      try { f(); } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); }
-    };
-
     function toHuman(reason: string): MergeResult {
       job = transition(job, "needs-human", config, "merge", at(), { reason });
       writeJob(root, job);
-      attempt(`could not comment on PR #${pr}`, () => deps.postComment(pr, `The factory could not merge this PR: ${reason}\n\nFix it and merge it yourself, send it back with \`job feedback ${issue}\`, or end it with \`job reject ${issue}\`.`));
+      attempt(problems, `could not comment on PR #${pr}`, () => deps.postComment(pr, `The factory could not merge this PR: ${reason}\n\nFix it and merge it yourself, send it back with \`job feedback ${issue}\`, or end it with \`job reject ${issue}\`.`));
       return { ok: true, stage: job.stage, outcome: "needs-human", reason, problems };
     }
 
@@ -119,8 +135,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
       if (recorded) {
         job = transition(job, "merged", config, "merge", at(), { prMerged: true, mergedAt: alreadyMerged });
         writeJob(root, job);
-        attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
-        problems.push(...deps.cleanup(issue));
+        problems.push(...afterMerged(issue, config, deps).problems);
         return { ok: true, stage: job.stage, outcome: "already-merged", reason: null, problems };
       }
       return toHuman(`PR #${pr} is already merged but no passing pre-merge gate was recorded for it; check it, then run \`job reconcile ${issue}\``);
@@ -161,11 +176,28 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     if (confirmed === null) return toHuman(`the merge of PR #${pr} was requested but GitHub does not report it merged`);
     job = transition(job, "merged", config, "merge", at(), { prMerged: true, mergedAt: confirmed });
     writeJob(root, job);
-    attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
-    problems.push(...deps.cleanup(issue));
+    problems.push(...afterMerged(issue, config, deps).problems);
     return { ok: true, stage: job.stage, outcome: "merged", reason: null, problems };
   } finally {
     if (repoHeld) fs.rmSync(repoLock, { force: true });
     fs.rmSync(lockFile, { force: true });
   }
+}
+
+/** What `job reconcile` asks of the git host and the checkout. Injected so tests stub it. */
+export type ReconcileDeps = Pick<MergeDeps, "prMergedAt" | "closeIssue" | "removeLabel" | "cleanup">;
+
+/**
+ * A person merged the PR: record `merged` at the host's `merged_at`, close the issue and take the queue label off it.
+ * Idempotent: a job already `merged` (an earlier run died after the move) still gets the close, the label and the cleanup.
+ * A failed side effect is a problem for a person to finish; it never undoes the merge.
+ */
+export function reconcileJob(root: string, issue: number, config: Config, deps: ReconcileDeps, now: Date): { closed: boolean; problems: string[] } {
+  let job = readJob(root, jobId(issue));
+  if (job.stage !== "merged") {
+    const mergedAt = job.pr === null ? null : deps.prMergedAt(job.pr);
+    job = transition(job, "merged", config, "reconcile", now, mergedAt === null ? {} : { prMerged: true, mergedAt });
+    writeJob(root, job);
+  }
+  return afterMerged(issue, config, deps);
 }
