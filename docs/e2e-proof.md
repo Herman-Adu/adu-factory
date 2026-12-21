@@ -103,10 +103,10 @@ them is a separate change in `Herman-Adu/factory-fixture`.
 ## After the proof: making the fixture private
 
 **Decision (2026-12-21): the fixture stays public.** Going private gains the proof nothing and starts drawing on
-included Actions usage. Neither earlier doubt blocks a later flip:
+included Actions usage. Neither earlier concern (rulesets, Actions minutes) blocks a later flip:
 
-- Rulesets (`main-protection`: required `verify` and `conventions`, squash only) work on a private repo on
-  this account: GitHub's docs source says rulesets are available "in public and private repositories with"
+- Rulesets (`main-protection`: required `verify` and `conventions`, squash only) are documented as available
+  on a private repo on this plan: GitHub's docs source says rulesets are available "in public and private repositories with"
   Pro, Team and Enterprise Cloud
   ([`repo-rules.md`](https://github.com/github/docs/blob/main/data/reusables/gated-features/repo-rules.md)),
   and the owner's plan is `pro`. Not probed on a private repo.
@@ -135,7 +135,7 @@ included Actions usage. Neither earlier doubt blocks a later flip:
 
 **S8's merge: FAIL (2026-12-16).** Run alongside S3 in one `/factory run`, #40's merge was refused as behind `main` after #29 merged first and went to `needs-human` (Herman-Adu/adu-factory#119). Fixed by a repo-wide merge lock; re-proved on 2026-12-18 (#76 and #77 merged together) and again in S8 on 2026-12-21 (see **Runs**).
 
-**S8 and S2, human merge (2026-12-16):** after the merge refusal #40 went to `needs-human`, a person merged PR #58, `Closes #40` closed the issue, and `/factory run` said "nothing is runnable" (Herman-Adu/adu-factory#120). Fixed by planning reconcile rows from the jobs. Re-proved: S2 passed on 2026-12-21 (#78) and the human-merge path reconciled (see **Runs**).
+**S8 and S2, human merge (2026-12-16):** after the merge refusal #40 went to `needs-human`, a person merged PR #58, `Closes #40` closed the issue, and `/factory run` said "nothing is runnable" (Herman-Adu/adu-factory#120). Fixed by planning reconcile rows from the jobs. Re-proved: S2 passed on 2026-12-21 (#78, with a typed `reconcile`), and on #94 `/factory run` itself planned the reconcile from the job (see **Runs**).
 
 S9 differs from v2 003 on purpose: v2's intake narrows an oversized issue and drops scope itself. Ours
 asks the author to split it (`factory/agents/intake.agent.md`: "too big for one pull request" is
@@ -162,7 +162,7 @@ template sha. Then, for each defect: fix it in adu-factory in this PR, or file a
 ## Runs
 
 Every figure below is read from a #99 comment (`Herman-Adu/adu-factory#99`, one per run) or from a fixture
-`factory/jobs/issue-<n>/job.json` (the merge-path re-proof also reads its PR and issue timeline on GitHub); none is from memory. "Cost" is the sum of the `costUsd` in the job's
+`factory/jobs/issue-<n>/job.json` (the merge-path re-proof has no #99 comment and reads its PR and issue timeline on GitHub and the operator's session log); none is from memory. "Cost" is the sum of the `costUsd` in the job's
 `verdicts`: API-equivalent, agents only, not a bill. Wall time is `queued` to the last stage in `history`, so
 it includes any wait for a person. Template shas for the 2026-12-17 runs (S5, S6a, S6b, S9, S11a, S11b) have
 no #99 comment of their own: they come from the fixture's `factory.lock.json` history (the re-install merged
@@ -189,7 +189,7 @@ These totals are the proof's own: the merge-path re-proof of job #94 came after 
 - template sha / autoMerge: `ac078a4`, `false` (fixture#88, PR #89, `e76beda`)
 - tickets and jobs: fixture #78, job #78, PR #90, merge `b9bfa26`
 - result: PASS
-- stages reached, rounds, verdicts: queued 16:00:22 to approve 16:03:41, one round; intake PROCEED (medium), builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE, approver APPROVE. The job stopped at `approve`; the queue line read `merge PR #90, then run job reconcile 78`. A person merged PR #90 (16:06:54Z); the operator typed `reconcile 78 (PR #90 is merged)` and `job reconcile 78` moved it to `merged` and closed #78 (16:06:56Z). Worktree and branches gone, fixture `main` at `b9bfa26`
+- stages reached, rounds, verdicts: queued 16:00:22 to approve 16:03:41, one round; intake PROCEED (medium), builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE, approver APPROVE. The job stopped at `approve`; the queue line read `merge PR #90, then run job reconcile 78`. A person merged PR #90 (16:06:54Z); the operator typed `reconcile 78 (PR #90 is merged)` and GitHub closed #78 at the merge (16:06:56Z, by `b9bfa26`), and `job reconcile 78` then moved the job to `merged`. Worktree and branches gone, fixture `main` at `b9bfa26`
 - cost: $0.52 (job.json: $0.0261 + $0.2206 + $0.0890 + $0.1099 + $0.0718)
 - wall time: about 3 min 20 s to approve; `merged` is stamped 16:07:49
 - hand-edits or hand-typed job commands: none; the merge is the designed manual step. The typed `reconcile 78 (PR #90 is merged)` line is not a documented form: after the merge, type `/factory run`. The queue then says `PR #n is merged: reconcile` (`planQueue` plans it from the job, because `Closes #n` has already closed the issue) and the skill runs `job reconcile` (`SKILL.md`, "Next step, by stage"). GitHub closes the issue at the merge, so `, #n closed` in the output means the factory's own close call succeeded on an already closed issue
@@ -206,9 +206,9 @@ These totals are the proof's own: the merge-path re-proof of job #94 came after 
 - #154: it changes only the line `job merge` prints (`mergeLine`), and with `autoMerge: false` this run never calls `job merge`, so it could not show it. `job reconcile`'s own `, #94 closed` line is older (#145) and was not read either: the skill ran the command in the background and reported from `job report`
 - not shown: the `job merge` side of #144, #145 and #154 (`runMerge`) has not run since those fixes; unit tests only
 - cost: $0.72 (job.json: $0.0534 + $0.2775 + $0.1115 + $0.1854 + $0.0941)
-- wall time: about 3 min 40 s to approve; `merged` 20:43:37
+- wall time: about 3 min 5 s to the `approve` stage (measured as for #78); 11 min 44 s to `merged`, including the wait for the person
 - hand-edits or hand-typed job commands: none; the merge is the designed manual step
-- source: `job.json` of #94; GitHub PR #95 and the timeline of fixture issue #94
+- source: `job.json` of #94; GitHub PR #95 and the timeline of fixture issue #94; the typed merge command and the background run are from the operator's session log. This run has no #99 comment (#99 is closed)
 
 ### S3 reviewer CHANGES to round 2: NOT PROVOKED (two attempts)
 - template sha / autoMerge: `d059eb2` (#29), `ac078a4` (#86); `true`
