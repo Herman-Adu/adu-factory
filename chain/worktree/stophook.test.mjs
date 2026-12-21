@@ -1,3 +1,9 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "../test-kit.mjs";
 
 import { decide } from "./stophook.mjs";
@@ -9,6 +15,7 @@ const skill = (name) => line({ type: "assistant", message: { role: "assistant", 
 const toolResult = () => line({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } });
 const push = () => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", input: { command: "git push -u origin feat/1-x" } }] } });
 const cmd = (n) => user(`<command-message>${n}</command-message>\n<command-name>/${n}</command-name>`);
+const notification = () => line({ type: "user", origin: { kind: "task-notification" }, message: { role: "user", content: "<task-notification>\n<status>completed</status>\n</task-notification>" } });
 const t = (...ls) => ls.join("\n");
 
 describe("decide", () => {
@@ -68,5 +75,52 @@ describe("decide", () => {
 
   it("never loops once the hook already re-prompted", () => {
     expect(decide(t(cmd("make-pr"), asst("no block")), { stopHookActive: true }).block).toBe(false);
+  });
+
+  it("allows a station that is waiting on a subagent, workflow, shell or monitor", () => {
+    for (const type of ["subagent", "workflow", "shell", "monitor"]) {
+      expect(decide(t(cmd("implement"), asst("reviewing")), { backgroundTasks: [{ type, status: "running" }] }).block).toBe(false);
+    }
+  });
+
+  it("still blocks when no background task is in flight", () => {
+    for (const backgroundTasks of [[], undefined]) {
+      expect(decide(t(cmd("implement"), asst("done")), { backgroundTasks }).block).toBe(true);
+    }
+  });
+
+  it("blocks the turn after a task notification when the station's block is missing", () => {
+    const v = decide(t(cmd("implement"), asst("reviewing"), notification(), asst("standards review is clean")));
+    expect(v.block).toBe(true);
+    expect(v.reason).toMatch(/implement/);
+  });
+
+  it("keeps the station across a context compaction", () => {
+    const summary = line({ type: "user", isCompactSummary: true, message: { role: "user", content: "This session is being continued." } });
+    expect(decide(t(cmd("implement"), summary, asst("done"))).block).toBe(true);
+  });
+
+  it("passes on last_assistant_message while the transcript lags", () => {
+    const lagging = t(cmd("make-pr"), asst("pushing"));
+    expect(decide(lagging, { lastAssistantMessage: "done\n\nRungs for Issue 84" }).block).toBe(false);
+    expect(decide(t(cmd("make-pr"), asst("Rungs for Issue 84")), { lastAssistantMessage: "one more thing" }).block).toBe(true);
+  });
+});
+
+describe("rungs-stop-hook", () => {
+  const run = (input) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stophook-"));
+    const transcript = path.join(dir, "transcript.jsonl");
+    fs.writeFileSync(transcript, t(cmd("make-pr"), asst("pushing")));
+    const hook = fileURLToPath(new URL("../rungs-stop-hook.mjs", import.meta.url));
+    const out = spawnSync(process.execPath, [hook], { input: JSON.stringify({ transcript_path: transcript, ...input }), encoding: "utf8" }).stdout;
+    fs.rmSync(dir, { recursive: true, force: true });
+    return out;
+  };
+
+  it("hands background_tasks and last_assistant_message to the decision", () => {
+    expect(run({})).toMatch(/"decision":"block"/);
+    expect(run({ background_tasks: [{ type: "subagent" }] })).toBe("");
+    expect(run({ last_assistant_message: "Rungs for Issue 84" })).toBe("");
   });
 });

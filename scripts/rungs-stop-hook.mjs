@@ -16,5 +16,9 @@ try {
 } catch {
   process.exit(0);
 }
-const v = decide(transcript, { stopHookActive: Boolean(input.stop_hook_active) });
+const v = decide(transcript, {
+  stopHookActive: Boolean(input.stop_hook_active),
+  backgroundTasks: input.background_tasks,
+  lastAssistantMessage: input.last_assistant_message,
+});
 if (v.block) console.log(JSON.stringify({ decision: "block", reason: v.reason }));
