@@ -21,27 +21,35 @@ const textOf = (e) => blocks(e).filter((b) => b.type === "text").map((b) => b.te
 // The transcript shapes below are not documented; observed in Claude Code 2.1.336 to 2.1.354.
 const isNotification = (e) => e.type === "user" && e.origin?.kind === "task-notification";
 // /ide, /clear and their output: a typed station command starts <command-message> and has an origin.
-const isLocalCommand = (e) => !e.origin && /^<(command-name|local-command-stdout)>/.test(textOf(e));
+const isLocalCommand = (e) => !e.origin && /^<(command-name|local-command-std(out|err))>/.test(textOf(e));
 // A prompt a person typed: not a tool result fed back to the model, and not a
 // background task reporting back, which continues the turn that launched it.
 const isPrompt = (e) =>
   e.type === "user" && !e.isMeta && !e.isCompactSummary && !isNotification(e) && !isLocalCommand(e) && !blocks(e).some((b) => b.type === "tool_result");
 
-// The id of the tool call a report answers. One that lands mid-turn is queued as an attachment.
-const reportedId = (e) => {
+// The ids a report names. A monitor event has only the task id; other reports also
+// name the tool call. One that lands mid-turn is queued as an attachment.
+const reportedIds = (e) => {
   const text = isNotification(e) ? textOf(e) : e.attachment?.commandMode === "task-notification" ? String(e.attachment.prompt) : "";
-  return text.match(/<tool-use-id>([^<]+)<\/tool-use-id>/)?.[1];
+  return [...text.matchAll(/<(?:tool-use-id|task-id)>([^<]+)</g)].map((m) => m[1]);
 };
 
+const launched = (e, ids) => ids.has(e.toolUseResult?.taskId) || blocks(e).some((b) => b.type === "tool_use" && ids.has(b.id));
+const promptBefore = (all, end) => Math.max(all.slice(0, end).findLastIndex(isPrompt), 0);
+const printedBlock = (e) => e.type === "assistant" && textOf(e).includes(HEADER);
+
 // Where the current turn starts: the last typed prompt, or the earlier one whose
-// turn launched a task that reports back after it.
+// turn launched a task that reports back after it. A station that printed its
+// block before that prompt is finished, and a late report does not reopen it.
 function turnStart(all) {
-  let start = Math.max(all.findLastIndex(isPrompt), 0);
+  let start = promptBefore(all, all.length);
   for (;;) {
-    const ids = new Set(all.slice(start).map(reportedId).filter(Boolean));
-    const launched = all.findIndex((e) => blocks(e).some((b) => b.type === "tool_use" && ids.has(b.id)));
-    if (launched < 0 || launched >= start) return start;
-    start = Math.max(all.slice(0, launched).findLastIndex(isPrompt), 0);
+    const ids = new Set(all.slice(start).flatMap(reportedIds));
+    const at = all.findIndex((e) => launched(e, ids));
+    if (at < 0 || at >= start) return start;
+    const earlier = promptBefore(all, at);
+    if (all.slice(earlier, start).some(printedBlock)) return start;
+    start = earlier;
   }
 }
 
@@ -67,8 +75,8 @@ export function decide(transcript, { stopHookActive = false, backgroundTasks = [
 
   const ran = new Set();
   for (const e of turn) {
-    // Only the user's own command record: an assistant answer quoting the tag is not a station.
-    for (const m of (e.type === "user" ? textOf(e) : "").matchAll(/<command-name>\/?([\w:-]+)<\/command-name>/g)) {
+    // Only the user's own command record: an answer or a task report quoting the tag is not a station.
+    for (const m of (isPrompt(e) ? textOf(e) : "").matchAll(/<command-name>\/?([\w:-]+)<\/command-name>/g)) {
       const st = stationOf(m[1]);
       if (st) ran.add(st);
     }

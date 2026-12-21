@@ -121,9 +121,32 @@ describe("decide", () => {
     expect(decide(chain).block).toBe(true);
   });
 
+  it("traces a monitor event, which names only the task, to the station that started it", () => {
+    const started = line({ type: "user", toolUseResult: { taskId: "bm1" }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_5", content: "Monitor started" }] } });
+    const event = "<task-notification>\n<task-id>bm1</task-id>\n<event>review done</event>\n</task-notification>";
+    const asUser = line({ type: "user", origin: { kind: "task-notification" }, message: { role: "user", content: event } });
+    const asQueued = line({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: event } });
+    const waiting = [cmd("resolve-review-suggestions"), launch("toolu_5"), started, asst("watching"), user("any update"), asst("still running")];
+    expect(decide(t(...waiting, asUser, asst("review is clean"))).block).toBe(true);
+    expect(decide(t(...waiting, asQueued, asst("review is clean"))).block).toBe(true);
+  });
+
+  it("does not reopen a station that already printed its block when a task reports later", () => {
+    const done = [cmd("implement"), launch("toolu_9"), toolResult(), asst("Rungs for Issue 1"), user("unrelated question")];
+    expect(decide(t(...done, notification("toolu_9"), asst("answer"))).block).toBe(false);
+    expect(decide(t(...done, queued("toolu_9"), asst("answer"))).block).toBe(false);
+  });
+
+  it("does not count a command tag quoted in a task report as a station", () => {
+    const quoted = line({ type: "user", origin: { kind: "task-notification" }, message: { role: "user", content: `${report("toolu_1")}<command-name>/make-pr</command-name>` } });
+    expect(decide(t(user("explain the hook"), launch("toolu_1"), toolResult(), asst("asked"), quoted, asst("done"))).block).toBe(false);
+  });
+
   it("does not treat a local command record as a prompt", () => {
     const ide = [user("<command-name>/ide</command-name>\n<command-message>ide</command-message>"), user("<local-command-stdout>Connected.</local-command-stdout>")];
     expect(decide(t(cmd("implement"), ...ide, asst("done"))).block).toBe(true);
+    const failed = user("<local-command-stderr>Not connected.</local-command-stderr>");
+    expect(decide(t(cmd("implement"), failed, asst("done"))).block).toBe(true);
   });
 });
 

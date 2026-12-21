@@ -22,7 +22,8 @@ checks the turn that runs after the task reports back. It cannot tell a shell or
 monitor the station waits on from a dev server or log watch left running, so a
 leftover one skips the check. A teammate, cloud session, MCP task or scheduled
 wakeup is not waited for, since no station starts one. A report belongs to the
-station that launched the task, even after a prompt typed during the wait.
+station that launched the task, even after a prompt typed during the wait, unless
+that station had already printed its block.
 
 ## What the script reads
 
