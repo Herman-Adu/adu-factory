@@ -42,7 +42,7 @@ import { runApprover } from "../src/approve-run.ts";
 import { runGate } from "../src/gate.ts";
 import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
-import { reconcileJob, runMerge } from "../src/merge.ts";
+import { mergeLine, reconcileJob, runMerge } from "../src/merge.ts";
 import { sleepSync, waitForChecks } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
 import { REVIEW_TIMEOUT_MS } from "../src/review-launch.ts";
@@ -344,7 +344,7 @@ async function main(argv: string[]): Promise<number> {
         return 3;
       }
       if (r.outcome === "needs-human") console.error(`${jobId(n)} is now needs-human: ${r.reason}`);
-      else console.log(`${jobId(n)}: ${r.stage}${r.outcome === "already-merged" ? " (the PR was already merged)" : `, #${n} closed`}`);
+      else console.log(mergeLine(n, r));
       for (const p of r.problems) console.error(`${p}; do it by hand`);
       return r.outcome === "needs-human" ? 3 : r.problems.length === 0 ? 0 : 1;
     }

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { mergeRefusal, reconcileJob, runMerge, type MergeDeps } from "../src/merge.ts";
+import { mergeLine, mergeRefusal, reconcileJob, runMerge, type MergeDeps } from "../src/merge.ts";
 import { waitForChecks, type CheckState } from "../src/merge-checks.ts";
 import { pushBranch, pushRefusal, syncBranch } from "../src/merge-observe.ts";
 import { acquireLock } from "../src/lock.ts";
@@ -57,7 +57,7 @@ describe("runMerge: the path", () => {
     const root = setup();
     const s = stub();
     const r = runMerge(root, 7, on, s.deps, now);
-    assert.deepEqual(r, { ok: true, stage: "merged", outcome: "merged", reason: null, problems: [] });
+    assert.deepEqual(r, { ok: true, stage: "merged", outcome: "merged", reason: null, closed: true, problems: [] });
     assert.deepEqual(s.log, ["sync", "gate", "push feat/7-x", "ready 12", "checks abc123", "merge 12 squash abc123", "close 7", "unlabel 7 ready-for-factory", "cleanup 7"]);
     const job = readJob(root, "issue-7");
     assert.equal(job.stage, "merged");
@@ -123,6 +123,36 @@ describe("a merged job's issue loses the queue label (#145)", () => {
     const r = runMerge(root, 7, on, stub({ removeLabel: () => { throw new Error("offline"); } }, { merged: true }).deps, now);
     assert.ok(r.ok && r.outcome === "already-merged");
     assert.equal(r.problems.length, 1);
+  });
+});
+
+describe("job merge reports the issue closed only when the close succeeded (#154)", () => {
+  const failing = { closeIssue: () => { throw new Error("offline"); } };
+  it("a failing close on a merge: closed is false, the close is a problem, the job is merged", () => {
+    const root = setup();
+    const r = runMerge(root, 7, on, stub(failing).deps, now);
+    assert.ok(r.ok && r.outcome === "merged");
+    assert.equal(r.closed, false);
+    assert.deepEqual(r.problems, ["could not close #7: offline"]);
+    assert.equal(readJob(root, "issue-7").stage, "merged");
+    assert.equal(mergeLine(7, r), "issue-7: merged");
+  });
+  it("a failing close on an already merged PR: closed is false and the close is a problem", () => {
+    const root = setup();
+    const r = runMerge(root, 7, on, stub(failing, { merged: true }).deps, now);
+    assert.ok(r.ok && r.outcome === "already-merged");
+    assert.equal(r.closed, false);
+    assert.deepEqual(r.problems, ["could not close #7: offline"]);
+    assert.equal(mergeLine(7, r), "issue-7: merged (the PR was already merged)");
+  });
+  it("a successful close is printed on both outcomes", () => {
+    assert.equal(mergeLine(7, { stage: "merged", outcome: "merged", closed: true }), "issue-7: merged, #7 closed");
+    assert.equal(mergeLine(7, { stage: "merged", outcome: "already-merged", closed: true }), "issue-7: merged (the PR was already merged), #7 closed");
+  });
+  it("a merge that went to needs-human closed nothing", () => {
+    const r = runMerge(setup(), 7, on, stub({ push: () => { throw new Error("x"); } }).deps, now);
+    assert.ok(r.ok && r.outcome === "needs-human");
+    assert.equal(r.closed, false);
   });
 });
 
@@ -407,7 +437,7 @@ describe("runMerge: a PR that is already merged is only recorded", () => {
     const root = setup();
     const s = stub({}, { merged: true });
     const r = runMerge(root, 7, on, s.deps, now);
-    assert.deepEqual(r, { ok: true, stage: "merged", outcome: "already-merged", reason: null, problems: [] });
+    assert.deepEqual(r, { ok: true, stage: "merged", outcome: "already-merged", reason: null, closed: true, problems: [] });
     assert.deepEqual(s.log, ["close 7", "unlabel 7 ready-for-factory", "cleanup 7"]);
   });
   it("from merging after the merge went through but the move was not saved (the gate is on the job)", () => {
