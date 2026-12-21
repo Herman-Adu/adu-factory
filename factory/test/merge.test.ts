@@ -161,7 +161,7 @@ describe("reconcileJob: a person merged the PR", () => {
     assert.ok(r.log.includes("cleanup 7"));
   });
 
-  it("a retry on a job already merged asks nothing, and still closes and unlabels", () => {
+  it("a retry on a job already merged does not ask the host again, and still closes and unlabels", () => {
     const root = setup({ stage: "needs-human" });
     reconcileJob(root, 7, off, recon().deps, now);
     const r = recon();

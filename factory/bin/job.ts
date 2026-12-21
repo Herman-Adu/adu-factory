@@ -431,7 +431,7 @@ async function main(argv: string[]): Promise<number> {
         removeLabel: (issue, label) => gh.removeLabel(repo, issue, label, root),
         cleanup: (issue) => cleanupIssue(root, issue),
       }, now);
-      console.log(`${jobId(n)}: merged`);
+      console.log(`${jobId(n)}: merged${r.problems.length === 0 ? `, #${n} closed` : ""}`);
       for (const p of r.problems) console.error(`${p}; do it by hand`);
       return r.problems.length === 0 ? 0 : 1;
     }

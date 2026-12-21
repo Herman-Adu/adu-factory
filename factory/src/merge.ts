@@ -78,6 +78,20 @@ export function mergeRefusal(job: Job, config: Config): string | null {
   return null;
 }
 
+/**
+ * What follows `merged`, on every path to it: close the issue (/implement never closes tickets, so the spine does:
+ * that is what moves the frontier), take the queue label off it, remove the worktree. A failed step is a problem
+ * for a person to finish; it never undoes the merge, and never stops the steps after it.
+ */
+function afterMerged(issue: number, config: Config, deps: Pick<MergeDeps, "closeIssue" | "removeLabel" | "cleanup">, problems: string[]): void {
+  const attempt = (what: string, f: () => void) => {
+    try { f(); } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); }
+  };
+  attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
+  attempt(`could not remove the ${config.queueLabel} label from #${issue}`, () => deps.removeLabel(issue, config.queueLabel));
+  problems.push(...deps.cleanup(issue));
+}
+
 export function runMerge(root: string, issue: number, config: Config, deps: MergeDeps, now: Date): MergeResult {
   const jobDir = path.join(root, "factory/jobs", jobId(issue));
   if (!fs.existsSync(jobDir)) return { ok: false, reason: `no job folder ${jobDir}` };
@@ -121,9 +135,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
       if (recorded) {
         job = transition(job, "merged", config, "merge", at(), { prMerged: true, mergedAt: alreadyMerged });
         writeJob(root, job);
-        attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
-        attempt(`could not remove the ${config.queueLabel} label from #${issue}`, () => deps.removeLabel(issue, config.queueLabel));
-        problems.push(...deps.cleanup(issue));
+        afterMerged(issue, config, deps, problems);
         return { ok: true, stage: job.stage, outcome: "already-merged", reason: null, problems };
       }
       return toHuman(`PR #${pr} is already merged but no passing pre-merge gate was recorded for it; check it, then run \`job reconcile ${issue}\``);
@@ -164,9 +176,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     if (confirmed === null) return toHuman(`the merge of PR #${pr} was requested but GitHub does not report it merged`);
     job = transition(job, "merged", config, "merge", at(), { prMerged: true, mergedAt: confirmed });
     writeJob(root, job);
-    attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
-    attempt(`could not remove the ${config.queueLabel} label from #${issue}`, () => deps.removeLabel(issue, config.queueLabel));
-    problems.push(...deps.cleanup(issue));
+    afterMerged(issue, config, deps, problems);
     return { ok: true, stage: job.stage, outcome: "merged", reason: null, problems };
   } finally {
     if (repoHeld) fs.rmSync(repoLock, { force: true });
@@ -196,12 +206,6 @@ export function reconcileJob(root: string, issue: number, config: Config, deps: 
     writeJob(root, job);
   }
   const problems: string[] = [];
-  const attempt = (what: string, f: () => void) => {
-    try { f(); } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); }
-  };
-  // /implement never closes tickets, so the spine does. That is what moves the frontier.
-  attempt(`could not close #${issue}`, () => deps.closeIssue(issue));
-  attempt(`could not remove the ${config.queueLabel} label from #${issue}`, () => deps.removeLabel(issue, config.queueLabel));
-  problems.push(...deps.cleanup(issue));
+  afterMerged(issue, config, deps, problems);
   return { job, problems };
 }
