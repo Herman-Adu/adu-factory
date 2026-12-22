@@ -14,6 +14,9 @@ let base;
 let repo;
 let tree;
 
+const writeConfig = (over = {}) =>
+  fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] }, ...over }));
+
 /** Preload that answers `gh`: no pages, a pull by its own route, and `pulls` for any other. */
 function fakeGh(pulls) {
   fs.writeFileSync(
@@ -39,7 +42,7 @@ beforeEach(() => {
   fs.mkdirSync(repo);
   const git = (...a) => execFileSync("git", a, { cwd: repo, stdio: "ignore" });
   git("init", "-q", "-b", "main");
-  fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] } }));
+  writeConfig();
   git("add", "-A");
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
   git("worktree", "add", "-q", "-b", "feat/7-x", tree);
@@ -81,7 +84,7 @@ describe("worktree.mjs finish", () => {
   });
 
   it("reads the review mode from worktree.config.json: in local mode a dirty worktree is not sent to a review station", () => {
-    fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, review: "local", verify: { steps: ["test"] } }));
+    writeConfig({ review: "local" });
     fakeGh([{ number: 9, state: "open", draft: true, head: { ref: "feat/7-x", sha: "a".repeat(40) }, base: { ref: "main" } }]);
     fs.writeFileSync(path.join(tree, "stray.txt"), "x");
     const res = run(repo, "7");

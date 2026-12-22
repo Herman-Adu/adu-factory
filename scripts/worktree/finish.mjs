@@ -116,11 +116,20 @@ export async function finish(issue, env, { waiver } = {}) {
     return teardown(env, { issue, branch, tree, pr, mergeSha: pr.merge_commit_sha, cleared: sha });
   }
 
-  // What to run after a fix. Of finish's refusals only threadsOpen names /resolve-review-suggestions: an open
-  // thread met here is caught by the next run, before CI. In copilot mode a new head must be cleared again;
-  // that run's gate knows whether a review is pending, missing or not needed, so this never says to request one.
-  const headGate = env.review === "local" ? "" : " (a new head must pass the review gate, docs/agents/copilot-review.md: finish checks it and says what is missing)";
-  const afterPush = (fix) => `${fix}${headGate}, then ${again}`;
+  // What to run after a fix: push and re-run, by way of /resolve-review-suggestions only when a thread is open.
+  // Unreadable threads never replace the refusal being raised: the next run reads them again and refuses there.
+  // In copilot mode a new head can need the review gate again; say so now, not after a CI run.
+  const headGate = env.review === "local" ? "" : " (a new head needs a Copilot review or an owner waiver, unless only review-fix commits or base merges follow a reviewed one: docs/agents/copilot-review.md)";
+  const resolveThreads = `/resolve-review-suggestions ${pr.number}`;
+  const afterPush = (fix) => {
+    let open = 0;
+    try {
+      open = env.openThreads(pr.number);
+    } catch {
+      // the next run reports it
+    }
+    return `${fix}${headGate}${open > 0 ? `, ${resolveThreads}` : ""}, then ${again}`;
+  };
 
   // 3. Refuse, cheaply, before a CI run starts: the worktree holds nothing the PR lacks and no thread is open.
   if (env.dirty(tree.path)) throw new Stop(`${tree.path} has uncommitted or untracked files`, afterPush("commit and push them"));
@@ -138,7 +147,7 @@ export async function finish(issue, env, { waiver } = {}) {
     } catch (e) {
       throw new Stop(`could not read the review threads (${failure(e)})`, `${again} from a session that can use GraphQL`);
     }
-    if (open > 0) throw new Stop(`${open} unresolved review thread${open === 1 ? "" : "s"}${when}`, `/resolve-review-suggestions ${pr.number}`);
+    if (open > 0) throw new Stop(`${open} unresolved review thread${open === 1 ? "" : "s"}${when}`, resolveThreads);
   };
   threadsOpen("");
   step("local", `clean, at PR head ${short(sha)}, no open threads`);

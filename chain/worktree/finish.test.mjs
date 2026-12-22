@@ -203,38 +203,48 @@ describe("finish: ready and checks", () => {
   });
 });
 
-// These three refusals are not about a thread, so none sends the owner to the station that resolves threads.
-describe("finish: what to run next when there is no thread to resolve", () => {
+describe("finish: what to run next after a dirty worktree, unpushed commits or a red check", () => {
   const AGAIN = "then node scripts/worktree.mjs finish 7";
-  const GATE = "a new head must pass the review gate, docs/agents/copilot-review.md: finish checks it and says what is missing";
-  const cases = {
-    "a dirty worktree": { over: { dirty: true }, fix: "commit and push them" },
-    "unpushed or diverged commits": { over: { head: "d".repeat(40) }, fix: "push or discard them" },
-    "a red check": { over: { checks: () => ({ state: "fail", reason: "verify concluded failure" }) }, fix: "fix it in /w/feat-7-x, push" },
-  };
+  const GATE = "a new head needs a Copilot review or an owner waiver, unless only review-fix commits or base merges follow a reviewed one: docs/agents/copilot-review.md";
+  const RED = { state: "fail", reason: "verify concluded failure" };
+  const beforeChecks = [
+    { name: "a dirty worktree", over: { dirty: true }, fix: "commit and push them" },
+    { name: "unpushed or diverged commits", over: { head: "d".repeat(40) }, fix: "push or discard them" },
+  ];
+  const redCheck = { name: "a red check", over: { checks: () => RED }, fix: "fix it in /w/feat-7-x, push" };
+  const cases = [...beforeChecks, redCheck];
 
-  it.each(Object.keys(cases))("local mode, %s: fix, push and run finish again", async (name) => {
-    const { over, fix } = cases[name];
+  it.each(cases)("local mode, $name: fix, push and run finish again", async ({ over, fix }) => {
     const { env } = world({ ...over, review: "local" });
     expect((await refusal(() => finish("7", env))).next).toBe(`${fix}, ${AGAIN}`);
   });
 
-  it.each(Object.keys(cases))("copilot mode, %s: also says the new head needs the review gate", async (name) => {
-    const { over, fix } = cases[name];
+  it.each(cases)("copilot mode, $name: also says what a new head needs", async ({ over, fix }) => {
     const { env } = world({ ...over, review: "copilot" });
     expect((await refusal(() => finish("7", env))).next).toBe(`${fix} (${GATE}), ${AGAIN}`);
   });
 
-  it.each(Object.keys(cases))("%s with a thread open too: the next run names the station, before any check", async (name) => {
-    const { env, w, calls } = world({ ...cases[name].over, review: "local" });
-    await refusal(() => finish("7", env));
-    Object.assign(w, { dirty: false, head: SHA, threads: 1 });
-    calls.length = 0;
-    expect((await refusal(() => finish("7", env))).next).toBe("/resolve-review-suggestions 9");
-    expect(calls.some((c) => c.startsWith("checks"))).toBe(false);
+  it.each(beforeChecks)("$name with a thread open: names the station too", async ({ over, fix }) => {
+    const { env } = world({ ...over, threads: 1, review: "local" });
+    expect((await refusal(() => finish("7", env))).next).toBe(`${fix}, /resolve-review-suggestions 9, ${AGAIN}`);
   });
 
-  it.each(["local", "copilot"])("%s mode still names the station when a thread is open", async (review) => {
+  it("a red check with a thread that landed while the checks ran: names the station too", async () => {
+    const { env, w } = world({ review: "local" });
+    env.checks = () => { w.threads = 1; return RED; };
+    expect((await refusal(() => finish("7", env))).next).toBe(`${redCheck.fix}, /resolve-review-suggestions 9, ${AGAIN}`);
+  });
+
+  it("threads that cannot be read leave the refusal as it was", async () => {
+    const { env } = world({ dirty: true, threadsThrow: true, review: "local" });
+    const e = await refusal(() => finish("7", env));
+    expect(e.message).toMatch(/uncommitted or untracked files/);
+    expect(e.next).toBe(`commit and push them, ${AGAIN}`);
+  });
+});
+
+describe("finish: an unresolved thread on its own", () => {
+  it.each(["local", "copilot"])("%s mode names the station", async (review) => {
     const { env } = world({ threads: 1, review });
     expect((await refusal(() => finish("7", env))).next).toBe("/resolve-review-suggestions 9");
   });
