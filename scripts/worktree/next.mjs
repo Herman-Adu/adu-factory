@@ -1,10 +1,10 @@
 // What to work on next, and claiming it. A sprint is an open issue labelled `sprint`; its
 // sub-issues, in order, are the plan. Nothing is stored: every answer is read from GitHub. `gh`
-// comes in from the caller (`get` one object, `pages` a whole list, `post` a write).
+// comes in from the caller (`get` one object, `pages` a whole list, `post` and `remove` writes).
 
 export const SPRINT_LABEL = "sprint";
 
-const list = (pages, route) => pages(`repos/{owner}/{repo}/${route}`);
+const repoRoute = (route) => `repos/{owner}/{repo}/${route}`;
 const logins = (issue) => (issue.assignees ?? []).map((a) => a.login);
 
 /**
@@ -13,7 +13,7 @@ const logins = (issue) => (issue.assignees ?? []).map((a) => a.login);
  * @returns {string[]} the lines to print
  */
 export function nextTicket({ pages }, { finished } = {}) {
-  const sprints = list(pages, `issues?labels=${SPRINT_LABEL}&state=open&per_page=100`)
+  const sprints = pages(repoRoute(`issues?labels=${SPRINT_LABEL}&state=open&per_page=100`))
     .filter((i) => !i.pull_request)
     .sort((a, b) => a.number - b.number);
   const [sprint, ...others] = sprints;
@@ -21,7 +21,7 @@ export function nextTicket({ pages }, { finished } = {}) {
   const also = others.length ? [`      also open: ${others.map((s) => `sprint #${s.number}`).join(", ")} (the lowest number is current)`] : [];
 
   const open = (i) => i.state === "open" && String(i.number) !== String(finished);
-  const subs = list(pages, `issues/${sprint.number}/sub_issues?per_page=100`);
+  const subs = pages(repoRoute(`issues/${sprint.number}/sub_issues?per_page=100`));
   if (!subs.length) return [`next: sprint #${sprint.number} has no sub-issues`, ...also];
 
   const waiting = [];
@@ -32,7 +32,7 @@ export function nextTicket({ pages }, { finished } = {}) {
       continue;
     }
     // The list, never issue_dependencies_summary: the summary lags a fresh edge.
-    const blockers = list(pages, `issues/${t.number}/dependencies/blocked_by?per_page=100`).filter(open);
+    const blockers = pages(repoRoute(`issues/${t.number}/dependencies/blocked_by?per_page=100`)).filter(open);
     if (blockers.length) {
       waiting.push(`      #${t.number} blocked by ${blockers.map((b) => `#${b.number}`).join(", ")}`);
       continue;
@@ -52,13 +52,26 @@ export function nextTicket({ pages }, { finished } = {}) {
 
 /**
  * Assign the ticket to the authenticated user. REST silently ignores `@me`, so the real login is
- * sent and the answer is checked. Returns `{ ok, login }`, or the holders when someone else has it.
+ * sent and the answer is checked. Returns `{ ok, login }`, or `{ ok: false, reason }`.
  */
-export function claim({ get, post }, issue) {
+export function claim({ get, post, remove }, issue) {
   const { login } = get("user");
-  const holders = logins(get(`repos/{owner}/{repo}/issues/${issue}`));
-  if (holders.length && !holders.includes(login)) return { ok: false, holders };
-  const after = logins(post(`repos/{owner}/{repo}/issues/${issue}/assignees`, [`assignees[]=${login}`]));
+  const ticket = get(repoRoute(`issues/${issue}`));
+  if (ticket.pull_request) return { ok: false, reason: `#${issue} is a pull request, not an issue` };
+  if (ticket.state !== "open") return { ok: false, reason: `#${issue} is ${ticket.state}` };
+  const taken = (who) => ({ ok: false, reason: `#${issue} is already claimed by ${who.join(", ")}` });
+  const holders = logins(ticket);
+  if (holders.length && !holders.includes(login)) return taken(holders);
+
+  const route = repoRoute(`issues/${issue}/assignees`);
+  const field = [`assignees[]=${login}`];
+  const after = logins(post(route, field));
   if (!after.includes(login)) throw new Error(`GitHub did not record ${login} on #${issue} (assignees: ${after.join(", ") || "none"})`);
+  // POST adds, it does not replace: a login that was not there a moment ago claimed it at the same time.
+  const rivals = after.filter((l) => l !== login && !holders.includes(l));
+  if (rivals.length) {
+    remove(route, field);
+    return taken(rivals);
+  }
   return { ok: true, login };
 }

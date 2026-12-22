@@ -12,7 +12,7 @@
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
 //   node scripts/worktree.mjs next                          prints the first ready ticket of the open sprint issue
-//   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if someone else holds it
+//   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed or someone else holds it
 //   node scripts/worktree.mjs finish <issue> [--waive-review "<reason>" --head <sha>]   land the PR, tear down, print the rung block
 //   node scripts/worktree.mjs reinstall [base]           exit 0 only if the range is a verified template re-install
 //
@@ -469,33 +469,37 @@ function rungs(issue) {
   console.log(rungsText(issue));
 }
 
-/** `gh api` for the ticket commands: one object, a whole list, or a write of `-f` fields. */
-function ticketGh(root) {
+/** `gh api` run from the canonical root: raw arguments, one object, a whole list, or a write of `-f` fields. */
+function ghApi(root) {
   const api = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }));
+  const write = (method) => (route, fields) => api(["-X", method, route, ...fields.flatMap((f) => ["-f", f])]);
   return {
+    api,
     get: (route) => api([route]),
     pages: (route) => api(["--paginate", "--slurp", route]).flat(),
-    post: (route, fields) => api(["-X", "POST", route, ...fields.flatMap((f) => ["-f", f])]),
+    post: write("POST"),
+    remove: write("DELETE"),
   };
 }
 
 /** Print the first ready ticket of the sprint. */
 function next() {
-  console.log(nextTicket(ticketGh(canonicalRoot())).join("\n"));
+  console.log(nextTicket(ghApi(canonicalRoot())).join("\n"));
 }
 
-/** Exit 0 claimed, 3 held by someone else. */
+/** Exit 0 claimed, 3 refused: closed, a pull request or someone else's. */
 function claimCmd(issue) {
   if (!/^[0-9]+$/.test(issue ?? "")) die("usage: claim <issue-number>", 2);
-  const r = claim(ticketGh(canonicalRoot()), issue);
-  if (!r.ok) die(`#${issue} is already claimed by ${r.holders.join(", ")}`, 3);
+  const r = claim(ghApi(canonicalRoot()), issue);
+  if (!r.ok) die(r.reason, 3);
   console.log(`claimed #${issue} for ${r.login}`);
 }
 
 /** Everything `finish` touches outside itself: git, gh, and this file's own commands. */
 function finishEnv(root, cfg) {
   const out = (cmd, args, cwd = root) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }).trim();
-  const api = (args) => JSON.parse(out("gh", ["api", ...args]));
+  const tickets = ghApi(root);
+  const { api, pages } = tickets;
   const here = fileURLToPath(import.meta.url);
   const sub = (args) => spawnSync(process.execPath, [here, ...args], { cwd: root, encoding: "utf8" });
   const dir = (d) => path.resolve(process.cwd(), d);
@@ -513,7 +517,7 @@ function finishEnv(root, cfg) {
     currentBranch: () => out("git", ["branch", "--show-current"]),
     trees: () => listTrees(root),
     api,
-    pages: (route) => api(["--paginate", "--slurp", route]).flat(),
+    pages,
     dirty: (tree) => out("git", ["-C", tree, "status", "--porcelain"]) !== "",
     head: (tree) => out("git", ["-C", tree, "rev-parse", "HEAD"]),
     pull: (tree) => out("git", ["-C", tree, "pull", "--ff-only"]),
@@ -548,7 +552,7 @@ function finishEnv(root, cfg) {
       return { ok: r.status === 0, reason: kept ?? lines.at(-1) ?? `exit ${r.status}` };
     },
     sync: () => out("git", ["pull", "--ff-only"]),
-    next: (finished) => nextTicket(ticketGh(root), { finished }),
+    next: (finished) => nextTicket(tickets, { finished }),
     remoteBranchGone: (branch) => out("git", ["ls-remote", "--heads", "origin", branch]) === "",
     deployStatus: (sha) => {
       const s = api([`repos/{owner}/{repo}/commits/${sha}/status`]);

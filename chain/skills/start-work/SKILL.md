@@ -24,8 +24,8 @@ this skill writes none. Mechanics live in `scripts/worktree.mjs` and
 
 Never invent a branch name or an issue number. With no argument, ask.
 
-If the branch already has a worktree (`git worktree list`), reuse it: run step 4 (it
-is idempotent), then report in step 5.
+If the branch already has a worktree (`git worktree list`), reuse it: run steps 2 and 4 (it
+are idempotent), then report in step 5.
 
 ## 2. Read and claim the ticket
 
@@ -39,7 +39,7 @@ node scripts/worktree.mjs claim <n>
 ```
 
 `claim` assigns the ticket to your real login, so `worktree.mjs next` stops
-offering it. Exit `3`: someone else holds it; say who and stop.
+offering it. Exit `3`: it is closed, a pull request or someone else's; say which and stop.
 
 ## 3. Create the worktree
 

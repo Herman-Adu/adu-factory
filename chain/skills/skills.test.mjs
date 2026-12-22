@@ -81,6 +81,7 @@ describe("the shipped station skills", () => {
     expect(step).toContain("issues/<n>/comments");
     expect(step).toContain("node scripts/worktree.mjs claim <n>");
     expect(text.indexOf("worktree.mjs claim") < text.indexOf("worktree.mjs create")).toBe(true);
+    expect(text).toContain("run steps 2 and 4"); // a reused worktree is claimed too
   });
 
   it("make-pr records an out-of-scope finding on the ticket it affects before it reports", () => {

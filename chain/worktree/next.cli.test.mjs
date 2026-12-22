@@ -125,6 +125,20 @@ describe("worktree.mjs claim", () => {
     expect(res.stderr).toMatch(/#7 is already claimed by bob/);
   });
 
+  const refused = { closed: { state: "closed" }, "a pull request": { pull_request: {} } };
+  it.each(Object.keys(refused))("refuses a ticket that is %s, without writing", (what) => {
+    const res = run([me, ["issues/7", ticket(7, refused[what])]], "claim", "7");
+    expect(res.status).toBe(3);
+    expect(res.stderr).toContain(`#7 is ${what}`);
+  });
+
+  it("backs out and refuses when someone else claimed at the same moment", () => {
+    const both = { assignees: [{ login: "bob" }, { login: "ann" }] };
+    const res = run([me, ["-X DELETE repos/{owner}/{repo}/issues/7/assignees -f assignees[]=ann", {}], ["issues/7/assignees", both], ["issues/7", ticket(7)]], "claim", "7");
+    expect(res.status).toBe(3);
+    expect(res.stderr).toMatch(/#7 is already claimed by bob/);
+  });
+
   it("fails when GitHub did not record the assignee", () => {
     const res = run([me, ["issues/7/assignees", { assignees: [] }], ["issues/7", ticket(7)]], "claim", "7");
     expect(res.status).toBe(1);
