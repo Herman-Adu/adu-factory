@@ -62,7 +62,7 @@ describe("renderRungs", () => {
   it("has no verify rung: finish-work follows resolve, unticked until the merge", () => {
     const out = lines(resolvedState);
     expect(out[6]).toBe(FINISH);
-    expect(out).toContain("    cd C:\\repo\\adu-dev; node scripts/worktree.mjs finish 84");
+    expect(out.slice(7)).toEqual(["    terminal:", "      cd C:\\repo\\adu-dev; node scripts/worktree.mjs finish 84", "    Claude Code:", "      /finish-work 84"]);
   });
 
   it("merged and torn down: the whole block is ticked, with the path the worktree had", () => {
@@ -103,7 +103,7 @@ describe("renderRungs in local review mode", () => {
     const out = renderRungs(local);
     expect(out).not.toContain("resolve-review-suggestions");
     expect(out).toContain("← next: finish-work");
-    expect(out.split("\n").length).toBe(7);
+    expect(out.split("\n").length).toBe(10);
   });
 
   it("before a PR exists, next is make-pr and resolve is still absent", () => {
@@ -123,7 +123,13 @@ describe("renderRungs finish commands", () => {
 
   it("copilot mode prints the waiver form with the live head sha", () => {
     const out = lines(open);
-    expect(out).toContain(`    node scripts/worktree.mjs finish 84 --waive-review "<reason>" --head ${SHA}`);
+    expect(out.slice(-5)).toEqual([
+      "    terminal:",
+      "      cd C:\\repo\\adu-dev; node scripts/worktree.mjs finish 84",
+      `      node scripts/worktree.mjs finish 84 --waive-review "<reason>" --head ${SHA}`,
+      "    Claude Code:",
+      "      /finish-work 84",
+    ]);
   });
 
   it("local mode prints only the plain command", () => {
@@ -135,5 +141,6 @@ describe("renderRungs finish commands", () => {
   it("no waiver without a full head sha, and none once finished", () => {
     expect(renderRungs({ ...open, headSha: null })).not.toContain("--waive-review");
     expect(renderRungs({ ...open, merged: true, tornDown: true })).not.toContain("node scripts");
+    expect(renderRungs({ ...open, merged: true, tornDown: true })).not.toContain("/finish-work");
   });
 });

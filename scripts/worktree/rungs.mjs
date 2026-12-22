@@ -19,19 +19,23 @@
 
 const threadNote = (open, resolved) => (open > 0 ? `(blocked: ${open} unresolved review thread${open === 1 ? "" : "s"})` : resolved === 0 ? "(no threads)" : `(${resolved} resolved)`);
 
-/** @param {RungState} s */
 const FULL_SHA = /^[0-9a-f]{40}$/;
 
-/** What the owner pastes for finish-work: the plain command, and in copilot mode the waiver form with the live head sha. */
+/**
+ * What the owner pastes for finish-work, by where they paste it: in a terminal the plain command (and in
+ * copilot mode the waiver form with the live head sha), in Claude Code the station. Each label has its
+ * own line, so a whole command line copies clean.
+ */
 function finishCommands(s, hasPr) {
   const root = /\s/.test(s.root) ? `"${s.root}"` : s.root;
   const cmds = [`cd ${root}; node scripts/worktree.mjs finish ${s.issue}`];
   if (s.review !== "local" && hasPr && !s.merged && FULL_SHA.test(s.headSha ?? "")) {
     cmds.push(`node scripts/worktree.mjs finish ${s.issue} --waive-review "<reason>" --head ${s.headSha}`);
   }
-  return cmds;
+  return ["terminal:", ...cmds.map((c) => `  ${c}`), "Claude Code:", `  /finish-work ${s.issue}`];
 }
 
+/** @param {RungState} s */
 export function renderRungs(s) {
   const wt = s.worktree ?? "<worktree path>";
   const hasPr = s.pr !== null && s.pr !== undefined;
