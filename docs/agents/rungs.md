@@ -48,7 +48,7 @@ The flow (`copilot` mode; in `local` mode `make-pr` ends with `← next: finish-
 - **Paths** are real: the worktree and the canonical root come from git, never a
   bare skill name or a branch switch.
 - Leading slashes are omitted on purpose: the station lines are a format, not
-  commands to run. The two exceptions are the indented commands under an unticked
+  commands to run. The exceptions are the indented commands under an unticked
   `finish-work`, two ways to run it, meant to be pasted:
   under `terminal:`, `cd <root>; node scripts/worktree.mjs finish <issue>`;
   under `Claude Code:`, `/finish-work <issue>`, in a session at the canonical root.

@@ -132,10 +132,9 @@ describe("renderRungs finish commands", () => {
     ]);
   });
 
-  it("local mode prints only the plain command", () => {
-    const out = renderRungs({ ...open, review: "local" });
-    expect(out).toContain("finish 84");
-    expect(out).not.toContain("--waive-review");
+  it("local mode prints both ways to run it, with no waiver form", () => {
+    const out = lines({ ...open, review: "local" });
+    expect(out.slice(-4)).toEqual(["    terminal:", "      cd C:\\repo\\adu-dev; node scripts/worktree.mjs finish 84", "    Claude Code:", "      /finish-work 84"]);
   });
 
   it("no waiver without a full head sha, and none once finished", () => {
