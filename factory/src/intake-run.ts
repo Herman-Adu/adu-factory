@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { loadAgents } from "./agents.ts";
+import type { Clock } from "./clock.ts";
 import { postIntakeComment, type Posted } from "./intake-comment.ts";
 import { agentsJson, intakeArgs, intakePrompt, lastResult } from "./intake-launch.ts";
 import { launchStateOf, recordedIntake, recordIntake, writeAgentInput, type Decision, type IntakeResult } from "./intake-result.ts";
@@ -17,18 +18,13 @@ import type { Config, Stage, Verdict } from "./schemas.ts";
 import { transition } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
 
-export interface IntakeRunDeps {
+export interface IntakeRunDeps extends Clock {
   /** `claude --version` stdout, or null when it cannot run. */
   readVersion: () => string | null;
   /** Runs `claude` with these args, the prompt on stdin; returns its stdout, or null when it could not run or timed out. */
   runClaude: (args: string[], prompt: string) => string | null;
   /** Posts a comment on the ticket. */
   postComment: (body: string) => void;
-  /**
-   * The time now, read once, after the agent returns: the verdict, the stage move and the comment
-   * marker are stamped with it. Required, so a caller that forgets it does not compile (#156).
-   */
-  clock: () => Date;
 }
 
 export type IntakeRunResult =
@@ -72,7 +68,7 @@ export function runIntake(
     let stdout: string | null = null;
     const gate = launchAgent({ readVersion: deps.readVersion, spawn: () => { stdout = deps.runClaude(args, intakePrompt(inputFile)); return { exitCode: 0 }; } });
     if (!gate.launched) return { ok: false, reason: gate.message };
-    // `now` is from before the agent ran and may be minutes old: it dates the lock, nothing else.
+    // Read once: the verdict, the stage move and the comment marker share it. `now` is from before the agent ran and may be minutes old: it dates the lock, nothing else.
     const returnedAt = deps.clock();
 
     const run = stdout === null ? { unreadable: "claude did not run to completion (spawn failure or timeout)" } : lastResult(stdout);

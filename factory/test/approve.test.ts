@@ -136,6 +136,7 @@ function stub(answer: string | null, over: Partial<ApproveRunDeps> = {}) {
   const calls: { args: string[]; prompt: string; cwd: string }[] = [];
   const github: string[] = [];
   const deps: ApproveRunDeps = {
+    clock: () => now,
     readVersion: () => "2.1.400 (Claude Code)",
     worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
     runClaude: (args, prompt, cwd) => { calls.push({ args, prompt, cwd }); return answer; },

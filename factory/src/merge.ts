@@ -15,7 +15,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { attempt } from "./attempt.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
+import type { Clock } from "./clock.ts";
 import { gateReport } from "./gate.ts";
 import { acquireLock } from "./lock.ts";
 import type { ChecksResult } from "./merge-checks.ts";
@@ -25,7 +27,7 @@ import { jobId, readJob, writeJob } from "./store.ts";
 
 export type SyncResult = { ok: true; head: string } | { ok: false; reason: string };
 
-export interface MergeDeps {
+export interface MergeDeps extends Clock {
   /** The worktree for this issue on its own branch. Throws when it cannot be had. */
   worktree: (issue: number) => WorktreeInfo;
   /** Brings the branch up to date with the base. A conflict is `ok: false`, with the tree left as it was. */
@@ -36,8 +38,6 @@ export interface MergeDeps {
   push: (worktree: string, branch: string, base: string) => void;
   /** When the host merged the PR (its `merged_at`, ISO 8601), or null while it is not merged. */
   prMergedAt: (pr: number) => string | null;
-  /** The time now, read at each step: a merge waits for checks, so one start time would stamp the end too early. Defaults to `now`. */
-  clock?: () => Date;
   markReady: (pr: number) => void;
   /** Waits for the base branch's required checks on `sha` (bounded). `ok: false` carries why not. */
   awaitChecks: (base: string, sha: string) => ChecksResult;
@@ -93,11 +93,6 @@ function afterMerged(issue: number, config: Config, deps: Pick<MergeDeps, "close
   return { closed, problems };
 }
 
-/** Runs one side effect. A throw becomes a problem for a person to finish; returns whether it succeeded. */
-function attempt(problems: string[], what: string, f: () => void): boolean {
-  try { f(); return true; } catch (e) { problems.push(`${what}: ${e instanceof Error ? e.message : String(e)}`); return false; }
-}
-
 export function runMerge(root: string, issue: number, config: Config, deps: MergeDeps, now: Date): MergeResult {
   const jobDir = path.join(root, "factory/jobs", jobId(issue));
   if (!fs.existsSync(jobDir)) return { ok: false, reason: `no job folder ${jobDir}` };
@@ -120,22 +115,21 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     const refused = mergeRefusal(job, config);
     if (refused !== null) return { ok: false, reason: refused };
     const pr = job.pr as number;
-    const at = () => (deps.clock ? deps.clock() : now);
     const problems: string[] = [];
     function toHuman(reason: string): MergeResult {
-      job = transition(job, "needs-human", config, "merge", at(), { reason });
+      job = transition(job, "needs-human", config, "merge", deps.clock(), { reason });
       writeJob(root, job);
       attempt(problems, `could not comment on PR #${pr}`, () => deps.postComment(pr, `The factory could not merge this PR: ${reason}\n\nFix it and merge it yourself, send it back with \`job feedback ${issue}\`, or end it with \`job reject ${issue}\`.`));
       return { ok: true, stage: job.stage, outcome: "needs-human", reason, closed: false, problems };
     }
 
     // Already merged on the host (a person got there first, or an earlier run died after the merge): only record it.
-    let alreadyMerged: string | null;
-    try { alreadyMerged = deps.prMergedAt(pr); } catch (e) { return { ok: false, reason: `could not ask GitHub whether PR #${pr} is merged: ${e instanceof Error ? e.message : String(e)}` }; }
-    if (alreadyMerged !== null) {
+    let priorMergedAt: string | null;
+    try { priorMergedAt = deps.prMergedAt(pr); } catch (e) { return { ok: false, reason: `could not ask GitHub whether PR #${pr} is merged: ${e instanceof Error ? e.message : String(e)}` }; }
+    if (priorMergedAt !== null) {
       const recorded = job.stage === "approve" || (job.gate?.passed === true && job.gate.phase === "pre-merge" && job.gate.round === job.round);
       if (recorded) {
-        job = transition(job, "merged", config, "merge", at(), { prMerged: true, mergedAt: alreadyMerged });
+        job = transition(job, "merged", config, "merge", deps.clock(), { prMerged: true, mergedAt: priorMergedAt });
         writeJob(root, job);
         const after = afterMerged(issue, config, deps);
         problems.push(...after.problems);
@@ -147,7 +141,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     if (job.stage === "approve") {
       const why = refusal(job, "merging", config);
       if (why !== null) return { ok: false, reason: why };
-      job = transition(job, "merging", config, "merge", at());
+      job = transition(job, "merging", config, "merge", deps.clock());
       writeJob(root, job);
     }
 
@@ -161,7 +155,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     // The gate judges the branch as it will land, after the sync. Its result is on the job before anything is pushed.
     let gate: GateResult;
     try { gate = deps.gate(wt.path, job.round); } catch (e) { return toHuman(`the pre-merge gate could not run: ${e instanceof Error ? e.message : String(e)}`); }
-    job = recordGate(job, gate, at());
+    job = recordGate(job, gate, deps.clock());
     writeJob(root, job);
     if (!gate.passed) return toHuman(`the pre-merge gate failed.\n\n${gateReport(gate)}`);
 
@@ -174,10 +168,10 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     try { deps.mergePr(pr, config.mergeMethod, synced.head); } catch (e) { return toHuman(`GitHub refused the merge: ${e instanceof Error ? e.message : String(e)}`); }
 
     // `merged` only once the host says so, not when our request returned.
-    let confirmed: string | null = null;
-    try { confirmed = deps.prMergedAt(pr); } catch { /* unconfirmed: handled below */ }
-    if (confirmed === null) return toHuman(`the merge of PR #${pr} was requested but GitHub does not report it merged`);
-    job = transition(job, "merged", config, "merge", at(), { prMerged: true, mergedAt: confirmed });
+    let confirmedMergedAt: string | null = null;
+    try { confirmedMergedAt = deps.prMergedAt(pr); } catch { /* unconfirmed: handled below */ }
+    if (confirmedMergedAt === null) return toHuman(`the merge of PR #${pr} was requested but GitHub does not report it merged`);
+    job = transition(job, "merged", config, "merge", deps.clock(), { prMerged: true, mergedAt: confirmedMergedAt });
     writeJob(root, job);
     const after = afterMerged(issue, config, deps);
     problems.push(...after.problems);

@@ -331,7 +331,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-21).
 - **#145 (fixed, `e32fc38`, PR #153).** A merged job's issue kept `ready-for-factory` (reproduced on #83, #76, #77, #86 and #78). `runMerge` and `reconcileJob` now remove it. Re-proved live on the `job reconcile` path (#94); the `job merge` path is unit-tested only.
 - **#154 (fixed, `467e4d2`, PR #155; unit-tested, output not read live).** `job merge` printed `, #n closed` when the close had failed.
 - **#156 (fixed, PR #168; unit-tested, not shown live).** `runIntake` stamped the intake verdict and the stage move with the time before the agent ran. It now reads a required `clock` after the agent returns, so a comment posted while intake ran no longer counts as a reply.
-- **#157 (open).** Merge-path cleanup from the same reviews, including the job read-back missing from the already-merged failing-close test of #154.
+- **#157 (fixed, `a67ebe2`, PR #169; a refactor, unit-tested).** Merge-path cleanup from the same reviews: one `Clock` shape, one `attempt` helper, and the job read-back that the already-merged failing-close test of #154 was missing.
 - **#146 (open).** `reviewer-ui` and `reviewer-ux` read the diff only, not the running page.
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
 - **#135 (open).** The job does not record the worktree and branch, so cleanup works from guesses (the leftovers of #33, #34 and #72).

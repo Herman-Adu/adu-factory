@@ -105,8 +105,6 @@ export function prMergedAt(repo: string, pr: number, cwd?: string): string | nul
   return p["merged"] === true && typeof p["merged_at"] === "string" ? new Date(p["merged_at"]).toISOString() : null;
 }
 
-export const isPrMerged = (repo: string, pr: number, cwd?: string): boolean => prMergedAt(repo, pr, cwd) !== null;
-
 export function closeIssue(repo: string, n: number, cwd?: string): void {
   api(["-X", "PATCH", `repos/${repo}/issues/${n}`, "-f", "state=closed", "-f", "state_reason=completed"], cwd);
 }

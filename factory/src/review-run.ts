@@ -10,6 +10,7 @@ import path from "node:path";
 import { loadAgents, type Agent } from "./agents.ts";
 import { BUILD_FILE } from "./build.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
+import type { Clock } from "./clock.ts";
 import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
 import { agentsJson, lastResult } from "./intake-launch.ts";
 import { launchAgent } from "./launch.ts";
@@ -21,7 +22,7 @@ import type { Config, Job, Risk, Stage, Verdict } from "./schemas.ts";
 import { recordVerdict, transition, verdictOf } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
 
-export interface ReviewRunDeps {
+export interface ReviewRunDeps extends Clock {
   readVersion: () => string | null;
   /** The worktree for this issue on its own branch. Throws when it cannot be had. */
   worktree: (issue: number) => WorktreeInfo;
@@ -29,8 +30,6 @@ export interface ReviewRunDeps {
   diff: (worktree: string, base: string) => string;
   /** Runs `claude` in `cwd` with the prompt on stdin; its stdout, or null when it could not run or timed out. */
   runClaude: (args: string[], prompt: string, cwd: string) => Promise<string | null>;
-  /** The time now, read after the agent returns: the run takes minutes, so the start time would stamp the verdict too early. Defaults to `now`. */
-  clock?: () => Date;
 }
 
 export interface ReviewOutcome {
@@ -116,7 +115,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
       return { ok: false, reason: "the job changed while the reviewers ran; these results are for an older state and were not recorded" };
     }
 
-    const at = deps.clock ? deps.clock() : now;
+    const at = deps.clock();
     const reviews: ReviewOutcome[] = [];
     const failed: { agent: string; reason: string }[] = [];
     for (const { name, run } of runs) {
