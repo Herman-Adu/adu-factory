@@ -11,7 +11,7 @@
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
-//   node scripts/worktree.mjs next                          prints the first ready ticket of the open sprint issue
+//   node scripts/worktree.mjs next                          prints done sprints to close, the first ready ticket, and open issues in no sprint
 //   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed, a pull request, or held by others and not you
 //   node scripts/worktree.mjs finish <issue> [--waive-review "<reason>" --head <sha>]   land the PR, tear down, print the rung block
 //   node scripts/worktree.mjs reinstall [base]           exit 0 only if the range is a verified template re-install
@@ -481,7 +481,7 @@ function ghApi(root) {
   };
 }
 
-/** Print the first ready ticket of the sprint. */
+/** Print what to work on next: done sprints to close, the first ready ticket, unplanned issues. */
 function next() {
   console.log(nextTicket(ghApi(canonicalRoot())).join("\n"));
 }

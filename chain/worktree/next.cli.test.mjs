@@ -17,7 +17,7 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
-/** Run the engine with `routes`: substring of the gh call -> the JSON it prints. First match wins. */
+/** Run the engine with `routes`: substring of the gh call -> the JSON it prints. First match wins; no open issue unless a route says so. */
 function run(routes, ...args) {
   const preload = path.join(base, "fake-gh.mjs");
   fs.writeFileSync(
@@ -25,7 +25,7 @@ function run(routes, ...args) {
     `import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 const real = cp.execFileSync;
-const routes = ${JSON.stringify(routes)};
+const routes = ${JSON.stringify([...routes, ["issues?state=open", []]])};
 cp.execFileSync = (cmd, args, opts) => {
   if (cmd !== "gh") return real(cmd, args, opts);
   const call = args.join(" ");
@@ -39,7 +39,7 @@ syncBuiltinESMExports();
   return spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, ENGINE, ...args], { cwd: base, encoding: "utf8" });
 }
 
-const sprint = (number) => ({ number, title: `sprint ${number}` });
+const sprint = (number) => ({ number, title: `sprint ${number}`, state: "open", html_url: `https://github.com/o/r/issues/${number}` });
 const ticket = (number, extra = {}) => ({ number, title: `feat: ticket ${number}`, state: "open", assignees: [], comments: 0, html_url: `https://github.com/o/r/issues/${number}`, ...extra });
 const unblocked = ["/dependencies/blocked_by", []];
 const world = (subIssues, ...blocked) => [["labels=sprint", [sprint(100)]], ["issues/100/sub_issues", subIssues], ...blocked, unblocked];
@@ -70,7 +70,38 @@ describe("worktree.mjs next", () => {
 
   it("says plainly that the sprint is done", () => {
     const res = run(world([ticket(7, { state: "closed" }), ticket(8, { state: "closed" })]), "next");
-    expect(res.stdout.trim()).toBe("next: sprint #100 is done, all 2 sub-issues are closed");
+    expect(res.stdout.trim()).toBe("next: sprint #100 is done, all 2 sub-issues are closed: run the retro, then close #100");
+  });
+
+  it("rolls over a done sprint to the first ready ticket of the next open one, and says to close the done one", () => {
+    const routes = [
+      ["labels=sprint", [sprint(300), sprint(200), sprint(100)]],
+      ["issues/100/sub_issues", [ticket(6, { state: "closed" }), ticket(7, { state: "closed" })]],
+      ["issues/200/sub_issues", [ticket(8, { state: "closed" }), ticket(9)]],
+      ["issues/300/sub_issues", [ticket(10)]],
+      unblocked,
+    ];
+    const res = run(routes, "next");
+    expect(res.stdout.trimEnd().split("\n")).toEqual([
+      "next: sprint #100 is done, all 2 sub-issues are closed: run the retro, then close #100",
+      "next: #9 feat: ticket 9  (sprint #200)",
+      "      https://github.com/o/r/issues/9",
+      "      0 comments",
+      "      start-work #9",
+      "      also open: sprint #300 (the lowest number that is not done is current)",
+    ]);
+  });
+
+  it("does not roll over while the current sprint still has a ticket that waits", () => {
+    const routes = [
+      ["labels=sprint", [sprint(100), sprint(200)]],
+      ["issues/100/sub_issues", [ticket(7, { assignees: [{ login: "ann" }] })]],
+      ["issues/200/sub_issues", [ticket(8)]],
+      unblocked,
+    ];
+    const res = run(routes, "next");
+    expect(res.stdout).toContain("next: no ticket in sprint #100 is ready");
+    expect(res.stdout).not.toContain("start-work");
   });
 
   it("with open tickets but none ready, names why each waits and does not call the sprint done", () => {
@@ -83,7 +114,7 @@ describe("worktree.mjs next", () => {
   });
 
   it("with several open sprint issues the lowest number is current, and the others are named", () => {
-    const routes = [["labels=sprint", [sprint(200), sprint(100), { number: 50, pull_request: {} }]], ["issues/100/sub_issues", [ticket(7)]], unblocked];
+    const routes = [["labels=sprint", [sprint(200), sprint(100), { number: 50, pull_request: {} }]], ["issues/100/sub_issues", [ticket(7)]], ["issues/200/sub_issues", []], unblocked];
     const res = run(routes, "next");
     expect(res.stdout).toContain("(sprint #100)");
     expect(res.stdout).toContain("also open: sprint #200");
@@ -93,6 +124,34 @@ describe("worktree.mjs next", () => {
     const res = run([["labels=sprint", []]], "next");
     expect(res.status).toBe(0);
     expect(res.stdout.trim()).toBe("next: no open issue labelled `sprint`");
+  });
+
+  it("names the open issues in no open sprint, newest first, and leaves out pull requests and planned ones", () => {
+    const open = [sprint(100), sprint(200), ticket(7), ticket(8), ticket(41), ticket(43), ticket(42, { pull_request: {} })];
+    const routes = [
+      ["labels=sprint", [sprint(100), sprint(200)]],
+      ["issues/100/sub_issues", [ticket(7)]],
+      ["issues/200/sub_issues", [ticket(8)]],
+      ["issues?state=open", open],
+      unblocked,
+    ];
+    const res = run(routes, "next");
+    expect(res.stdout).toContain("start-work #7");
+    expect(res.stdout.trimEnd().split("\n").at(-1)).toBe("      in no open sprint: 2 open issues (#43, #41)");
+  });
+
+  it("counts every unplanned issue but names only the ten newest", () => {
+    const open = Array.from({ length: 12 }, (_, i) => ticket(i + 1));
+    const res = run([["labels=sprint", []], ["issues?state=open", open]], "next");
+    expect(res.stdout.trimEnd().split("\n")).toEqual([
+      "next: no open issue labelled `sprint`",
+      "      in no open sprint: 12 open issues (#12, #11, #10, #9, #8, #7, #6, #5, #4, #3 and 2 more)",
+    ]);
+  });
+
+  it("names unplanned issues when every sprint is done", () => {
+    const res = run(world([ticket(7, { state: "closed" })], ["issues?state=open", [sprint(100), ticket(41)]]), "next");
+    expect(res.stdout.trimEnd().split("\n").at(-1)).toBe("      in no open sprint: 1 open issue (#41)");
   });
 
   it("a sprint with no sub-issues is not done", () => {
@@ -107,6 +166,12 @@ describe("worktree.mjs next right after a merge", () => {
     const subs = [ticket(7), ticket(8)];
     const pages = (route) => (route.includes("labels=") ? [sprint(100)] : route.includes("sub_issues") ? subs : route.includes("/issues/8/") ? [{ number: 7, state: "open" }] : []);
     expect(nextTicket({ pages }, { finished: "7" })).toContain("      start-work #8");
+  });
+
+  it("does not list the finished issue as unplanned", async () => {
+    const { nextTicket } = await import("./next.mjs");
+    const pages = (route) => (route.includes("issues?state=open") ? [ticket(7), ticket(41)] : []);
+    expect(nextTicket({ pages }, { finished: "7" }).at(-1)).toBe("      in no open sprint: 1 open issue (#41)");
   });
 });
 

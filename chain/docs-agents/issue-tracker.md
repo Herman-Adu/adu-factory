@@ -85,11 +85,16 @@ Read the issue and its comments (above).
 ## Sprints
 
 A sprint is an open issue labelled `sprint`. Its sub-issues, in order, are the
-plan; facts about a ticket are comments on that ticket. With several open sprint
-issues, the lowest number is current.
+plan; facts about a ticket are comments on that ticket. A sprint is done when it
+has sub-issues and all are closed. With several open sprint issues, the lowest
+number that is not done is current.
 
 `node scripts/worktree.mjs next` prints the first open, unassigned sub-issue with
-no open blocker, and `finish` prints the same after teardown. Any closed blocker
+no open blocker, and `finish` prints the same after teardown. For each done
+sprint still open it first says to run the retro and close it, then goes on to
+the current one. Its last line counts the open issues that are a sub-issue of no
+open sprint and names the ten newest: add each to a sprint or leave it on
+purpose. Any closed blocker
 releases its dependants, including one closed as not planned. The factory's
 frontier is stricter (it wants a merged PR), so a ticket closed without one is
 not a safe blocker for factory jobs. `start-work` claims
