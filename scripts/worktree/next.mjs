@@ -2,6 +2,8 @@
 // sub-issues, in order, are the plan. Nothing is stored: every answer is read from GitHub. `gh`
 // comes in from the caller (`get` one object, `pages` a whole list, `post` and `remove` writes).
 
+import { failure } from "./lib.mjs";
+
 export const SPRINT_LABEL = "sprint";
 /** How many unplanned issues are named; the rest are counted. */
 const UNPLANNED_NAMED = 10;
@@ -9,8 +11,14 @@ const UNPLANNED_NAMED = 10;
 const repoRoute = (route) => `repos/{owner}/{repo}/${route}`;
 const logins = (issue) => (issue.assignees ?? []).map((a) => a.login);
 
+/** The open issues, pull requests left out, lowest number first. `filter` narrows the query. */
+const openIssues = (pages, filter = "") =>
+  pages(repoRoute(`issues?${filter}state=open&per_page=100`))
+    .filter((i) => !i.pull_request)
+    .sort((a, b) => a.number - b.number);
+
 /** The first ready ticket of a sprint, or why none is. */
-function firstReady(pages, { sprint, subs }, stillOpen) {
+function reportSprint(pages, sprint, subs, stillOpen) {
   if (!subs.length) return [`next: sprint #${sprint.number} has no sub-issues`];
   const waiting = [];
   for (const t of subs.filter(stillOpen)) {
@@ -37,16 +45,16 @@ function firstReady(pages, { sprint, subs }, stillOpen) {
 }
 
 /** One line counting the open issues that no open sprint plans, the newest named; nothing when there are none. */
-function unplanned(pages, plans, stillOpen) {
+function reportUnplanned(pages, planned, stillOpen) {
   // By URL, not number: a sub-issue can live in another repository.
-  const planned = new Set(plans.flatMap(({ sprint, subs }) => [sprint, ...subs]).map((i) => i.html_url));
-  const loose = pages(repoRoute("issues?state=open&per_page=100"))
-    .filter((i) => !i.pull_request && stillOpen(i) && !planned.has(i.html_url))
-    .sort((a, b) => b.number - a.number);
-  if (!loose.length) return [];
-  const names = loose.slice(0, UNPLANNED_NAMED).map((i) => `#${i.number}`).join(", ");
-  const more = loose.length > UNPLANNED_NAMED ? ` and ${loose.length - UNPLANNED_NAMED} more` : "";
-  return [`      in no open sprint: ${loose.length} open issue${loose.length === 1 ? "" : "s"} (${names}${more})`];
+  const urls = new Set(planned.map((i) => i.html_url));
+  const unplanned = openIssues(pages)
+    .filter((i) => stillOpen(i) && !urls.has(i.html_url))
+    .reverse();
+  if (!unplanned.length) return [];
+  const names = unplanned.slice(0, UNPLANNED_NAMED).map((i) => `#${i.number}`).join(", ");
+  const more = unplanned.length > UNPLANNED_NAMED ? ` and ${unplanned.length - UNPLANNED_NAMED} more` : "";
+  return [`      in no open sprint: ${unplanned.length} open issue${unplanned.length === 1 ? "" : "s"} (${names}${more})`];
 }
 
 /**
@@ -58,19 +66,32 @@ function unplanned(pages, plans, stillOpen) {
  */
 export function nextTicket({ pages }, { finished } = {}) {
   const stillOpen = (i) => i.state === "open" && String(i.number) !== String(finished);
-  const plans = pages(repoRoute(`issues?labels=${SPRINT_LABEL}&state=open&per_page=100`))
-    .filter((i) => !i.pull_request)
-    .sort((a, b) => a.number - b.number)
-    .map((sprint) => ({ sprint, subs: pages(repoRoute(`issues/${sprint.number}/sub_issues?per_page=100`)) }));
-  // An empty sprint is not done: it is still to be planned.
-  const isDone = ({ subs }) => subs.length > 0 && !subs.some(stillOpen);
-  const [current, ...later] = plans.filter((p) => !isDone(p));
+  const subIssues = (sprint) => pages(repoRoute(`issues/${sprint.number}/sub_issues?per_page=100`));
+  const sprints = openIssues(pages, `labels=${SPRINT_LABEL}&`);
+  const lines = sprints.length ? [] : [`next: no open issue labelled \`${SPRINT_LABEL}\``];
 
-  const lines = plans.filter(isDone).map(({ sprint, subs }) => `next: sprint #${sprint.number} is done, all ${subs.length} sub-issues are closed: run the retro, then close #${sprint.number}`);
-  if (!plans.length) lines.push(`next: no open issue labelled \`${SPRINT_LABEL}\``);
-  if (current) lines.push(...firstReady(pages, current, stillOpen));
-  if (later.length) lines.push(`      also open: ${later.map(({ sprint }) => `sprint #${sprint.number}`).join(", ")} (the lowest number that is not done is current)`);
-  return [...lines, ...unplanned(pages, plans, stillOpen)];
+  const planned = [...sprints];
+  const later = [...sprints];
+  while (later.length) {
+    const sprint = later.shift();
+    const subs = subIssues(sprint);
+    planned.push(...subs);
+    // An empty sprint is not done: it is still to be planned.
+    if (!subs.length || subs.some(stillOpen)) {
+      lines.push(...reportSprint(pages, sprint, subs, stillOpen));
+      break;
+    }
+    lines.push(`next: sprint #${sprint.number} is done, all ${subs.length} sub-issues are closed: run the retro, then close #${sprint.number}`);
+  }
+  if (later.length) lines.push(`      also open: ${later.map((s) => `sprint #${s.number}`).join(", ")} (the lowest number that is not done is current)`);
+
+  // Extra reads the ticket does not need, so a failure here is a note and never loses the ticket.
+  try {
+    lines.push(...reportUnplanned(pages, [...planned, ...later.flatMap(subIssues)], stillOpen));
+  } catch (e) {
+    lines.push(`      could not read which open issues are in no open sprint (${failure(e)})`);
+  }
+  return lines;
 }
 
 /**

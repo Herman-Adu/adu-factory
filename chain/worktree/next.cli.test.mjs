@@ -175,6 +175,41 @@ describe("worktree.mjs next right after a merge", () => {
   });
 });
 
+describe("nextTicket reads", () => {
+  /** `pages` over a table: substring of the route -> the list, or an Error to throw. */
+  const reader = (table) => ({
+    pages: (route) => {
+      const answer = table.find(([part]) => route.includes(part))?.[1] ?? [];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+  });
+  const two = ["labels=sprint", [sprint(100), sprint(200)]];
+  const ready = ["issues/100/sub_issues", [ticket(7)]];
+
+  const unreadable = [{ what: "the open issues", part: "issues?state=open" }, { what: "a later sprint", part: "issues/200/sub_issues" }];
+  it.each(unreadable)("still prints the ticket when $what cannot be read, and says the count is missing", async ({ part }) => {
+    const { nextTicket } = await import("./next.mjs");
+    const lines = nextTicket(reader([two, ready, [part, new Error("HTTP 502")]]));
+    expect(lines).toContain("      start-work #7");
+    expect(lines.at(-1)).toBe("      could not read which open issues are in no open sprint (HTTP 502)");
+  });
+
+  it("a planned ticket in another repository does not hide the local issue with its number", async () => {
+    const { nextTicket } = await import("./next.mjs");
+    const foreign = ticket(41, { html_url: "https://github.com/o/other/issues/41" });
+    const lines = nextTicket(reader([two, ["issues/100/sub_issues", [ticket(7), foreign]], ["issues?state=open", [ticket(7), ticket(41)]]]));
+    expect(lines.at(-1)).toBe("      in no open sprint: 1 open issue (#41)");
+  });
+
+  it("stops at an empty sprint after a done one: it is still to be planned", async () => {
+    const { nextTicket } = await import("./next.mjs");
+    const lines = nextTicket(reader([["labels=sprint", [sprint(100), sprint(200), sprint(300)]], ["issues/100/sub_issues", [ticket(7, { state: "closed" })]], ["issues/300/sub_issues", [ticket(9)]]]));
+    expect(lines).toContain("next: sprint #200 has no sub-issues");
+    expect(lines).not.toContain("      start-work #9");
+  });
+});
+
 describe("worktree.mjs claim", () => {
   const me = ["api user", { login: "ann" }];
 

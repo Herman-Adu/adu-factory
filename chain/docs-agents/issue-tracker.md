@@ -90,15 +90,16 @@ has sub-issues and all are closed. With several open sprint issues, the lowest
 number that is not done is current.
 
 `node scripts/worktree.mjs next` prints the first open, unassigned sub-issue with
-no open blocker, and `finish` prints the same after teardown. For each done
-sprint still open it first says to run the retro and close it, then goes on to
-the current one. Its last line counts the open issues that are a sub-issue of no
-open sprint and names the ten newest: add each to a sprint or leave it on
-purpose. Any closed blocker
+no open blocker, and `finish` prints the same after teardown. Any closed blocker
 releases its dependants, including one closed as not planned. The factory's
 frontier is stricter (it wants a merged PR), so a ticket closed without one is
 not a safe blocker for factory jobs. `start-work` claims
 the ticket with `node scripts/worktree.mjs claim <n>`.
+
+A done sprint that comes before the current one is named first, with the
+instruction to run the retro and close it. Open issues that are a sub-issue of
+no open sprint are counted on the last line, the ten newest named: add each to a
+sprint, or leave it out on purpose.
 
 ## Wayfinding operations
 
