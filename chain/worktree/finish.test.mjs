@@ -206,7 +206,7 @@ describe("finish: ready and checks", () => {
 // These three refusals are not about a thread, so none sends the owner to the station that resolves threads.
 describe("finish: what to run next when there is no thread to resolve", () => {
   const AGAIN = "then node scripts/worktree.mjs finish 7";
-  const GATE = "a new head must pass the review gate: if node scripts/worktree.mjs gate 9 refuses it, the owner requests Copilot's review from the PR's Reviewers control";
+  const GATE = "a new head must pass the review gate, docs/agents/copilot-review.md: finish checks it and says what is missing";
   const cases = {
     "a dirty worktree": { over: { dirty: true }, fix: "commit and push them" },
     "unpushed or diverged commits": { over: { head: "d".repeat(40) }, fix: "push or discard them" },
@@ -223,6 +223,15 @@ describe("finish: what to run next when there is no thread to resolve", () => {
     const { over, fix } = cases[name];
     const { env } = world({ ...over, review: "copilot" });
     expect((await refusal(() => finish("7", env))).next).toBe(`${fix} (${GATE}), ${AGAIN}`);
+  });
+
+  it.each(Object.keys(cases))("%s with a thread open too: the next run names the station, before any check", async (name) => {
+    const { env, w, calls } = world({ ...cases[name].over, review: "local" });
+    await refusal(() => finish("7", env));
+    Object.assign(w, { dirty: false, head: SHA, threads: 1 });
+    calls.length = 0;
+    expect((await refusal(() => finish("7", env))).next).toBe("/resolve-review-suggestions 9");
+    expect(calls.some((c) => c.startsWith("checks"))).toBe(false);
   });
 
   it.each(["local", "copilot"])("%s mode still names the station when a thread is open", async (review) => {

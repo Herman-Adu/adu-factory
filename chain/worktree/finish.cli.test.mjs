@@ -13,6 +13,25 @@ const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "wo
 let base;
 let repo;
 let tree;
+
+/** Preload that answers `gh`: no pages, a pull by its own route, and `pulls` for any other. */
+function fakeGh(pulls) {
+  fs.writeFileSync(
+    path.join(base, "fake-gh.mjs"),
+    `import cp from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const real = cp.execFileSync;
+const pulls = ${JSON.stringify(pulls)};
+cp.execFileSync = (cmd, args, opts) => {
+  if (cmd !== "gh") return real(cmd, args, opts);
+  if (args.includes("--slurp")) return "[[]]";
+  return JSON.stringify(pulls.find((p) => args.some((a) => a.endsWith("/pulls/" + p.number))) ?? pulls);
+};
+syncBuiltinESMExports();
+`,
+  );
+}
+
 beforeEach(() => {
   base = fs.mkdtempSync(path.join(os.tmpdir(), "finish-cli-"));
   repo = path.join(base, "repo");
@@ -24,15 +43,7 @@ beforeEach(() => {
   git("add", "-A");
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
   git("worktree", "add", "-q", "-b", "feat/7-x", tree);
-  fs.writeFileSync(
-    path.join(base, "fake-gh.mjs"),
-    `import cp from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
-const real = cp.execFileSync;
-cp.execFileSync = (cmd, args, opts) => (cmd === "gh" ? JSON.stringify(args.includes("--slurp") ? [[]] : []) : real(cmd, args, opts));
-syncBuiltinESMExports();
-`,
-  );
+  fakeGh([]);
 });
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
@@ -71,22 +82,7 @@ describe("worktree.mjs finish", () => {
 
   it("reads the review mode from worktree.config.json: in local mode a dirty worktree is not sent to a review station", () => {
     fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, review: "local", verify: { steps: ["test"] } }));
-    const pr = { number: 9, state: "open", draft: true, head: { ref: "feat/7-x", sha: "a".repeat(40) }, base: { ref: "main" } };
-    fs.writeFileSync(
-      path.join(base, "fake-gh.mjs"),
-      `import cp from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
-const real = cp.execFileSync;
-const pr = ${JSON.stringify(pr)};
-cp.execFileSync = (cmd, args, opts) => {
-  if (cmd !== "gh") return real(cmd, args, opts);
-  const call = args.join(" ");
-  if (call.includes("--slurp")) return "[[]]";
-  return JSON.stringify(call.endsWith("/pulls/9") ? pr : [pr]);
-};
-syncBuiltinESMExports();
-`,
-    );
+    fakeGh([{ number: 9, state: "open", draft: true, head: { ref: "feat/7-x", sha: "a".repeat(40) }, base: { ref: "main" } }]);
     fs.writeFileSync(path.join(tree, "stray.txt"), "x");
     const res = run(repo, "7");
     expect(res.status).toBe(3);

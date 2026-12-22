@@ -116,10 +116,10 @@ export async function finish(issue, env, { waiver } = {}) {
     return teardown(env, { issue, branch, tree, pr, mergeSha: pr.merge_commit_sha, cleared: sha });
   }
 
-  // What to run after a fix that moves the head. It never names /resolve-review-suggestions: only an open
-  // thread needs that station, and threadsOpen names it, on this run or the next. In copilot mode a new
-  // head is cleared only by the gate, so say who acts if it is not.
-  const headGate = env.review === "local" ? "" : ` (a new head must pass the review gate: if node scripts/worktree.mjs gate ${pr.number} refuses it, the owner requests Copilot's review from the PR's Reviewers control)`;
+  // What to run after a fix. Of finish's refusals only threadsOpen names /resolve-review-suggestions: an open
+  // thread met here is caught by the next run, before CI. In copilot mode a new head must be cleared again;
+  // that run's gate knows whether a review is pending, missing or not needed, so this never says to request one.
+  const headGate = env.review === "local" ? "" : " (a new head must pass the review gate, docs/agents/copilot-review.md: finish checks it and says what is missing)";
   const afterPush = (fix) => `${fix}${headGate}, then ${again}`;
 
   // 3. Refuse, cheaply, before a CI run starts: the worktree holds nothing the PR lacks and no thread is open.
