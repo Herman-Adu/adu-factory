@@ -62,7 +62,7 @@ It needs a job already in `build` (past intake), a reachable `claude` and `gh`, 
 draft PR. Run it from a checkout of the repo that hosts the job, not from this one. It prints turns
 and cost for each run. Intake costs $0.05 to $0.09 a run on top.
 
-The proof repo is `Herman-Adu/factory-fixture`, re-installed at template `50cc755` (its PRs #13, #17,
+The proof repo is `Herman-Adu/factory-fixture`, re-installed at a template commit from PR #104 (squashed as `95d9fba`) (its PRs #13, #17,
 #23). The factory serves many repos, so it is proved on one made for that, never on a product repo.
 
 | Ticket | Case | Round | Outcome | Turns | Cost |

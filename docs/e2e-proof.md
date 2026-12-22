@@ -53,7 +53,7 @@ Evidence, all measured on `strong` (`docs/build-agent.md`, `docs/intake-suite.md
    the sha in force.
 3. **Open Claude Code in the fixture's main checkout** and run each scenario from there.
 4. **The fixture support change is merged.** `factory-fixture#45` is done (`factory-fixture#39` was closed as superseded;
-   `factory-fixture#46` merged as `442b3c6`). It carries `src/badge.ts` (the UI file for S8), `src/frozen.ts` and its
+   `factory-fixture#46` merged as `factory-fixture@442b3c6`). It carries `src/badge.ts` (the UI file for S8), `src/frozen.ts` and its
    protected `src/frozen.test.ts` (S10), and `factory/config.json` synced with the template:
    `reviewer-ux` routed for `ui` and `reviewerTiers`. Without it S8 cannot show `reviewer-ux`. Record the
    fixture sha in each row of S8 to S11b.
@@ -97,7 +97,7 @@ them is a separate change in `Herman-Adu/factory-fixture`.
   record it as "ticket conflict", not as a pipeline FAIL, and file the split (one file per function) in
   the fixture. A pass is still both jobs `merged`.
   The builder is now allowed to run the conflict round (#123: `git fetch origin`, `git merge origin/<base>`,
-  a plain push; force push, hard reset and any other merge stay denied). **Re-proved live (2026-12-17, #68):** merge commit `f5859fa` with two parents, a plain push, no force push.
+  a plain push; force push, hard reset and any other merge stay denied). **Re-proved live (2026-12-17, #68):** merge commit `factory-fixture@f5859fa` with two parents, a plain push, no force push.
 - **S10 and S3 cannot be forced by a ticket** (three attempts, $1.59: #29, #86, #91). The builder is told the protected paths and returns ESCALATE (recorded as BLOCKED) in round 1, as #42 did, which is S6a again; a ticket that needs a protected path is refused by intake before build (#91), which v2 does not do; a careful builder and two reviewers do not produce a reviewer CHANGES (#29, #86). The scenario rows say "not provoked"; do not call a run that lands there a pass.
 
 ## After the proof: the fixture stays public
@@ -175,7 +175,7 @@ verdict costs in the 23 `job.json` files); $12.54 with #91's $0.13, which cleanu
 These totals are the proof's own: the merge-path re-proof of job #94 came after it and is not in them.
 
 ### S1 happy path (2026-12-16)
-- template sha / autoMerge: `5e7076e`, `autoMerge: true` (fixture `819c821` to `b7b1566`; queue label was still `ready-for-agent`, #117)
+- template sha / autoMerge: `5e7076e`, `autoMerge: true` (fixture `factory-fixture@819c821` to `factory-fixture@b7b1566`; queue label was still `ready-for-agent`, #117)
 - tickets and jobs: #26 (PR #51), #27 (PR #52)
 - result: PASS (both `merged`, round 1)
 - stages reached, rounds, verdicts: queued, intake, build, gate, review, approve, merging, merged. `reviewer-spec` and `reviewer-standards` APPROVE, approver APPROVE. #27 stopped at intake `NEEDS-INFO` ("the surface label does not match what the ticket describes"), a person answered, intake PROCEED, then the same chain: a `needs-info` round does not fail S1 (#116)
@@ -186,10 +186,10 @@ These totals are the proof's own: the merge-path re-proof of job #94 came after 
 - source: `adu-factory#114` (its result list), `job.json` of #26 and #27
 
 ### S2 `autoMerge: false`, human merge, reconcile (2026-12-21)
-- template sha / autoMerge: `ac078a4`, `false` (fixture#88, PR #89, `e76beda`)
-- tickets and jobs: fixture #78, job #78, PR #90, merge `b9bfa26`
+- template sha / autoMerge: `ac078a4`, `false` (fixture#88, PR #89, `factory-fixture@e76beda`)
+- tickets and jobs: fixture #78, job #78, PR #90, merge `factory-fixture@b9bfa26`
 - result: PASS
-- stages reached, rounds, verdicts: queued 16:00:22 to approve 16:03:41, one round; intake PROCEED (medium), builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE, approver APPROVE. The job stopped at `approve`; the queue line read `merge PR #90, then run job reconcile 78`. A person merged PR #90 (16:06:54Z); GitHub closed #78 at the merge (16:06:56Z, by `b9bfa26`). The operator then typed `reconcile 78 (PR #90 is merged)` and `job reconcile 78` moved the job to `merged`. Worktree and branches gone, fixture `main` at `b9bfa26`
+- stages reached, rounds, verdicts: queued 16:00:22 to approve 16:03:41, one round; intake PROCEED (medium), builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE, approver APPROVE. The job stopped at `approve`; the queue line read `merge PR #90, then run job reconcile 78`. A person merged PR #90 (16:06:54Z); GitHub closed #78 at the merge (16:06:56Z, by `factory-fixture@b9bfa26`). The operator then typed `reconcile 78 (PR #90 is merged)` and `job reconcile 78` moved the job to `merged`. Worktree and branches gone, fixture `main` at `factory-fixture@b9bfa26`
 - cost: $0.52 (job.json: $0.0261 + $0.2206 + $0.0890 + $0.1099 + $0.0718)
 - wall time: about 3 min 20 s to approve; `merged` is stamped 16:07:49
 - hand-edits or hand-typed job commands: none; the merge is the designed manual step. The typed `reconcile 78 (PR #90 is merged)` line is not a documented form: after the merge, type `/factory run`. The queue then says `PR #n is merged: reconcile` (`planQueue` plans it from the job, because `Closes #n` has already closed the issue) and the skill runs `job reconcile` (`SKILL.md`, "Next step, by stage"). GitHub closes the issue at the merge, so `, #n closed` in the output means the factory's own close call succeeded on an already closed issue
@@ -198,7 +198,7 @@ These totals are the proof's own: the merge-path re-proof of job #94 came after 
 
 ### S2 re-run: merge-path re-proof of #144 and #145; #154 not shown (2026-12-21)
 - template sha / autoMerge: `467e4d2`, `false` (the fixture's `factory.lock.json` and `factory/config.json`)
-- tickets and jobs: fixture #94, job #94, PR #95, merge `6bab641`
+- tickets and jobs: fixture #94, job #94, PR #95, merge `factory-fixture@6bab641`
 - result: PASS. #144 and #145 **proved live on the `job reconcile` path**; #154 **not shown live**
 - stages reached, rounds, verdicts: queued 20:31:52, intake, build, gate, review, approve; the approver's `APPROVE` at 20:35:32, one round, risk medium. intake and builder PROCEED, gate typecheck and test pass, `reviewer-spec` and `reviewer-standards` APPROVE. A person merged PR #95 (`gh pr merge 95 --squash`, 20:43:37Z), then `/factory run` planned `reconcile` from the job, although `Closes #94` had already closed the issue (#120 again)
 - #144: `merged` and `finishedAt` are 20:43:37.000Z, equal to GitHub's `merged_at` (on S2's #78 the stamp was 55 s late)
@@ -212,7 +212,7 @@ These totals are the proof's own: the merge-path re-proof of job #94 came after 
 
 ### S3 reviewer CHANGES to round 2: NOT PROVOKED (two attempts)
 - template sha / autoMerge: `d059eb2` (#29), `ac078a4` (#86); `true`
-- tickets and jobs: #29 (PR #57), #86 (PR #87, merge `2a892dd`); a third try, #91, is under S10
+- tickets and jobs: #29 (PR #57), #86 (PR #87, merge `factory-fixture@2a892dd`); a third try, #91, is under S10
 - result: **not provoked, not a pass.** Both jobs merged in round 1 on APPROVE from every reviewer
 - stages reached, rounds, verdicts: #29 queued 20:48 to merged 20:51. #86: gate `typecheck:0`, `test:0`; `reviewer-spec` named both body-only requirements (no mutation, numeric order) and traced them in `[...values].sort((a, b) => a - b)` and two tests
 - cost: #29 $0.71, #86 $0.75; two attempts $1.46
@@ -231,7 +231,7 @@ First run (2026-12-16, template `d059eb2`):
 Re-run (2026-12-17, template `197e870`):
 - tickets and jobs: #67 (PR #70), #68 (PR #69)
 - result: PASS for resume, lock takeover and #123; **#119 not proved** (the orchestrator serialised the two merges itself)
-- stages reached, rounds, verdicts: both resumed at `build, round 1` after the kill; `build.lock` owners 30640 and 43972 were dead and were replaced by 41280 and 46136; no child `claude` survived. #68 took a base conflict: the builder made merge commit `f5859fa` (two parents), a plain push, no force push, both functions kept, `main` at `4402040`. #67 merged round 1, #68 merged round 2
+- stages reached, rounds, verdicts: both resumed at `build, round 1` after the kill; `build.lock` owners 30640 and 43972 were dead and were replaced by 41280 and 46136; no child `claude` survived. #68 took a base conflict: the builder made merge commit `factory-fixture@f5859fa` (two parents), a plain push, no force push, both functions kept, `main` at `factory-fixture@4402040`. #67 merged round 1, #68 merged round 2
 - cost: #67 $0.65, #68 $1.07 (round 1 builder $0.167, round 2 builder $0.327)
 - hand-edits or hand-typed job commands: none
 - findings: #133 (a conflict should go back to the builder on its own, not to `needs-human`)
@@ -278,7 +278,7 @@ Re-run (2026-12-17, template `197e870`):
 First run (`d059eb2`, #40, PR #58, $0.61): `reviewer-ui` and `reviewer-ux` present, all four reviewers and the approver APPROVE; the merge was refused as behind `main` after #29 merged first, the job went to `needs-human`, and a person merged PR #58 (#119, #120). **FAIL on merge.**
 
 Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
-- tickets and jobs: #83, PR #85, merge `5a6c040`
+- tickets and jobs: #83, PR #85, merge `factory-fixture@5a6c040`
 - result: PASS for routing and merge; **the reviews read the diff only**
 - stages reached, rounds, verdicts: queued 15:05:56, intake, build, gate, review, approve, merging, merged, one round. `reviewer-spec`, `reviewer-standards`, `reviewer-ui`, `reviewer-ux` each APPROVE, approver APPROVE. One commit, no sync needed; issue closed, branch and worktree removed
 - cost: $0.726 (intake .081, builder .318, spec .047, standards .059, ui .056, ux .047, approver .117); about 4 min 40 s
@@ -317,8 +317,8 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - findings: runbook wording fixed (see S11b row)
 
 ### #119 merge lock and #137 CI group (2026-12-17 and 2026-12-18)
-- 2026-12-17/18, `197e870`, jobs #71 (PR #73, $0.58) and #72 (PR #74, $0.60): #71 merged; #72's sync push (`ab4f930`, two parents) was a `synchronize` on a still-draft PR whose skipped `verify` cancelled the real `ready_for_review` run in the shared `ci-pr-<n>` group; the merge was refused with `required check failed: verify`; re-running by hand and merging PR #74 by hand makes this attempt a **FAIL**. Filed and fixed as #137 (`118221a`, PR #138)
-- 2026-12-18, `118221a`, jobs #76 (PR #80, $0.73) and #77 (PR #81, $0.60), total $1.33, 6 min 44 s from `create` to the last merge: both `merging` at 16:06:58 and 16:07:00, #76 merged 16:07:57; #77 got a plain-push sync commit `9470aac` (two parents) at 16:08:11, then merged 16:09:17 with no `needs-human`. **#137 CI layer proved live**: the draft-time `CI` run was `skipped` and the real run finished `success` on attempt 1, not cancelled. **#137 re-run layer not exercised** (nothing was cancelled). #119's outcome held, but there is no lock log, so the lock itself is not shown
+- 2026-12-17/18, `197e870`, jobs #71 (PR #73, $0.58) and #72 (PR #74, $0.60): #71 merged; #72's sync push (`factory-fixture@ab4f930`, two parents) was a `synchronize` on a still-draft PR whose skipped `verify` cancelled the real `ready_for_review` run in the shared `ci-pr-<n>` group; the merge was refused with `required check failed: verify`; re-running by hand and merging PR #74 by hand makes this attempt a **FAIL**. Filed and fixed as #137 (`118221a`, PR #138)
+- 2026-12-18, `118221a`, jobs #76 (PR #80, $0.73) and #77 (PR #81, $0.60), total $1.33, 6 min 44 s from `create` to the last merge: both `merging` at 16:06:58 and 16:07:00, #76 merged 16:07:57; #77 got a plain-push sync commit `factory-fixture@9470aac` (two parents) at 16:08:11, then merged 16:09:17 with no `needs-human`. **#137 CI layer proved live**: the draft-time `CI` run was `skipped` and the real run finished `success` on attempt 1, not cancelled. **#137 re-run layer not exercised** (nothing was cancelled). #119's outcome held, but there is no lock log, so the lock itself is not shown
 - findings: `ci.yml` is not in `chain-manifest.mjs`, so the installer does not ship the #137 CI fix and the fixture needed it by hand (fixture#75); the skill stated intake verdicts it had not read, which became #139 (fixed, proved on #83)
 
 ## Findings
@@ -331,7 +331,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-21).
 - **#145 (fixed, `e32fc38`, PR #153).** A merged job's issue kept `ready-for-factory` (reproduced on #83, #76, #77, #86 and #78). `runMerge` and `reconcileJob` now remove it. Re-proved live on the `job reconcile` path (#94); the `job merge` path is unit-tested only.
 - **#154 (fixed, `467e4d2`, PR #155; unit-tested, output not read live).** `job merge` printed `, #n closed` when the close had failed.
 - **#156 (fixed, PR #168; unit-tested, not shown live).** `runIntake` stamped the intake verdict and the stage move with the time before the agent ran. It now reads a required `clock` after the agent returns, so a comment posted while intake ran no longer counts as a reply.
-- **#157 (fixed, `a67ebe2`, PR #169; a refactor, unit-tested).** Merge-path cleanup from the same reviews: one `Clock` shape, one `attempt` helper, and the job read-back that the already-merged failing-close test of #154 was missing.
+- **#157 (fixed, `2987af8`, PR #169; a refactor, unit-tested).** Merge-path cleanup from the same reviews: one `Clock` shape, one `attempt` helper, and the job read-back that the already-merged failing-close test of #154 was missing.
 - **#146 (open).** `reviewer-ui` and `reviewer-ux` read the diff only, not the running page.
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
 - **#135 (open).** The job does not record the worktree and branch, so cleanup works from guesses (the leftovers of #33, #34 and #72).
