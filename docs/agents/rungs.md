@@ -49,12 +49,13 @@ The flow (`copilot` mode; in `local` mode `make-pr` ends with `← next: finish-
   bare skill name or a branch switch.
 - Leading slashes are omitted on purpose: the station lines are a format, not
   commands to run. The two exceptions are the indented commands under an unticked
-  `finish-work`, two ways to run it, each meant to be pasted as it stands:
+  `finish-work`, two ways to run it, meant to be pasted:
   under `terminal:`, `cd <root>; node scripts/worktree.mjs finish <issue>`;
   under `Claude Code:`, `/finish-work <issue>`, in a session at the canonical root.
   In `copilot` mode, while the PR is open and its head sha is known, a second
-  `terminal:` line shows the waiver form with the live 40-char head sha. Edit the
-  `<reason>` placeholder before running it; `local` mode prints no waiver line.
+  line under `terminal:` shows the waiver form with the live 40-char head sha.
+  Edit its `<reason>` placeholder before running it; `local` mode prints no
+  waiver line.
 - **After `finish-work`**: `finish` prints the next ticket of the sprint
   (`node scripts/worktree.mjs next`, see `docs/agents/issue-tracker.md`). Repeat
   those lines, then end with the block for the issue just finished.

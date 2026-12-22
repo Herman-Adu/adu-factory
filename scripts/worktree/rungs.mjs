@@ -26,7 +26,7 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
  * copilot mode the waiver form with the live head sha), in Claude Code the station. Each label has its
  * own line, so a whole command line copies clean.
  */
-function finishCommands(s, hasPr) {
+function finishLines(s, hasPr) {
   const root = /\s/.test(s.root) ? `"${s.root}"` : s.root;
   const cmds = [`cd ${root}; node scripts/worktree.mjs finish ${s.issue}`];
   if (s.review !== "local" && hasPr && !s.merged && FULL_SHA.test(s.headSha ?? "")) {
@@ -74,7 +74,7 @@ export function renderRungs(s) {
     {
       name: "finish-work",
       done: s.tornDown,
-      cmds: finishCommands(s, hasPr),
+      detail: finishLines(s, hasPr),
       text: `finish-work #${s.issue} — Run from the canonical root ${s.root}, waits for Verify, merges, and tears down the worktree`,
     },
   ];
@@ -83,8 +83,8 @@ export function renderRungs(s) {
   const lines = rungs.map((r) => {
     const mark = r.done ? "  ✔" : "";
     const note = r.note ? `  ${r.note}` : "";
-    const cmds = r.cmds && !r.done ? r.cmds.map((c) => `\n    ${c}`).join("") : "";
-    return `${r.text}${mark}${note}${cmds}`;
+    const detail = r.detail && !r.done ? r.detail.map((l) => `\n    ${l}`).join("") : "";
+    return `${r.text}${mark}${note}${detail}`;
   });
 
   return [`Rungs for Issue ${s.issue}   ← next: ${next}`, "", ...lines].join("\n");
