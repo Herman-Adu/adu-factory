@@ -98,6 +98,12 @@ End the station with this line, and nothing else is the end of it (`copilot` mod
 
 ## 6. Report
 
+First, record anything you found that is out of this ticket's scope, before you
+report it: comment on the ticket it affects
+(`gh api repos/{owner}/{repo}/issues/<m>/comments -f body="..."`), or file a new
+issue when none covers it, and give the number in the report. A finding that lives
+only in this session is lost when the terminal closes.
+
 ```
 PR:      <url>
 Branch:  <branch> -> main

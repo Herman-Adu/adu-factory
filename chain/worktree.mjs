@@ -11,6 +11,8 @@
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
+//   node scripts/worktree.mjs next                          prints the first ready ticket of the open sprint issue
+//   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if someone else holds it
 //   node scripts/worktree.mjs finish <issue> [--waive-review "<reason>" --head <sha>]   land the PR, tear down, print the rung block
 //   node scripts/worktree.mjs reinstall [base]           exit 0 only if the range is a verified template re-install
 //
@@ -31,6 +33,7 @@ import { parseConfig } from "./worktree/config.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
+import { claim, nextTicket } from "./worktree/next.mjs";
 import { branchFromIssue, branchPr, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
 
 // A stalled git or gh must not outlive the wait that asked for it: every subprocess is capped at
@@ -466,6 +469,29 @@ function rungs(issue) {
   console.log(rungsText(issue));
 }
 
+/** `gh api` for the ticket commands: one object, a whole list, or a write of `-f` fields. */
+function ticketGh(root) {
+  const api = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }));
+  return {
+    get: (route) => api([route]),
+    pages: (route) => api(["--paginate", "--slurp", route]).flat(),
+    post: (route, fields) => api(["-X", "POST", route, ...fields.flatMap((f) => ["-f", f])]),
+  };
+}
+
+/** Print the first ready ticket of the sprint. */
+function next() {
+  console.log(nextTicket(ticketGh(canonicalRoot())).join("\n"));
+}
+
+/** Exit 0 claimed, 3 held by someone else. */
+function claimCmd(issue) {
+  if (!/^[0-9]+$/.test(issue ?? "")) die("usage: claim <issue-number>", 2);
+  const r = claim(ticketGh(canonicalRoot()), issue);
+  if (!r.ok) die(`#${issue} is already claimed by ${r.holders.join(", ")}`, 3);
+  console.log(`claimed #${issue} for ${r.login}`);
+}
+
 /** Everything `finish` touches outside itself: git, gh, and this file's own commands. */
 function finishEnv(root, cfg) {
   const out = (cmd, args, cwd = root) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }).trim();
@@ -522,6 +548,7 @@ function finishEnv(root, cfg) {
       return { ok: r.status === 0, reason: kept ?? lines.at(-1) ?? `exit ${r.status}` };
     },
     sync: () => out("git", ["pull", "--ff-only"]),
+    next: (finished) => nextTicket(ticketGh(root), { finished }),
     remoteBranchGone: (branch) => out("git", ["ls-remote", "--heads", "origin", branch]) === "",
     deployStatus: (sha) => {
       const s = api([`repos/{owner}/{repo}/commits/${sha}/status`]);
@@ -580,9 +607,11 @@ try {
   else if (cmd === "gate") gate(...rest);
   else if (cmd === "checks") checks(...rest);
   else if (cmd === "rungs") rungs(...rest);
+  else if (cmd === "next") next();
+  else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

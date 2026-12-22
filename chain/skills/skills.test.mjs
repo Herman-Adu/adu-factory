@@ -75,6 +75,20 @@ describe("the shipped station skills", () => {
     expect(check).toMatch(/Never loop back for another review/);
   });
 
+  it("start-work reads the body and comments, then claims the ticket before cutting the worktree", () => {
+    const text = read("start-work");
+    const step = sectionText(text, /\n## 2\. Read and claim the ticket([\s\S]*?)\n## 3\./);
+    expect(step).toContain("issues/<n>/comments");
+    expect(step).toContain("node scripts/worktree.mjs claim <n>");
+    expect(text.indexOf("worktree.mjs claim") < text.indexOf("worktree.mjs create")).toBe(true);
+  });
+
+  it("make-pr records an out-of-scope finding on the ticket it affects before it reports", () => {
+    const step = sectionText(read("make-pr"), /\n## 6\.([\s\S]*)$/);
+    expect(step).toMatch(/out of this ticket's scope/);
+    expect(step).toMatch(/comment on the ticket it affects/);
+  });
+
   it("make-pr opens the PR as a draft", () => {
     expect(read("make-pr")).toMatch(/title, head, base=main, body, draft=true/);
   });

@@ -24,10 +24,24 @@ this skill writes none. Mechanics live in `scripts/worktree.mjs` and
 
 Never invent a branch name or an issue number. With no argument, ask.
 
-If the branch already has a worktree (`git worktree list`), reuse it: run step 3 (it
-is idempotent), then report in step 4.
+If the branch already has a worktree (`git worktree list`), reuse it: run step 4 (it
+is idempotent), then report in step 5.
 
-## 2. Create the worktree
+## 2. Read and claim the ticket
+
+`<n>` is the issue number in the branch name. Read the body and every comment
+(facts about a ticket live in its comments):
+
+```bash
+gh api repos/{owner}/{repo}/issues/<n>
+gh api --paginate repos/{owner}/{repo}/issues/<n>/comments
+node scripts/worktree.mjs claim <n>
+```
+
+`claim` assigns the ticket to your real login, so `worktree.mjs next` stops
+offering it. Exit `3`: someone else holds it; say who and stop.
+
+## 3. Create the worktree
 
 ```bash
 node scripts/worktree.mjs create <branch>
@@ -41,7 +55,7 @@ the config's `copy` files if present and runs its `postSetup` commands (for exam
 absolute path. Do not `cd` there: a `cd` does not persist between tool calls,
 so every later station addresses the worktree by absolute path.
 
-## 3. Dev server (a step, not a favour)
+## 4. Dev server (a step, not a favour)
 
 ```bash
 node scripts/worktree.mjs dev start "<absolute worktree path>"
@@ -55,7 +69,7 @@ status, not on an open port. Exit `0` up; `3` another process owns the dev port
 (see `<worktree>/.dev-server.log`). A non-zero exit does not fail the station: the
 worktree is the artifact.
 
-## 4. Report, then stop
+## 5. Report, then stop
 
 ```
 Branch:   <branch>

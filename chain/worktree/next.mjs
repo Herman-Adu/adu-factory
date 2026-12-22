@@ -1,0 +1,64 @@
+// What to work on next, and claiming it. A sprint is an open issue labelled `sprint`; its
+// sub-issues, in order, are the plan. Nothing is stored: every answer is read from GitHub. `gh`
+// comes in from the caller (`get` one object, `pages` a whole list, `post` a write).
+
+export const SPRINT_LABEL = "sprint";
+
+const list = (pages, route) => pages(`repos/{owner}/{repo}/${route}`);
+const logins = (issue) => (issue.assignees ?? []).map((a) => a.login);
+
+/**
+ * @param {{ pages: (route: string) => any[] }} gh
+ * @param {{ finished?: string }} [opts] the issue just merged: GitHub closes it a moment later, so it counts as closed
+ * @returns {string[]} the lines to print
+ */
+export function nextTicket({ pages }, { finished } = {}) {
+  const sprints = list(pages, `issues?labels=${SPRINT_LABEL}&state=open&per_page=100`)
+    .filter((i) => !i.pull_request)
+    .sort((a, b) => a.number - b.number);
+  const [sprint, ...others] = sprints;
+  if (!sprint) return [`next: no open issue labelled \`${SPRINT_LABEL}\``];
+  const also = others.length ? [`      also open: ${others.map((s) => `sprint #${s.number}`).join(", ")} (the lowest number is current)`] : [];
+
+  const open = (i) => i.state === "open" && String(i.number) !== String(finished);
+  const subs = list(pages, `issues/${sprint.number}/sub_issues?per_page=100`);
+  if (!subs.length) return [`next: sprint #${sprint.number} has no sub-issues`, ...also];
+
+  const waiting = [];
+  for (const t of subs.filter(open)) {
+    const who = logins(t);
+    if (who.length) {
+      waiting.push(`      #${t.number} claimed by ${who.join(", ")}`);
+      continue;
+    }
+    // The list, never issue_dependencies_summary: the summary lags a fresh edge.
+    const blockers = list(pages, `issues/${t.number}/dependencies/blocked_by?per_page=100`).filter(open);
+    if (blockers.length) {
+      waiting.push(`      #${t.number} blocked by ${blockers.map((b) => `#${b.number}`).join(", ")}`);
+      continue;
+    }
+    return [
+      // A title is its author's text: whitespace is flattened so it cannot add lines.
+      `next: #${t.number} ${t.title.replace(/\s+/g, " ")}  (sprint #${sprint.number})`,
+      `      ${t.html_url}`,
+      `      ${t.comments} comment${t.comments === 1 ? "" : "s"}`,
+      `      start-work #${t.number}`,
+      ...also,
+    ];
+  }
+  if (waiting.length) return [`next: no ticket in sprint #${sprint.number} is ready`, ...waiting, ...also];
+  return [`next: sprint #${sprint.number} is done, all ${subs.length} sub-issues are closed`, ...also];
+}
+
+/**
+ * Assign the ticket to the authenticated user. REST silently ignores `@me`, so the real login is
+ * sent and the answer is checked. Returns `{ ok, login }`, or the holders when someone else has it.
+ */
+export function claim({ get, post }, issue) {
+  const { login } = get("user");
+  const holders = logins(get(`repos/{owner}/{repo}/issues/${issue}`));
+  if (holders.length && !holders.includes(login)) return { ok: false, holders };
+  const after = logins(post(`repos/{owner}/{repo}/issues/${issue}/assignees`, [`assignees[]=${login}`]));
+  if (!after.includes(login)) throw new Error(`GitHub did not record ${login} on #${issue} (assignees: ${after.join(", ") || "none"})`);
+  return { ok: true, login };
+}

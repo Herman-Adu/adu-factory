@@ -260,4 +260,11 @@ async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
   }
   const port = env.port();
   if (port) step("port", port.free ? `${port.number} is free` : `${port.number} is held, left running: ${port.detail}`);
+
+  // The PR is landed whatever this read does, so a failure here is a note, never a refusal.
+  try {
+    for (const line of env.next(issue)) log(line);
+  } catch (e) {
+    log(`next: could not read the next ticket (${failure(e)}); run: node scripts/worktree.mjs next`);
+  }
 }
