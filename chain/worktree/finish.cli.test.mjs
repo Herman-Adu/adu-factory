@@ -68,4 +68,29 @@ describe("worktree.mjs finish", () => {
     expect(res.stderr).toMatch(/feat\/7-x has no PR/);
     expect(res.stdout).toContain("Rungs for Issue 7");
   });
+
+  it("reads the review mode from worktree.config.json: in local mode a dirty worktree is not sent to a review station", () => {
+    fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, review: "local", verify: { steps: ["test"] } }));
+    const pr = { number: 9, state: "open", draft: true, head: { ref: "feat/7-x", sha: "a".repeat(40) }, base: { ref: "main" } };
+    fs.writeFileSync(
+      path.join(base, "fake-gh.mjs"),
+      `import cp from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const real = cp.execFileSync;
+const pr = ${JSON.stringify(pr)};
+cp.execFileSync = (cmd, args, opts) => {
+  if (cmd !== "gh") return real(cmd, args, opts);
+  const call = args.join(" ");
+  if (call.includes("--slurp")) return "[[]]";
+  return JSON.stringify(call.endsWith("/pulls/9") ? pr : [pr]);
+};
+syncBuiltinESMExports();
+`,
+    );
+    fs.writeFileSync(path.join(tree, "stray.txt"), "x");
+    const res = run(repo, "7");
+    expect(res.status).toBe(3);
+    expect(res.stderr).toMatch(/uncommitted or untracked files/);
+    expect(res.stderr).toContain("next:   commit and push them, then node scripts/worktree.mjs finish 7");
+  });
 });

@@ -504,6 +504,7 @@ function finishEnv(root, cfg) {
   const dir = (d) => path.resolve(process.cwd(), d);
   return {
     base: cfg.base ?? "main",
+    review: cfg.review,
     root,
     cwd: process.cwd(),
     log: (line) => console.log(line),

@@ -116,15 +116,21 @@ export async function finish(issue, env, { waiver } = {}) {
     return teardown(env, { issue, branch, tree, pr, mergeSha: pr.merge_commit_sha, cleared: sha });
   }
 
+  // What to run after a fix that moves the head. It never names /resolve-review-suggestions: only an open
+  // thread needs that station, and threadsOpen names it, on this run or the next. In copilot mode a new
+  // head is cleared only by the gate, so say who acts if it is not.
+  const headGate = env.review === "local" ? "" : ` (a new head must pass the review gate: if node scripts/worktree.mjs gate ${pr.number} refuses it, the owner requests Copilot's review from the PR's Reviewers control)`;
+  const afterPush = (fix) => `${fix}${headGate}, then ${again}`;
+
   // 3. Refuse, cheaply, before a CI run starts: the worktree holds nothing the PR lacks and no thread is open.
-  if (env.dirty(tree.path)) throw new Stop(`${tree.path} has uncommitted or untracked files`, `commit and push them, /resolve-review-suggestions ${pr.number}, then ${again}`);
+  if (env.dirty(tree.path)) throw new Stop(`${tree.path} has uncommitted or untracked files`, afterPush("commit and push them"));
   try {
     env.pull(tree.path);
   } catch (e) {
     throw new Stop(`could not fast-forward ${tree.path}: ${failure(e)}`, `bring ${branch} in line with the PR, then ${again}`);
   }
   const local = env.head(tree.path);
-  if (local !== sha) throw new Stop(`${tree.path} is at ${short(local)} but the PR head is ${short(sha)}: unpushed or diverged commits`, `push or discard them, /resolve-review-suggestions ${pr.number}, then ${again}`);
+  if (local !== sha) throw new Stop(`${tree.path} is at ${short(local)} but the PR head is ${short(sha)}: unpushed or diverged commits`, afterPush("push or discard them"));
   const threadsOpen = (when) => {
     let open;
     try {
@@ -178,7 +184,7 @@ export async function finish(issue, env, { waiver } = {}) {
   }
   const ran = await waitFor(env, LIMITS.checks, () => {
     const v = env.checks(sha, seen);
-    if (v.state === "fail") throw new Stop(`${v.reason} on ${short(sha)}: a red check is a verdict`, `fix it in ${tree.path}, push, /resolve-review-suggestions ${pr.number}, then ${again}`);
+    if (v.state === "fail") throw new Stop(`${v.reason} on ${short(sha)}: a red check is a verdict`, afterPush(`fix it in ${tree.path}, push`));
     return v.state === "ok" ? { done: true, value: v.reason } : { done: false, note: v.reason };
   });
   if (!ran.done) {

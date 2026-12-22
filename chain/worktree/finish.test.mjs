@@ -34,10 +34,12 @@ function world(over = {}) {
     tipAfterTeardown: null,
     localTip: null,
     next: () => [],
+    review: "copilot",
     ...over,
   };
   const env = {
     base: "main",
+    review: w.review,
     root: "/r",
     cwd: "/r",
     log: (l) => lines.push(l),
@@ -198,6 +200,34 @@ describe("finish: ready and checks", () => {
     env.checks = () => { throw new Error("HTTP 502"); };
     expect((await refusal(() => finish("7", env))).message).toMatch(/could not read: HTTP 502/);
     expect(calls.some((c) => c.startsWith("merge"))).toBe(false);
+  });
+});
+
+// These three refusals are not about a thread, so none sends the owner to the station that resolves threads.
+describe("finish: what to run next when there is no thread to resolve", () => {
+  const AGAIN = "then node scripts/worktree.mjs finish 7";
+  const GATE = "a new head must pass the review gate: if node scripts/worktree.mjs gate 9 refuses it, the owner requests Copilot's review from the PR's Reviewers control";
+  const cases = {
+    "a dirty worktree": { over: { dirty: true }, fix: "commit and push them" },
+    "unpushed or diverged commits": { over: { head: "d".repeat(40) }, fix: "push or discard them" },
+    "a red check": { over: { checks: () => ({ state: "fail", reason: "verify concluded failure" }) }, fix: "fix it in /w/feat-7-x, push" },
+  };
+
+  it.each(Object.keys(cases))("local mode, %s: fix, push and run finish again", async (name) => {
+    const { over, fix } = cases[name];
+    const { env } = world({ ...over, review: "local" });
+    expect((await refusal(() => finish("7", env))).next).toBe(`${fix}, ${AGAIN}`);
+  });
+
+  it.each(Object.keys(cases))("copilot mode, %s: also says the new head needs the review gate", async (name) => {
+    const { over, fix } = cases[name];
+    const { env } = world({ ...over, review: "copilot" });
+    expect((await refusal(() => finish("7", env))).next).toBe(`${fix} (${GATE}), ${AGAIN}`);
+  });
+
+  it.each(["local", "copilot"])("%s mode still names the station when a thread is open", async (review) => {
+    const { env } = world({ threads: 1, review });
+    expect((await refusal(() => finish("7", env))).next).toBe("/resolve-review-suggestions 9");
   });
 });
 
