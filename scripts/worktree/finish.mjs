@@ -4,7 +4,7 @@
 // The rules: refuse on anything unreadable or unknown, never merge on a guess, never force. Every
 // wait has a deadline. A refusal is a `Stop`: what is wrong, and what to run next.
 
-import { branchPr, finishedPr, issueBranch } from "./lib.mjs";
+import { branchPr, failure, finishedPr, issueBranch } from "./lib.mjs";
 import { verdictTag } from "./gate.mjs";
 
 export const POLL_MS = 30_000;
@@ -20,7 +20,6 @@ export class Stop extends Error {
 }
 
 const short = (sha) => String(sha).slice(0, 7);
-const failure = (e) => String(e?.stderr ?? e?.message ?? e).trim().split("\n")[0];
 
 /**
  * Poll `probe` until it is done, every POLL_MS, for at most `limit` ms. The probe returns

@@ -11,6 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { failure } from "./lib.mjs";
+
 export const TEMPLATE_REPO = "Herman-Adu/adu-factory";
 const LOCK = "factory.lock.json";
 /** Changed by every re-install or hand-off, never compared with the template. */
@@ -134,7 +136,7 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
     const before = (p) => { try { return git(cwd, ["show", `${fork}:${p}`]); } catch { return null; } };
     return reinstallVerdict({ changed, shipped, read, before, previous: previousLock(cwd, fork) });
   } catch (e) {
-    return { reinstall: false, reason: `could not check: ${String(e.message ?? e).split("\n")[0]}` };
+    return { reinstall: false, reason: `could not check: ${failure(e)}` };
   } finally {
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

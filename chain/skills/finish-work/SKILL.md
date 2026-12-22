@@ -26,8 +26,9 @@ The command is long-running: run it in the background (the Monitor tool, or
 
 ## Exit
 
-- `0`: merged and torn down. Report the `ok` lines, then the `next:` lines the
-  command printed about the next ticket, verbatim. Do not pick a ticket yourself.
+- `0`: merged and torn down. Report the `ok` lines, then what the command
+  printed about what is next, verbatim: from the first `next:` line down to the
+  rung block. Do not pick a ticket yourself.
 - `3`: it refused. Say why in plain words, then give the `next:` line it printed.
   Do not act on it: resolving threads, re-requesting Copilot, `git branch -D`
   and merging without a review are the owner's decisions.

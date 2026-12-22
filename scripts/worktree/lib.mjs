@@ -16,6 +16,9 @@ export const isValidBranch = (name) => BRANCH.test(name);
 /** `fix/16-forge-scene-lint` -> `fix-16-forge-scene-lint` (a safe directory name). */
 export const slugOf = (branch) => branch.replace(/\//g, "-");
 
+/** The first line of what went wrong: a child process's stderr when it has one, else the message. */
+export const failure = (e) => String(e?.stderr || e?.message || e).trim().split("\n")[0];
+
 /** Worktrees live beside the repo, never inside it (a nested tree dirties the parent). */
 export const worktreeDir = (root, branch) =>
   path.join(path.dirname(root), "worktrees", slugOf(branch));

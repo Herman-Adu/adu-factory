@@ -2,8 +2,17 @@ import path from "node:path";
 import { describe, expect, it } from "../test-kit.mjs";
 
 import {
-  branchFromIssue, isInside, isValidBranch, nestingProblem, parseWorktrees, slugOf, worktreeDir,
+  branchFromIssue, failure, isInside, isValidBranch, nestingProblem, parseWorktrees, slugOf, worktreeDir,
 } from "./lib.mjs";
+
+describe("failure", () => {
+  const cases = [
+    { what: "the first line of stderr", e: { stderr: "\nHTTP 502\nmore", message: "Command failed" }, want: "HTTP 502" },
+    { what: "the message when stderr is empty", e: { stderr: "", message: "timed out\nmore" }, want: "timed out" },
+    { what: "the value itself when it is no error", e: "plain", want: "plain" },
+  ];
+  it.each(cases)("is $what", ({ e, want }) => expect(failure(e)).toBe(want));
+});
 
 describe("branch validation", () => {
   it.each(["fix/16-forge-scene-lint", "feat/38-port-worktree-chain", "chore/1-a"])("accepts %s", (b) =>

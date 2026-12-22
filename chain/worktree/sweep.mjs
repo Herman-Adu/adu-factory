@@ -6,6 +6,8 @@
 // refuses and only `-D` (blocked on purpose) would delete them. So: `-d` first, prune second, and
 // prune only the refs whose local branches are gone.
 
+import { failure } from "./lib.mjs";
+
 /** `git remote prune --dry-run <remote>` -> branch names, e.g. ["docs/10-x"]. */
 export function parsePruneDryRun(text, remote) {
   const prefix = `${remote}/`;
@@ -16,8 +18,6 @@ export function parsePruneDryRun(text, remote) {
   }
   return names;
 }
-
-const errText = (e) => String(e.stderr ?? e.message ?? e).trim().split("\n")[0];
 
 /**
  * @param git    (args: string[]) => string, throws on failure, run in the main checkout
@@ -70,7 +70,7 @@ export function sweepStale({ git, remote, inUse, isMerged }) {
         git(["branch", "-d", name]);
         result.deleted.push(name);
       } catch (e) {
-        result.kept.push({ branch: name, reason: errText(e) });
+        result.kept.push({ branch: name, reason: failure(e) });
         blocked = true;
       }
     }
