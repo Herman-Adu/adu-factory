@@ -419,7 +419,7 @@ function reviewThreads(root, pr) {
   for (let cursor = null, more = true; more; ) {
     const args = ["api", "graphql", "-f", `query=${q}`, "-F", "o={owner}", "-F", "r={repo}", "-F", `n=${pr}`];
     if (cursor) args.push("-F", `c=${cursor}`);
-    const page = JSON.parse(execFileSync("gh", args, { encoding: "utf8", cwd: root, maxBuffer: 64 * 1024 * 1024 })).data.repository.pullRequest.reviewThreads;
+    const page = JSON.parse(execFileSync("gh", args, { encoding: "utf8", cwd: root, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 })).data.repository.pullRequest.reviewThreads;
     nodes.push(...page.nodes);
     more = page.pageInfo.hasNextPage;
     cursor = page.pageInfo.endCursor;

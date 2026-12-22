@@ -117,18 +117,18 @@ export async function finish(issue, env, { waiver } = {}) {
   }
 
   // What to run after a fix: push and re-run, by way of /resolve-review-suggestions only when a thread is open.
-  // Unreadable threads never replace the refusal being raised: the next run reads them again and refuses there.
+  // Threads that cannot be read never replace the refusal being raised: the hint says so instead.
   // In copilot mode a new head can need the review gate again; say so now, not after a CI run.
   const headGate = env.review === "local" ? "" : " (a new head needs a Copilot review or an owner waiver, unless only review-fix commits or base merges follow a reviewed one: docs/agents/copilot-review.md)";
   const resolveThreads = `/resolve-review-suggestions ${pr.number}`;
   const afterPush = (fix) => {
-    let open = 0;
+    let station;
     try {
-      open = env.openThreads(pr.number);
+      station = env.openThreads(pr.number) > 0 ? `, ${resolveThreads}` : "";
     } catch {
-      // the next run reports it
+      station = `, ${resolveThreads} if a review thread is open (they could not be read)`;
     }
-    return `${fix}${headGate}${open > 0 ? `, ${resolveThreads}` : ""}, then ${again}`;
+    return `${fix}${headGate}${station}, then ${again}`;
   };
 
   // 3. Refuse, cheaply, before a CI run starts: the worktree holds nothing the PR lacks and no thread is open.

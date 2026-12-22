@@ -235,11 +235,11 @@ describe("finish: what to run next after a dirty worktree, unpushed commits or a
     expect((await refusal(() => finish("7", env))).next).toBe(`${redCheck.fix}, /resolve-review-suggestions 9, ${AGAIN}`);
   });
 
-  it("threads that cannot be read leave the refusal as it was", async () => {
+  it("threads that cannot be read keep the refusal, and the hint says so", async () => {
     const { env } = world({ dirty: true, threadsThrow: true, review: "local" });
     const e = await refusal(() => finish("7", env));
     expect(e.message).toMatch(/uncommitted or untracked files/);
-    expect(e.next).toBe(`commit and push them, ${AGAIN}`);
+    expect(e.next).toBe(`commit and push them, /resolve-review-suggestions 9 if a review thread is open (they could not be read), ${AGAIN}`);
   });
 });
 

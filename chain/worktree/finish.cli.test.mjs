@@ -17,8 +17,8 @@ let tree;
 const writeConfig = (over = {}) =>
   fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] }, ...over }));
 
-/** Preload that answers `gh`: no pages, a pull by its own route, and `pulls` for any other. */
-function fakeGh(pulls) {
+/** Preload that answers `gh`: no pages, `threads` for GraphQL, a pull by its own route, and `pulls` for any other. */
+function fakeGh(pulls, threads = []) {
   fs.writeFileSync(
     path.join(base, "fake-gh.mjs"),
     `import cp from "node:child_process";
@@ -28,6 +28,7 @@ const pulls = ${JSON.stringify(pulls)};
 cp.execFileSync = (cmd, args, opts) => {
   if (cmd !== "gh") return real(cmd, args, opts);
   if (args.includes("--slurp")) return "[[]]";
+  if (args.includes("graphql")) return ${JSON.stringify(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: threads } } } } }))};
   return JSON.stringify(pulls.find((p) => args.some((a) => a.endsWith("/pulls/" + p.number))) ?? pulls);
 };
 syncBuiltinESMExports();
@@ -83,13 +84,24 @@ describe("worktree.mjs finish", () => {
     expect(res.stdout).toContain("Rungs for Issue 7");
   });
 
-  it("reads the review mode from worktree.config.json: in local mode a dirty worktree is not sent to a review station", () => {
-    writeConfig({ review: "local" });
-    fakeGh([{ number: 9, state: "open", draft: true, head: { ref: "feat/7-x", sha: "a".repeat(40) }, base: { ref: "main" } }]);
-    fs.writeFileSync(path.join(tree, "stray.txt"), "x");
-    const res = run(repo, "7");
-    expect(res.status).toBe(3);
-    expect(res.stderr).toMatch(/uncommitted or untracked files/);
-    expect(res.stderr).toContain("next:   commit and push them, then node scripts/worktree.mjs finish 7");
+  describe("a dirty worktree in local mode (read from worktree.config.json)", () => {
+    const pull = { number: 9, state: "open", draft: true, head: { ref: "feat/7-x", sha: "a".repeat(40) }, base: { ref: "main" } };
+    const refuse = (threads) => {
+      writeConfig({ review: "local" });
+      fakeGh([pull], threads);
+      fs.writeFileSync(path.join(tree, "stray.txt"), "x");
+      const res = run(repo, "7");
+      expect(res.status).toBe(3);
+      expect(res.stderr).toMatch(/uncommitted or untracked files/);
+      return res.stderr;
+    };
+
+    it("is not sent to a review station when every thread is resolved", () => {
+      expect(refuse([{ isResolved: true }])).toContain("next:   commit and push them, then node scripts/worktree.mjs finish 7");
+    });
+
+    it("is sent there when a thread is open", () => {
+      expect(refuse([{ isResolved: false }])).toContain("next:   commit and push them, /resolve-review-suggestions 9, then node scripts/worktree.mjs finish 7");
+    });
   });
 });
