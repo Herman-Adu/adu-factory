@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { reportNext } from "./next.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
 
@@ -161,21 +162,19 @@ describe("worktree.mjs next", () => {
 });
 
 describe("worktree.mjs next right after a merge", () => {
-  it("counts the finished issue as closed, as a ticket and as a blocker", async () => {
-    const { nextTicket } = await import("./next.mjs");
+  it("counts the finished issue as closed, as a ticket and as a blocker", () => {
     const subs = [ticket(7), ticket(8)];
     const pages = (route) => (route.includes("labels=") ? [sprint(100)] : route.includes("sub_issues") ? subs : route.includes("/issues/8/") ? [{ number: 7, state: "open" }] : []);
-    expect(nextTicket({ pages }, { finished: "7" })).toContain("      start-work #8");
+    expect(reportNext({ pages }, { finished: "7" })).toContain("      start-work #8");
   });
 
-  it("does not list the finished issue as unplanned", async () => {
-    const { nextTicket } = await import("./next.mjs");
+  it("does not list the finished issue as unplanned", () => {
     const pages = (route) => (route.includes("issues?state=open") ? [ticket(7), ticket(41)] : []);
-    expect(nextTicket({ pages }, { finished: "7" }).at(-1)).toBe("      in no open sprint: 1 open issue (#41)");
+    expect(reportNext({ pages }, { finished: "7" }).at(-1)).toBe("      in no open sprint: 1 open issue (#41)");
   });
 });
 
-describe("nextTicket reads", () => {
+describe("reportNext reads", () => {
   /** `pages` over a table: substring of the route -> the list, or an Error to throw. */
   const reader = (table) => ({
     pages: (route) => {
@@ -188,23 +187,34 @@ describe("nextTicket reads", () => {
   const ready = ["issues/100/sub_issues", [ticket(7)]];
 
   const unreadable = [{ what: "the open issues", part: "issues?state=open" }, { what: "a later sprint", part: "issues/200/sub_issues" }];
-  it.each(unreadable)("still prints the ticket when $what cannot be read, and says the count is missing", async ({ part }) => {
-    const { nextTicket } = await import("./next.mjs");
-    const lines = nextTicket(reader([two, ready, [part, new Error("HTTP 502")]]));
+  it.each(unreadable)("still prints the ticket when $what cannot be read, and says the count is missing", ({ part }) => {
+    const lines = reportNext(reader([two, ready, [part, new Error("HTTP 502")]]));
     expect(lines).toContain("      start-work #7");
     expect(lines.at(-1)).toBe("      could not read which open issues are in no open sprint (HTTP 502)");
   });
 
-  it("a planned ticket in another repository does not hide the local issue with its number", async () => {
-    const { nextTicket } = await import("./next.mjs");
+  const lost = [{ what: "sub-issues", part: "issues/200/sub_issues" }, { what: "blockers", part: "issues/8/dependencies/blocked_by" }];
+  it.each(lost)("still says a sprint is done when the next one's $what cannot be read", ({ part }) => {
+    const done = ["issues/100/sub_issues", [ticket(7, { state: "closed" })]];
+    const lines = reportNext(reader([two, done, [part, new Error("HTTP 502")], ["issues/200/sub_issues", [ticket(8)]]]));
+    expect(lines).toEqual([
+      "next: sprint #100 is done, all 1 sub-issues are closed: run the retro, then close #100",
+      "next: could not read sprint #200 (HTTP 502); run: node scripts/worktree.mjs next",
+    ]);
+  });
+
+  it("fails when the first sprint cannot be read: there is nothing to say", () => {
+    expect(() => reportNext(reader([two, ["issues/100/sub_issues", new Error("HTTP 502")]]))).toThrow(/HTTP 502/);
+  });
+
+  it("a planned ticket in another repository does not hide the local issue with its number", () => {
     const foreign = ticket(41, { html_url: "https://github.com/o/other/issues/41" });
-    const lines = nextTicket(reader([two, ["issues/100/sub_issues", [ticket(7), foreign]], ["issues?state=open", [ticket(7), ticket(41)]]]));
+    const lines = reportNext(reader([two, ["issues/100/sub_issues", [ticket(7), foreign]], ["issues?state=open", [ticket(7), ticket(41)]]]));
     expect(lines.at(-1)).toBe("      in no open sprint: 1 open issue (#41)");
   });
 
-  it("stops at an empty sprint after a done one: it is still to be planned", async () => {
-    const { nextTicket } = await import("./next.mjs");
-    const lines = nextTicket(reader([["labels=sprint", [sprint(100), sprint(200), sprint(300)]], ["issues/100/sub_issues", [ticket(7, { state: "closed" })]], ["issues/300/sub_issues", [ticket(9)]]]));
+  it("stops at an empty sprint after a done one: it is still to be planned", () => {
+    const lines = reportNext(reader([["labels=sprint", [sprint(100), sprint(200), sprint(300)]], ["issues/100/sub_issues", [ticket(7, { state: "closed" })]], ["issues/300/sub_issues", [ticket(9)]]]));
     expect(lines).toContain("next: sprint #200 has no sub-issues");
     expect(lines).not.toContain("      start-work #9");
   });

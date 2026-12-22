@@ -96,10 +96,11 @@ frontier is stricter (it wants a merged PR), so a ticket closed without one is
 not a safe blocker for factory jobs. `start-work` claims
 the ticket with `node scripts/worktree.mjs claim <n>`.
 
-A done sprint that comes before the current one is named first, with the
-instruction to run the retro and close it. Open issues that are a sub-issue of
-no open sprint are counted on the last line, the ten newest named: add each to a
-sprint, or leave it out on purpose.
+Done sprints up to the current one (all of them when none is current) are named
+first, with the instruction to run the retro and close them. Open issues that
+are a direct sub-issue of no open sprint are counted on the last line, the ten
+newest named: add each to a sprint, or leave it out on purpose. A sub-issue of a
+ticket is not a direct one, so it is counted too.
 
 ## Wayfinding operations
 

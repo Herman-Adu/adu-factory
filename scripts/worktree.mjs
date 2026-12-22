@@ -33,8 +33,8 @@ import { parseConfig } from "./worktree/config.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
-import { claim, nextTicket } from "./worktree/next.mjs";
-import { branchFromIssue, branchPr, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
+import { claim, reportNext } from "./worktree/next.mjs";
+import { branchFromIssue, branchPr, failure, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
 
 // A stalled git or gh must not outlive the wait that asked for it: every subprocess is capped at
 // the time left in the current wait (finish's `waitFor` sets the deadline), and at two minutes
@@ -457,7 +457,7 @@ function rungsText(issue) {
       state.threads = { open: nodes.filter((n) => !n.isResolved).length, resolved: nodes.filter((n) => n.isResolved).length };
     }
   } catch (e) {
-    console.error(`worktree: could not read all of the PR state (${String(e.stderr || e.message).trim().split("\n")[0]}); what is unread stays unticked or unnoted`);
+    console.error(`worktree: could not read all of the PR state (${failure(e)}); what is unread stays unticked or unnoted`);
   }
   return renderRungs(state);
 }
@@ -483,7 +483,7 @@ function ghApi(root) {
 
 /** Print what to work on next: done sprints to close, the first ready ticket, unplanned issues. */
 function next() {
-  console.log(nextTicket(ghApi(canonicalRoot())).join("\n"));
+  console.log(reportNext(ghApi(canonicalRoot())).join("\n"));
 }
 
 /** Exit 0 claimed (or already among its assignees), 3 refused: closed, a pull request or held by others. */
@@ -552,7 +552,7 @@ function finishEnv(root, cfg) {
       return { ok: r.status === 0, reason: kept ?? lines.at(-1) ?? `exit ${r.status}` };
     },
     sync: () => out("git", ["pull", "--ff-only"]),
-    next: (finished) => nextTicket(tickets, { finished }),
+    next: (finished) => reportNext(tickets, { finished }),
     remoteBranchGone: (branch) => out("git", ["ls-remote", "--heads", "origin", branch]) === "",
     deployStatus: (sha) => {
       const s = api([`repos/{owner}/{repo}/commits/${sha}/status`]);
@@ -588,7 +588,7 @@ async function finishCmd(...args) {
   try {
     console.log(`\n${rungsText(issue)}`);
   } catch (e) {
-    console.error(`worktree: could not print the rung block: ${String(e.message).split("\n")[0]}`);
+    console.error(`worktree: could not print the rung block: ${failure(e)}`);
   }
   if (code) throw new Exit(code);
 }

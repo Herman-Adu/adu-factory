@@ -45,9 +45,9 @@ function reportSprint(pages, sprint, subs, stillOpen) {
 }
 
 /** One line counting the open issues that no open sprint plans, the newest named; nothing when there are none. */
-function reportUnplanned(pages, planned, stillOpen) {
+function reportUnplanned(pages, inPlan, stillOpen) {
   // By URL, not number: a sub-issue can live in another repository.
-  const urls = new Set(planned.map((i) => i.html_url));
+  const urls = new Set(inPlan.map((i) => i.html_url));
   const unplanned = openIssues(pages)
     .filter((i) => stillOpen(i) && !urls.has(i.html_url))
     .reverse();
@@ -64,30 +64,37 @@ function reportUnplanned(pages, planned, stillOpen) {
  * @param {{ finished?: string }} [opts] the issue just merged: GitHub closes it a moment later, so it counts as closed
  * @returns {string[]} the lines to print
  */
-export function nextTicket({ pages }, { finished } = {}) {
+export function reportNext({ pages }, { finished } = {}) {
   const stillOpen = (i) => i.state === "open" && String(i.number) !== String(finished);
   const subIssues = (sprint) => pages(repoRoute(`issues/${sprint.number}/sub_issues?per_page=100`));
   const sprints = openIssues(pages, `labels=${SPRINT_LABEL}&`);
   const lines = sprints.length ? [] : [`next: no open issue labelled \`${SPRINT_LABEL}\``];
 
-  const planned = [...sprints];
-  const later = [...sprints];
-  while (later.length) {
-    const sprint = later.shift();
-    const subs = subIssues(sprint);
-    planned.push(...subs);
-    // An empty sprint is not done: it is still to be planned.
-    if (!subs.length || subs.some(stillOpen)) {
-      lines.push(...reportSprint(pages, sprint, subs, stillOpen));
-      break;
+  // What the unplanned count leaves out: the sprint issues themselves, and their sub-issues.
+  const inPlan = [...sprints];
+  const unread = [...sprints];
+  while (unread.length) {
+    const sprint = unread.shift();
+    try {
+      const subs = subIssues(sprint);
+      inPlan.push(...subs);
+      // An empty sprint is not done: it is still to be planned.
+      if (!subs.length || subs.some(stillOpen)) {
+        lines.push(...reportSprint(pages, sprint, subs, stillOpen));
+        break;
+      }
+      lines.push(`next: sprint #${sprint.number} is done, all ${subs.length} sub-issues are closed: run the retro, then close #${sprint.number}`);
+    } catch (e) {
+      // With a done sprint already found, that is still worth saying; with nothing found, fail.
+      if (!lines.length) throw e;
+      return [...lines, `next: could not read sprint #${sprint.number} (${failure(e)}); run: node scripts/worktree.mjs next`];
     }
-    lines.push(`next: sprint #${sprint.number} is done, all ${subs.length} sub-issues are closed: run the retro, then close #${sprint.number}`);
   }
-  if (later.length) lines.push(`      also open: ${later.map((s) => `sprint #${s.number}`).join(", ")} (the lowest number that is not done is current)`);
+  if (unread.length) lines.push(`      also open: ${unread.map((s) => `sprint #${s.number}`).join(", ")} (the lowest number that is not done is current)`);
 
   // Extra reads the ticket does not need, so a failure here is a note and never loses the ticket.
   try {
-    lines.push(...reportUnplanned(pages, [...planned, ...later.flatMap(subIssues)], stillOpen));
+    lines.push(...reportUnplanned(pages, [...inPlan, ...unread.flatMap(subIssues)], stillOpen));
   } catch (e) {
     lines.push(`      could not read which open issues are in no open sprint (${failure(e)})`);
   }
