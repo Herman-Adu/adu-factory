@@ -24,7 +24,7 @@ this skill writes none. Mechanics live in `scripts/worktree.mjs` and
 
 Never invent a branch name or an issue number. With no argument, ask.
 
-If the branch already has a worktree (`git worktree list`), reuse it: run steps 2 and 4 (it
+If the branch already has a worktree (`git worktree list`), reuse it: run steps 2 and 4 (both
 are idempotent), then report in step 5.
 
 ## 2. Read and claim the ticket

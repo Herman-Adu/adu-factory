@@ -12,7 +12,7 @@
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
 //   node scripts/worktree.mjs next                          prints the first ready ticket of the open sprint issue
-//   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed or someone else holds it
+//   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed, a pull request, or held by others and not you
 //   node scripts/worktree.mjs finish <issue> [--waive-review "<reason>" --head <sha>]   land the PR, tear down, print the rung block
 //   node scripts/worktree.mjs reinstall [base]           exit 0 only if the range is a verified template re-install
 //
@@ -442,9 +442,8 @@ function rungsText(issue) {
     }
   }
   try {
-    const gh = (args) => JSON.parse(execFileSync("gh", args, { encoding: "utf8", cwd: root, maxBuffer: 64 * 1024 * 1024 }));
-    const pages = (route) => gh(["api", "--paginate", "--slurp", route]).flat();
-    const pr = tree ? branchPr(gh(["api", `repos/{owner}/{repo}/pulls?head={owner}:${tree.branch}&state=all`])) : finishedPr(pages("repos/{owner}/{repo}/pulls?state=all&per_page=100"), issue);
+    const { get, pages } = ghApi(root);
+    const pr = tree ? branchPr(get(`repos/{owner}/{repo}/pulls?head={owner}:${tree.branch}&state=all`)) : finishedPr(pages("repos/{owner}/{repo}/pulls?state=all&per_page=100"), issue);
     if (pr) {
       state.pr = pr.number;
       state.merged = Boolean(pr.merged_at);
@@ -458,7 +457,7 @@ function rungsText(issue) {
       state.threads = { open: nodes.filter((n) => !n.isResolved).length, resolved: nodes.filter((n) => n.isResolved).length };
     }
   } catch (e) {
-    console.error(`worktree: could not read all of the PR state (${String(e.message).split("\n")[0]}); what is unread stays unticked or unnoted`);
+    console.error(`worktree: could not read all of the PR state (${String(e.stderr || e.message).trim().split("\n")[0]}); what is unread stays unticked or unnoted`);
   }
   return renderRungs(state);
 }
@@ -487,7 +486,7 @@ function next() {
   console.log(nextTicket(ghApi(canonicalRoot())).join("\n"));
 }
 
-/** Exit 0 claimed, 3 refused: closed, a pull request or someone else's. */
+/** Exit 0 claimed (or already among its assignees), 3 refused: closed, a pull request or held by others. */
 function claimCmd(issue) {
   if (!/^[0-9]+$/.test(issue ?? "")) die("usage: claim <issue-number>", 2);
   const r = claim(ghApi(canonicalRoot()), issue);

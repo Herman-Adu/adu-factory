@@ -20,34 +20,34 @@ export function nextTicket({ pages }, { finished } = {}) {
   if (!sprint) return [`next: no open issue labelled \`${SPRINT_LABEL}\``];
   const also = others.length ? [`      also open: ${others.map((s) => `sprint #${s.number}`).join(", ")} (the lowest number is current)`] : [];
 
-  const open = (i) => i.state === "open" && String(i.number) !== String(finished);
+  const stillOpen = (i) => i.state === "open" && String(i.number) !== String(finished);
   const subs = pages(repoRoute(`issues/${sprint.number}/sub_issues?per_page=100`));
-  if (!subs.length) return [`next: sprint #${sprint.number} has no sub-issues`, ...also];
+  const report = (...lines) => [...lines, ...also];
+  if (!subs.length) return report(`next: sprint #${sprint.number} has no sub-issues`);
 
   const waiting = [];
-  for (const t of subs.filter(open)) {
+  for (const t of subs.filter(stillOpen)) {
     const who = logins(t);
     if (who.length) {
       waiting.push(`      #${t.number} claimed by ${who.join(", ")}`);
       continue;
     }
     // The list, never issue_dependencies_summary: the summary lags a fresh edge.
-    const blockers = pages(repoRoute(`issues/${t.number}/dependencies/blocked_by?per_page=100`)).filter(open);
+    const blockers = pages(repoRoute(`issues/${t.number}/dependencies/blocked_by?per_page=100`)).filter(stillOpen);
     if (blockers.length) {
       waiting.push(`      #${t.number} blocked by ${blockers.map((b) => `#${b.number}`).join(", ")}`);
       continue;
     }
-    return [
+    return report(
       // A title is its author's text: whitespace is flattened so it cannot add lines.
       `next: #${t.number} ${t.title.replace(/\s+/g, " ")}  (sprint #${sprint.number})`,
       `      ${t.html_url}`,
       `      ${t.comments} comment${t.comments === 1 ? "" : "s"}`,
       `      start-work #${t.number}`,
-      ...also,
-    ];
+    );
   }
-  if (waiting.length) return [`next: no ticket in sprint #${sprint.number} is ready`, ...waiting, ...also];
-  return [`next: sprint #${sprint.number} is done, all ${subs.length} sub-issues are closed`, ...also];
+  if (waiting.length) return report(`next: no ticket in sprint #${sprint.number} is ready`, ...waiting);
+  return report(`next: sprint #${sprint.number} is done, all ${subs.length} sub-issues are closed`);
 }
 
 /**

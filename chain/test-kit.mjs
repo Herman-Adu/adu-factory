@@ -27,6 +27,7 @@ export function expect(actual) {
     toContain: (e) => assert.ok(actual.includes(e), `expected ${JSON.stringify(actual)} to contain ${JSON.stringify(e)}`),
     toMatch: (re) => assert.match(actual, re),
     toMatchObject: (e) => matches(actual, e),
+    toBeLessThan: (e) => assert.ok(actual < e, `expected ${actual} < ${e}`),
     toBeLessThanOrEqual: (e) => assert.ok(actual <= e, `expected ${actual} <= ${e}`),
     toThrow: (re) => assert.throws(actual, re),
   };

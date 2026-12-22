@@ -80,7 +80,7 @@ describe("the shipped station skills", () => {
     const step = sectionText(text, /\n## 2\. Read and claim the ticket([\s\S]*?)\n## 3\./);
     expect(step).toContain("issues/<n>/comments");
     expect(step).toContain("node scripts/worktree.mjs claim <n>");
-    expect(text.indexOf("worktree.mjs claim") < text.indexOf("worktree.mjs create")).toBe(true);
+    expect(text.indexOf("worktree.mjs claim")).toBeLessThan(text.indexOf("worktree.mjs create"));
     expect(text).toContain("run steps 2 and 4"); // a reused worktree is claimed too
   });
 
