@@ -35,6 +35,7 @@ const reportedIds = (e) => [...reportText(e).matchAll(/<(?:tool-use-id|task-id)>
 
 const launched = (e, ids) => ids.has(e.toolUseResult?.taskId) || blocks(e).some((b) => b.type === "tool_use" && ids.has(b.id));
 const promptBefore = (all, end) => Math.max(all.slice(0, end).findLastIndex(isPrompt), 0);
+const lastPrompt = (all) => promptBefore(all, all.length);
 const printedBlock = (e) => e.type === "assistant" && textOf(e).includes(HEADER);
 
 const isQueuedReport = (e) =>
@@ -42,18 +43,25 @@ const isQueuedReport = (e) =>
 
 // A finished task leaves background_tasks before its report reaches the session. In
 // between, the report is only a queue entry, and its delivery repeats that text exactly.
+// A live Stop hook on 2.1.356 read the entry from the file with background_tasks empty.
 // Entries before the last typed prompt are skipped: a session that ends with a report
-// queued never delivers it, and after a resume it would switch the check off for good.
+// queued never delivers it, and after a resume it would keep the check off. The cost:
+// a prompt that overtakes a queued report can still be blocked once, too early.
 function reportPending(all) {
-  const turn = all.slice(promptBefore(all, all.length));
-  return turn.some((e, i) => isQueuedReport(e) && !turn.slice(i + 1).some((later) => reportText(later) === e.content));
+  const pending = [];
+  for (const e of all.slice(lastPrompt(all))) {
+    if (isQueuedReport(e)) pending.push(e.content);
+    const delivered = pending.indexOf(reportText(e));
+    if (delivered >= 0) pending.splice(delivered, 1);
+  }
+  return pending.length > 0;
 }
 
 // Where the current turn starts: the last typed prompt, or the earlier one whose
 // turn launched a task that reports back after it. A station that printed its
 // block before that prompt is finished, and a late report does not reopen it.
 function turnStart(all) {
-  let start = promptBefore(all, all.length);
+  let start = lastPrompt(all);
   for (;;) {
     const ids = new Set(all.slice(start).flatMap(reportedIds));
     const at = all.findIndex((e) => launched(e, ids));

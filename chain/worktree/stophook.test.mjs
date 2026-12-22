@@ -105,6 +105,12 @@ describe("decide", () => {
     }
   });
 
+  it("waits for each of two identical queued reports", () => {
+    const one = [cmd("implement"), launch("toolu_1"), enqueue("toolu_1"), enqueue("toolu_1"), notification("toolu_1"), asst("one event in")];
+    expect(decide(t(...one)).block).toBe(false);
+    expect(decide(t(...one, notification("toolu_1"), asst("both in"))).block).toBe(true);
+  });
+
   it("still blocks when the queued entry is a typed prompt, not a task report", () => {
     const typed = line({ type: "queue-operation", operation: "enqueue", content: "any update" });
     expect(decide(t(cmd("implement"), typed, asst("done"))).block).toBe(true);
