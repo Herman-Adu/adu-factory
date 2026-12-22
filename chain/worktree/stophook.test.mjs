@@ -19,6 +19,7 @@ const report = (id) => `<task-notification>\n<tool-use-id>${id}</tool-use-id>\n<
 const notification = (id = "toolu_1") => line({ type: "user", origin: { kind: "task-notification" }, message: { role: "user", content: report(id) } });
 const queued = (id) => line({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: report(id) } });
 const enqueue = (id) => line({ type: "queue-operation", operation: "enqueue", content: report(id) });
+const remove = (id) => line({ type: "queue-operation", operation: "remove", reason: "absorbed_mid_turn", content: report(id) });
 const launch = (id) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Agent", input: {} }] } });
 const t = (...ls) => ls.join("\n");
 
@@ -99,16 +100,22 @@ describe("decide", () => {
 
   it("blocks again once the queued report is delivered, as its own turn or mid-turn", () => {
     const waiting = [cmd("implement"), launch("toolu_1"), launch("toolu_2"), enqueue("toolu_1")];
-    for (const delivered of [notification, queued]) {
-      expect(decide(t(...waiting, delivered("toolu_1"), asst("review is clean"))).block).toBe(true);
-      expect(decide(t(...waiting, enqueue("toolu_2"), delivered("toolu_1"), asst("one is clean"))).block).toBe(false);
+    for (const delivery of [[notification("toolu_1")], [remove("toolu_1"), queued("toolu_1")]]) {
+      expect(decide(t(...waiting, ...delivery, asst("review is clean"))).block).toBe(true);
+      expect(decide(t(...waiting, enqueue("toolu_2"), ...delivery, asst("one is clean"))).block).toBe(false);
     }
   });
 
+  it("blocks once a queued report is removed without reaching this session", () => {
+    expect(decide(t(cmd("implement"), launch("toolu_1"), enqueue("toolu_1"), remove("toolu_1"), asst("done"))).block).toBe(true);
+  });
+
   it("waits for each of two identical queued reports", () => {
-    const one = [cmd("implement"), launch("toolu_1"), enqueue("toolu_1"), enqueue("toolu_1"), notification("toolu_1"), asst("one event in")];
-    expect(decide(t(...one)).block).toBe(false);
-    expect(decide(t(...one, notification("toolu_1"), asst("both in"))).block).toBe(true);
+    for (const delivery of [[notification("toolu_1")], [remove("toolu_1"), queued("toolu_1")]]) {
+      const one = [cmd("implement"), launch("toolu_1"), enqueue("toolu_1"), enqueue("toolu_1"), ...delivery, asst("one event in")];
+      expect(decide(t(...one)).block).toBe(false);
+      expect(decide(t(...one, ...delivery, asst("both in"))).block).toBe(true);
+    }
   });
 
   it("still blocks when the queued entry is a typed prompt, not a task report", () => {
