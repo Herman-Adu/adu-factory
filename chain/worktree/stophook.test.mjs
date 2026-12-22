@@ -18,6 +18,7 @@ const cmd = (n) => user(`<command-message>${n}</command-message>\n<command-name>
 const report = (id) => `<task-notification>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`;
 const notification = (id = "toolu_1") => line({ type: "user", origin: { kind: "task-notification" }, message: { role: "user", content: report(id) } });
 const queued = (id) => line({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: report(id) } });
+const enqueue = (id) => line({ type: "queue-operation", operation: "enqueue", content: report(id) });
 const launch = (id) => line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Agent", input: {} }] } });
 const t = (...ls) => ls.join("\n");
 
@@ -90,6 +91,27 @@ describe("decide", () => {
     for (const backgroundTasks of [[], undefined]) {
       expect(decide(t(cmd("implement"), asst("done")), { backgroundTasks }).block).toBe(true);
     }
+  });
+
+  it("allows a station whose finished task has a report queued but not delivered", () => {
+    expect(decide(t(cmd("implement"), launch("toolu_1"), enqueue("toolu_1"), asst("reviewing"))).block).toBe(false);
+  });
+
+  it("blocks again once the queued report is delivered, as its own turn or mid-turn", () => {
+    const waiting = [cmd("implement"), launch("toolu_1"), launch("toolu_2"), enqueue("toolu_1")];
+    for (const delivered of [notification, queued]) {
+      expect(decide(t(...waiting, delivered("toolu_1"), asst("review is clean"))).block).toBe(true);
+      expect(decide(t(...waiting, enqueue("toolu_2"), delivered("toolu_1"), asst("one is clean"))).block).toBe(false);
+    }
+  });
+
+  it("still blocks when the queued entry is a typed prompt, not a task report", () => {
+    const typed = line({ type: "queue-operation", operation: "enqueue", content: "any update" });
+    expect(decide(t(cmd("implement"), typed, asst("done"))).block).toBe(true);
+  });
+
+  it("ignores a report left queued when an earlier session ended", () => {
+    expect(decide(t(launch("toolu_1"), enqueue("toolu_1"), cmd("make-pr"), asst("PR opened."))).block).toBe(true);
   });
 
   it("blocks the turn after a task notification when the station's block is missing", () => {

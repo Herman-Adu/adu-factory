@@ -18,7 +18,7 @@ const entries = (transcript) =>
 
 const blocks = (e) => (Array.isArray(e?.message?.content) ? e.message.content : typeof e?.message?.content === "string" ? [{ type: "text", text: e.message.content }] : []);
 const textOf = (e) => blocks(e).filter((b) => b.type === "text").map((b) => b.text).join("\n");
-// The transcript shapes below are not documented; observed in Claude Code 2.1.336 to 2.1.354.
+// The transcript shapes below are not documented; observed in Claude Code 2.1.336 to 2.1.356.
 const isNotification = (e) => e.type === "user" && e.origin?.kind === "task-notification";
 // /ide, /clear and their output: a typed station command starts <command-message> and has an origin.
 const isLocalCommand = (e) => !e.origin && /^<(command-name|local-command-std(out|err))>/.test(textOf(e));
@@ -27,16 +27,27 @@ const isLocalCommand = (e) => !e.origin && /^<(command-name|local-command-std(ou
 const isPrompt = (e) =>
   e.type === "user" && !e.isMeta && !e.isCompactSummary && !isNotification(e) && !isLocalCommand(e) && !blocks(e).some((b) => b.type === "tool_result");
 
+// The text of a delivered report: its own turn, or an attachment when it lands mid-turn.
+const reportText = (e) => (isNotification(e) ? textOf(e) : e.attachment?.commandMode === "task-notification" ? String(e.attachment.prompt) : "");
 // The ids a report names. A monitor event has only the task id; other reports also
-// name the tool call. One that lands mid-turn is queued as an attachment.
-const reportedIds = (e) => {
-  const text = isNotification(e) ? textOf(e) : e.attachment?.commandMode === "task-notification" ? String(e.attachment.prompt) : "";
-  return [...text.matchAll(/<(?:tool-use-id|task-id)>([^<]+)</g)].map((m) => m[1]);
-};
+// name the tool call.
+const reportedIds = (e) => [...reportText(e).matchAll(/<(?:tool-use-id|task-id)>([^<]+)</g)].map((m) => m[1]);
 
 const launched = (e, ids) => ids.has(e.toolUseResult?.taskId) || blocks(e).some((b) => b.type === "tool_use" && ids.has(b.id));
 const promptBefore = (all, end) => Math.max(all.slice(0, end).findLastIndex(isPrompt), 0);
 const printedBlock = (e) => e.type === "assistant" && textOf(e).includes(HEADER);
+
+const isQueuedReport = (e) =>
+  e.type === "queue-operation" && e.operation === "enqueue" && String(e.content).startsWith("<task-notification>");
+
+// A finished task leaves background_tasks before its report reaches the session. In
+// between, the report is only a queue entry, and its delivery repeats that text exactly.
+// Entries before the last typed prompt are skipped: a session that ends with a report
+// queued never delivers it, and after a resume it would switch the check off for good.
+function reportPending(all) {
+  const turn = all.slice(promptBefore(all, all.length));
+  return turn.some((e, i) => isQueuedReport(e) && !turn.slice(i + 1).some((later) => reportText(later) === e.content));
+}
 
 // Where the current turn starts: the last typed prompt, or the earlier one whose
 // turn launched a task that reports back after it. A station that printed its
@@ -71,6 +82,7 @@ export function decide(transcript, { stopHookActive = false, backgroundTasks = [
   if (stopHookActive) return { block: false }; // already re-prompted once: never loop
   if (backgroundTasks.some((task) => WAITING.includes(task.type))) return { block: false };
   const all = entries(transcript);
+  if (reportPending(all)) return { block: false };
   const turn = all.slice(turnStart(all));
 
   const ran = new Set();
