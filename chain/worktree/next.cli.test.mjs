@@ -125,9 +125,9 @@ describe("worktree.mjs claim", () => {
     expect(res.stderr).toMatch(/#7 is already claimed by bob/);
   });
 
-  const refused = { closed: { state: "closed" }, "a pull request": { pull_request: {} } };
-  it.each(Object.keys(refused))("refuses a ticket that is %s, without writing", (what) => {
-    const res = run([me, ["issues/7", ticket(7, refused[what])]], "claim", "7");
+  const refused = [{ what: "closed", over: { state: "closed" } }, { what: "a pull request", over: { pull_request: {} } }];
+  it.each(refused)("refuses a ticket that is $what, without writing", ({ what, over }) => {
+    const res = run([me, ["issues/7", ticket(7, over)]], "claim", "7");
     expect(res.status).toBe(3);
     expect(res.stderr).toContain(`#7 is ${what}`);
   });

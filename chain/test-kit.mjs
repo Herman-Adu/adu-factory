@@ -2,12 +2,13 @@
 // no framework, so this maps the handful of vitest names they use onto
 // node:test and node:assert. Test code is otherwise unchanged.
 // Limits: toMatchObject is a shallow per-key deepEqual (not a recursive subset),
-// toEqual is strict, it.each takes single values with one %s, and toThrow takes a
+// toEqual is strict, it.each takes single values with one %s or objects with $key, and toThrow takes a
 // RegExp, and `.not` covers only toContain and toMatch. Extend here before porting a test that needs more.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it as nodeIt } from "node:test";
 
-const format = (title, arg) => title.replace("%s", String(arg));
+const format = (title, arg) =>
+  title.replace("%s", () => String(arg)).replace(/\$(\w+)/g, (token, key) => (arg !== null && typeof arg === "object" && Object.hasOwn(arg, key) ? String(arg[key]) : token));
 
 export const it = Object.assign((...args) => nodeIt(...args), {
   each: (cases) => (title, fn) => {
