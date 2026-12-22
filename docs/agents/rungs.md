@@ -19,7 +19,7 @@ station turn whose final message lacks the `Rungs for Issue` header.
 The hook waits while the station is waiting: with a subagent, workflow, shell
 or monitor still in the Stop input's `background_tasks` it allows the turn to end, and it
 checks the turn that runs after the task reports back. A finished task whose
-report is queued in the transcript but not yet delivered counts as waiting too,
+report is still on the transcript's queue counts as waiting too,
 if it was queued after the last typed prompt. The hook cannot tell a shell or
 monitor the station waits on from a dev server or log watch left running, so a
 leftover one skips the check. A teammate, cloud session, MCP task or scheduled
