@@ -34,10 +34,12 @@ function world(over = {}) {
     tipAfterTeardown: null,
     localTip: null,
     next: () => [],
+    review: "copilot",
     ...over,
   };
   const env = {
     base: "main",
+    review: w.review,
     root: "/r",
     cwd: "/r",
     log: (l) => lines.push(l),
@@ -198,6 +200,53 @@ describe("finish: ready and checks", () => {
     env.checks = () => { throw new Error("HTTP 502"); };
     expect((await refusal(() => finish("7", env))).message).toMatch(/could not read: HTTP 502/);
     expect(calls.some((c) => c.startsWith("merge"))).toBe(false);
+  });
+});
+
+describe("finish: what to run next after a dirty worktree, unpushed commits or a red check", () => {
+  const AGAIN = "then node scripts/worktree.mjs finish 7";
+  const GATE = "a new head needs a Copilot review or an owner waiver, unless only review-fix commits or base merges follow a reviewed one: docs/agents/copilot-review.md";
+  const RED = { state: "fail", reason: "verify concluded failure" };
+  const beforeChecks = [
+    { name: "a dirty worktree", over: { dirty: true }, fix: "commit and push them" },
+    { name: "unpushed or diverged commits", over: { head: "d".repeat(40) }, fix: "push or discard them" },
+  ];
+  const redCheck = { name: "a red check", over: { checks: () => RED }, fix: "fix it in /w/feat-7-x, push" };
+  const cases = [...beforeChecks, redCheck];
+
+  it.each(cases)("local mode, $name: fix, push and run finish again", async ({ over, fix }) => {
+    const { env } = world({ ...over, review: "local" });
+    expect((await refusal(() => finish("7", env))).next).toBe(`${fix}, ${AGAIN}`);
+  });
+
+  it.each(cases)("copilot mode, $name: also says what a new head needs", async ({ over, fix }) => {
+    const { env } = world({ ...over, review: "copilot" });
+    expect((await refusal(() => finish("7", env))).next).toBe(`${fix} (${GATE}), ${AGAIN}`);
+  });
+
+  it.each(beforeChecks)("$name with a thread open: names the station too", async ({ over, fix }) => {
+    const { env } = world({ ...over, threads: 1, review: "local" });
+    expect((await refusal(() => finish("7", env))).next).toBe(`${fix}, /resolve-review-suggestions 9, ${AGAIN}`);
+  });
+
+  it("a red check with a thread that landed while the checks ran: names the station too", async () => {
+    const { env, w } = world({ review: "local" });
+    env.checks = () => { w.threads = 1; return RED; };
+    expect((await refusal(() => finish("7", env))).next).toBe(`${redCheck.fix}, /resolve-review-suggestions 9, ${AGAIN}`);
+  });
+
+  it("threads that cannot be read keep the refusal, and the hint says so", async () => {
+    const { env } = world({ dirty: true, threadsThrow: true, review: "local" });
+    const e = await refusal(() => finish("7", env));
+    expect(e.message).toMatch(/uncommitted or untracked files/);
+    expect(e.next).toBe(`commit and push them, /resolve-review-suggestions 9 if a review thread is open (they could not be read), ${AGAIN}`);
+  });
+});
+
+describe("finish: an unresolved thread on its own", () => {
+  it.each(["local", "copilot"])("%s mode names the station", async (review) => {
+    const { env } = world({ threads: 1, review });
+    expect((await refusal(() => finish("7", env))).next).toBe("/resolve-review-suggestions 9");
   });
 });
 
