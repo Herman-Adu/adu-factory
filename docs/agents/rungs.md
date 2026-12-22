@@ -53,7 +53,8 @@ The flow (`copilot` mode; in `local` mode `make-pr` ends with `← next: finish-
   In `copilot` mode, while the PR is open and its head sha is known, a second
   line shows the waiver form with the live 40-char head sha. Edit the `<reason>`
   placeholder before running it; `local` mode prints no waiver line.
-- **After `finish-work`**: offer the next issue and give its `start-work #<m>`
-  rung, then end with the block for the issue just finished.
+- **After `finish-work`**: `finish` prints the next ticket of the sprint
+  (`node scripts/worktree.mjs next`, see `docs/agents/issue-tracker.md`). Repeat
+  those lines, then end with the block for the issue just finished.
 - `implement` is vendored and cannot carry this itself; the `CLAUDE.md` line
   covers it, including after its code-review fixes.

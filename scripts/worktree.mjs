@@ -11,6 +11,8 @@
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
+//   node scripts/worktree.mjs next                          prints the first ready ticket of the open sprint issue
+//   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed, a pull request, or held by others and not you
 //   node scripts/worktree.mjs finish <issue> [--waive-review "<reason>" --head <sha>]   land the PR, tear down, print the rung block
 //   node scripts/worktree.mjs reinstall [base]           exit 0 only if the range is a verified template re-install
 //
@@ -31,6 +33,7 @@ import { parseConfig } from "./worktree/config.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
+import { claim, nextTicket } from "./worktree/next.mjs";
 import { branchFromIssue, branchPr, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
 
 // A stalled git or gh must not outlive the wait that asked for it: every subprocess is capped at
@@ -439,9 +442,8 @@ function rungsText(issue) {
     }
   }
   try {
-    const gh = (args) => JSON.parse(execFileSync("gh", args, { encoding: "utf8", cwd: root, maxBuffer: 64 * 1024 * 1024 }));
-    const pages = (route) => gh(["api", "--paginate", "--slurp", route]).flat();
-    const pr = tree ? branchPr(gh(["api", `repos/{owner}/{repo}/pulls?head={owner}:${tree.branch}&state=all`])) : finishedPr(pages("repos/{owner}/{repo}/pulls?state=all&per_page=100"), issue);
+    const { get, pages } = ghApi(root);
+    const pr = tree ? branchPr(get(`repos/{owner}/{repo}/pulls?head={owner}:${tree.branch}&state=all`)) : finishedPr(pages("repos/{owner}/{repo}/pulls?state=all&per_page=100"), issue);
     if (pr) {
       state.pr = pr.number;
       state.merged = Boolean(pr.merged_at);
@@ -455,7 +457,7 @@ function rungsText(issue) {
       state.threads = { open: nodes.filter((n) => !n.isResolved).length, resolved: nodes.filter((n) => n.isResolved).length };
     }
   } catch (e) {
-    console.error(`worktree: could not read all of the PR state (${String(e.message).split("\n")[0]}); what is unread stays unticked or unnoted`);
+    console.error(`worktree: could not read all of the PR state (${String(e.stderr || e.message).trim().split("\n")[0]}); what is unread stays unticked or unnoted`);
   }
   return renderRungs(state);
 }
@@ -466,10 +468,37 @@ function rungs(issue) {
   console.log(rungsText(issue));
 }
 
+/** `gh api` run from the canonical root: raw arguments, one object, a whole list, or a write of `-f` fields. */
+function ghApi(root) {
+  const api = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }));
+  const write = (method) => (route, fields) => api(["-X", method, route, ...fields.flatMap((f) => ["-f", f])]);
+  return {
+    api,
+    get: (route) => api([route]),
+    pages: (route) => api(["--paginate", "--slurp", route]).flat(),
+    post: write("POST"),
+    remove: write("DELETE"),
+  };
+}
+
+/** Print the first ready ticket of the sprint. */
+function next() {
+  console.log(nextTicket(ghApi(canonicalRoot())).join("\n"));
+}
+
+/** Exit 0 claimed (or already among its assignees), 3 refused: closed, a pull request or held by others. */
+function claimCmd(issue) {
+  if (!/^[0-9]+$/.test(issue ?? "")) die("usage: claim <issue-number>", 2);
+  const r = claim(ghApi(canonicalRoot()), issue);
+  if (!r.ok) die(r.reason, 3);
+  console.log(`claimed #${issue} for ${r.login}`);
+}
+
 /** Everything `finish` touches outside itself: git, gh, and this file's own commands. */
 function finishEnv(root, cfg) {
   const out = (cmd, args, cwd = root) => execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }).trim();
-  const api = (args) => JSON.parse(out("gh", ["api", ...args]));
+  const tickets = ghApi(root);
+  const { api, pages } = tickets;
   const here = fileURLToPath(import.meta.url);
   const sub = (args) => spawnSync(process.execPath, [here, ...args], { cwd: root, encoding: "utf8" });
   const dir = (d) => path.resolve(process.cwd(), d);
@@ -487,7 +516,7 @@ function finishEnv(root, cfg) {
     currentBranch: () => out("git", ["branch", "--show-current"]),
     trees: () => listTrees(root),
     api,
-    pages: (route) => api(["--paginate", "--slurp", route]).flat(),
+    pages,
     dirty: (tree) => out("git", ["-C", tree, "status", "--porcelain"]) !== "",
     head: (tree) => out("git", ["-C", tree, "rev-parse", "HEAD"]),
     pull: (tree) => out("git", ["-C", tree, "pull", "--ff-only"]),
@@ -522,6 +551,7 @@ function finishEnv(root, cfg) {
       return { ok: r.status === 0, reason: kept ?? lines.at(-1) ?? `exit ${r.status}` };
     },
     sync: () => out("git", ["pull", "--ff-only"]),
+    next: (finished) => nextTicket(tickets, { finished }),
     remoteBranchGone: (branch) => out("git", ["ls-remote", "--heads", "origin", branch]) === "",
     deployStatus: (sha) => {
       const s = api([`repos/{owner}/{repo}/commits/${sha}/status`]);
@@ -580,9 +610,11 @@ try {
   else if (cmd === "gate") gate(...rest);
   else if (cmd === "checks") checks(...rest);
   else if (cmd === "rungs") rungs(...rest);
+  else if (cmd === "next") next();
+  else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

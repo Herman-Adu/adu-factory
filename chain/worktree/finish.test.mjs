@@ -12,6 +12,7 @@ const PR = { number: 9, state: "open", draft: true, merged: false, title: "feat:
 function world(over = {}) {
   const calls = [];
   const lines = [];
+  const asked = [];
   let clock = 0;
   const w = {
     pr: { ...PR },
@@ -32,6 +33,7 @@ function world(over = {}) {
     teardown: { ok: true, reason: "" },
     tipAfterTeardown: null,
     localTip: null,
+    next: () => [],
     ...over,
   };
   const env = {
@@ -70,8 +72,9 @@ function world(over = {}) {
     remoteBranchGone: () => true,
     deployStatus: () => ({ total: 0, state: "pending" }),
     port: () => null,
+    next: (finished) => { asked.push({ finished, tornDown: calls.includes("teardown") }); return w.next(); },
   };
-  return { env, calls, lines, w, clock: () => clock };
+  return { env, calls, lines, asked, w, clock: () => clock };
 }
 
 const refusal = async (fn) => {
@@ -410,5 +413,26 @@ describe("finish: a re-run after the merge", () => {
     const absent = world({ tree: null, prs: [done], pr: done });
     await finish("7", absent.env);
     expect(absent.calls.includes("teardown")).toBe(true);
+  });
+});
+
+describe("finish: the next ticket", () => {
+  it("is printed last, after teardown, with the finished issue passed along", async () => {
+    const { env, asked, lines } = world({ next: () => ["next: #8 feat: y", "      start-work #8"] });
+    await finish("7", env);
+    expect(lines.slice(-2)).toEqual(["next: #8 feat: y", "      start-work #8"]);
+    expect(asked).toEqual([{ finished: "7", tornDown: true }]);
+  });
+
+  it("an unreadable sprint does not turn a landed PR into a refusal", async () => {
+    const { env, lines } = world({ next: () => { throw new Error("HTTP 502"); } });
+    await finish("7", env);
+    expect(lines.at(-1)).toBe("next: could not read the next ticket (HTTP 502); run: node scripts/worktree.mjs next");
+  });
+
+  it("is not printed when finish refuses", async () => {
+    const { env, asked } = world({ dirty: true });
+    await refusal(() => finish("7", env));
+    expect(asked).toEqual([]);
   });
 });

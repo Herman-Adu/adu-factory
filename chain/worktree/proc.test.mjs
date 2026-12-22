@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "../test-kit.mjs";
 
-import { chainOf, descendantsOf, freePort, isPortFree, listenersOn, mentionsDir, ownerOf, ownsPid, parseListeners, processTable, waitPortFree } from "./proc.mjs";
+import { chainOf, descendantsOf, freePort, listenersOn, mentionsDir, ownerOf, ownsPid, parseListeners, processTable, waitPortFree } from "./proc.mjs";
 
 describe("mentionsDir", () => {
   it("matches a whole path, either slash", () => {
@@ -98,10 +98,17 @@ const freeTcpPort = () =>
 
 /** A listener whose command line carries `marker` (a path), optionally closing after `closeAfterMs`. */
 async function listen(port, marker, closeAfterMs) {
-  const code = `const s=require("net").createServer().listen(${port});${closeAfterMs ? `setTimeout(()=>process.exit(0),${closeAfterMs});` : ""}`;
-  const child = spawn(process.execPath, ["-e", code, marker], { stdio: "ignore" });
+  const code = `require("net").createServer().listen(${port},()=>process.send("listening"));${closeAfterMs ? `setTimeout(()=>process.exit(0),${closeAfterMs});` : ""}`;
+  const child = spawn(process.execPath, ["-e", code, marker], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
   spawned.push(child);
-  for (let i = 0; i < 100 && (await isPortFree(port)); i += 1) await new Promise((r) => setTimeout(r, 50));
+  // The child says when it listens. Probing the port would bind it, and could take it from the child.
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  await new Promise((resolve, reject) => {
+    child.once("message", resolve);
+    child.once("error", reject);
+    child.once("close", (status) => reject(new Error(`listener exited ${status} before listening: ${stderr}`)));
+  });
   return child;
 }
 

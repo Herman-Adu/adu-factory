@@ -82,6 +82,19 @@ Create a GitHub issue (above).
 
 Read the issue and its comments (above).
 
+## Sprints
+
+A sprint is an open issue labelled `sprint`. Its sub-issues, in order, are the
+plan; facts about a ticket are comments on that ticket. With several open sprint
+issues, the lowest number is current.
+
+`node scripts/worktree.mjs next` prints the first open, unassigned sub-issue with
+no open blocker, and `finish` prints the same after teardown. Any closed blocker
+releases its dependants, including one closed as not planned. The factory's
+frontier is stricter (it wants a merged PR), so a ticket closed without one is
+not a safe blocker for factory jobs. `start-work` claims
+the ticket with `node scripts/worktree.mjs claim <n>`.
+
 ## Wayfinding operations
 
 Used by `/wayfinder`. The **map** is one issue; **children** are its tickets.
