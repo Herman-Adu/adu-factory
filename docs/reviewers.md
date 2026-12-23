@@ -37,6 +37,27 @@ change. A CHANGES with no finding is not accepted: the builder would have nothin
 `review-<lens>.md` starts with `VERDICT: <verdict>`, then `## Summary` (three to five bullets) and
 `## Findings` (`file:line: text`). The next build round's prompt lists the previous round's reviews.
 
+## From round 2: a reviewer settles its own earlier findings
+
+Before anything is launched, the run reads each reviewer's own earlier reviews from the job folder (the raw
+file each verdict names in `job.json`). Its prompt then names two more files: its review from the last round
+it spoke in, and `round-<n>/earlier-<lens>.md`, a numbered list of its findings that are not settled yet.
+Like the ticket and the diff, they are handed over as paths and treated as data.
+
+- **Every finding is answered**, by number, as `fixed`, `open` or `withdrawn` (it was wrong or no longer
+  applies), with a note. The schema asks for exactly that many answers and `acceptReview` refuses a review
+  that skips, repeats or invents one, so a finding cannot be passed over in silence.
+- **An open finding stays on the list** in every later round until it is settled. A round whose gate failed
+  has no reviews and loses nothing.
+- **An open finding blocks.** If the reviewer had asked for CHANGES and approves with that finding still
+  open, the spine records CHANGES. A finding that came with another verdict is a note: it is reported as
+  still open but does not block.
+- `review-<lens>.md` gains `## Earlier findings`, one line each (`fixed`, `still open` or `withdrawn`), so the
+  next builder and the approver see what is left.
+
+An earlier review that cannot be read is a refusal before any spend. A verdict a person set with `job verdict`
+has no raw file, so it adds no findings.
+
 ## Decision: the UX lens (matches v2)
 
 v2 routes a `ui` change to a UX lens and a UI lens. Ours has both: `routing.bySurface.ui` is
@@ -85,11 +106,13 @@ It spends money, so `npm test` and CI never run it. It prints each reviewer's ve
 Matched: one reviewer per lens, read-only; each reads the diff and the criteria; one verdict from the same
 four words; a short summary and findings with file and line; reviewers run in parallel and the job waits for
 all; REJECT and ESCALATE go to a person; a lens for UX and one for UI; model chosen by risk; ticket text is
-data. Ours adds: the spine checks the answer against a schema and records cost per reviewer, a reviewer that
+data; from round 2 a reviewer re-reads its own last review. Ours adds: every earlier finding must be answered
+and an open one blocks (above), the spine checks the answer against a schema and records cost per reviewer, a reviewer that
 fails stays missing rather than being skipped, and a missing reviewer agent is a refusal before any spend.
 
 ## Known limits
 
+- Settling earlier findings is unit-tested only: no live reviewer has given CHANGES yet (`docs/e2e-proof.md`, S3).
 - The caps and the cost per review are unmeasured (above).
 - A reviewer reads the checked-out branch and the diff, not the running app, so a UI or UX finding is a
   read of code, not a look at a screen.

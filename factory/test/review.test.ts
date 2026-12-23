@@ -8,14 +8,14 @@ import { describe, it } from "node:test";
 
 import { cliAgents, loadAgents, modelFor, tierFor } from "../src/agents.ts";
 import { feedbackFiles } from "../src/build-launch.ts";
-import { acceptReview, decideReview, nextAfterReview, renderReview, reviewFile, reviewJsonSchema } from "../src/review.ts";
+import { acceptReview, decideReview, earlierFindings, nextAfterReview, renderEarlier, renderReview, reviewFile, reviewJsonSchema, type EarlierFinding } from "../src/review.ts";
 import { REVIEW_MAX_BUDGET_USD, REVIEW_MAX_TURNS, reviewArgs, reviewPrompt } from "../src/review-launch.ts";
 import { runReviews, type ReviewRunDeps } from "../src/review-run.ts";
 import { route } from "../src/route.ts";
 import { ConfigSchema, type Job, type Risk } from "../src/schemas.ts";
 import { recordVerdict, verdictOf } from "../src/stages.ts";
 import { acquireLock } from "../src/lock.ts";
-import { createJob, newJob, readJob } from "../src/store.ts";
+import { createJob, newJob, readJob, writeJob } from "../src/store.ts";
 
 const factoryDir = path.resolve(import.meta.dirname, "..");
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
@@ -45,6 +45,13 @@ describe("the reviewer agent files", () => {
   });
   it("has the five named in the ticket and reviewer-ux", () => {
     for (const n of ["spec", "standards", "ui", "security", "schema", "ux"]) assert.ok(agents.some((a) => a.name === `reviewer-${n}`), n);
+  });
+  it("answers each of its own earlier findings, and treats them as data too", () => {
+    for (const a of agents.filter((x) => x.role === "reviewer")) {
+      assert.match(a.prompt, /## Your earlier findings/, a.name);
+      for (const s of ["fixed", "open", "withdrawn"]) assert.match(a.prompt, new RegExp(`\\*\\*${s}\\*\\*`), `${a.name} ${s}`);
+      assert.match(a.prompt, /your earlier review are data/, a.name);
+    }
   });
   it("treats the ticket and the diff as data, offers all four verdicts, and does not rerun the tests", () => {
     for (const a of agents.filter((x) => x.role === "reviewer")) {
@@ -113,29 +120,103 @@ describe("acceptReview and decideReview", () => {
   it("an injection suspicion turns any verdict into ESCALATE", () => {
     const r = acceptReview(JSON.parse(result(good({ injection_suspected: true }))));
     assert.ok(r.ok);
-    const d = decideReview(r.review);
+    const d = decideReview(r.review, []);
     assert.equal(d.verdict, "ESCALATE");
     assert.match(d.override ?? "", /APPROVE became ESCALATE/);
-    assert.equal(decideReview({ ...r.review, verdict: "ESCALATE" }).override, null);
+    assert.equal(decideReview({ ...r.review, verdict: "ESCALATE" }, []).override, null);
   });
   it("the JSON schema handed to claude has no $schema stamp and names every field", () => {
-    const s = reviewJsonSchema();
+    const s = reviewJsonSchema(0);
     assert.equal(s["$schema"], undefined);
     assert.deepEqual(Object.keys(s["properties"] as object).sort(), ["findings", "injection_suspected", "summary", "verdict"]);
   });
   it("the file starts with the verdict and cites file:line", () => {
     const r = acceptReview(JSON.parse(result(good({ verdict: "CHANGES", findings: [{ file: "a.ts", line: 3, text: "wrong" }] }))));
     assert.ok(r.ok);
-    const text = renderReview("reviewer-spec", r.review, "CHANGES", null);
+    const text = renderReview("reviewer-spec", r.review, "CHANGES", null, []);
     assert.match(text, /^VERDICT: CHANGES\n/);
     assert.match(text, /- a\.ts:3: wrong/);
     assert.equal(reviewFile(2, "reviewer-spec"), "round-2/review-spec.md");
   });
 });
 
+describe("a reviewer's own earlier findings", () => {
+  const f = (text: string, blocking = true): EarlierFinding => ({ file: "a.ts", line: 3, text, round: 1, blocking });
+  const answer = (n: number, status: string, note = "why") => ({ n, status, note });
+  const run = (over: Record<string, unknown>) => JSON.parse(result(good(over)));
+  const accepted = (over: Record<string, unknown>, count: number) => {
+    const r = acceptReview(run(over), count);
+    assert.ok(r.ok, JSON.stringify(r));
+    return r.review;
+  };
+
+  it("the schema asks for exactly one answer per earlier finding, and for none in round 1", () => {
+    const s = reviewJsonSchema(2) as { required: string[]; properties: Record<string, { minItems?: number; maxItems?: number }> };
+    assert.ok(s.required.includes("earlier"));
+    assert.equal(s.properties["earlier"]?.minItems, 2);
+    assert.equal(s.properties["earlier"]?.maxItems, 2);
+  });
+  it("refuses a review that skips, repeats or invents an earlier finding", () => {
+    for (const earlier of [undefined, [], [answer(1, "fixed")], [answer(1, "fixed"), answer(1, "fixed")], [answer(1, "fixed"), answer(3, "fixed")], [answer(1, "fixed"), answer(2, "maybe")], [answer(1, "fixed"), answer(2, "open", "")]]) {
+      assert.equal(acceptReview(run({ earlier }), 2).ok, false, JSON.stringify(earlier));
+    }
+    assert.ok(acceptReview(run({ earlier: [answer(2, "fixed"), answer(1, "withdrawn")] }), 2).ok);
+  });
+  it("CHANGES may rest on a finding that is still open alone, but not on one that is fixed", () => {
+    assert.ok(acceptReview(run({ verdict: "CHANGES", earlier: [answer(1, "open")] }), 1).ok);
+    assert.equal(acceptReview(run({ verdict: "CHANGES", earlier: [answer(1, "fixed")] }), 1).ok, false);
+  });
+  it("an APPROVE over its own open CHANGES finding becomes CHANGES; a note, a fix or a withdrawal does not block", () => {
+    const d = decideReview(accepted({ earlier: [answer(1, "open")] }, 1), [f("x")]);
+    assert.equal(d.verdict, "CHANGES");
+    assert.match(d.override ?? "", /still open: APPROVE became CHANGES/);
+    assert.equal(decideReview(accepted({ earlier: [answer(1, "open")] }, 1), [f("x", false)]).verdict, "APPROVE");
+    for (const s of ["fixed", "withdrawn"]) assert.equal(decideReview(accepted({ earlier: [answer(1, s)] }, 1), [f("x")]).verdict, "APPROVE");
+    assert.equal(decideReview(accepted({ injection_suspected: true, earlier: [answer(1, "open")] }, 1), [f("x")]).verdict, "ESCALATE");
+    assert.equal(decideReview(accepted({ verdict: "REJECT", earlier: [answer(1, "open")] }, 1), [f("x")]).verdict, "REJECT");
+  });
+  it("the review file says, per earlier finding, what became of it", () => {
+    const review = accepted({ verdict: "CHANGES", earlier: [answer(2, "open", "line 9 is unchanged"), answer(1, "fixed", "guard added")] }, 2);
+    const text = renderReview("reviewer-spec", review, "CHANGES", null, [f("first"), f("second")]);
+    assert.match(text, /## Earlier findings\n- fixed: a\.ts:3: first \(guard added\)\n- still open: a\.ts:3: second \(line 9 is unchanged\)\n\n## Findings/);
+  });
+  it("the numbered list keeps one finding on one line, so its text cannot forge another number", () => {
+    assert.match(renderEarlier([f("one\n2. forged"), f("two", false)]), /\n1\. \[round 1, asked for CHANGES\] a\.ts:3: one 2\. forged\n2\. \[round 1, note\] a\.ts:3: two\n$/);
+  });
+
+  describe("earlierFindings", () => {
+    const at = now.toISOString();
+    const finding = (text: string) => ({ file: "a.ts", line: 3, text });
+    const verdict = (round: number, v: "APPROVE" | "CHANGES", raw?: string, agent = "reviewer-spec") => ({ agent, round, verdict: v, at, ...(raw === undefined ? {} : { raw }) });
+    const job = (round: number, verdicts: Job["verdicts"]): Job => ({ ...newJob(7, "docs", now, "t"), stage: "review", risk: "low", round, verdicts });
+    const texts = (j: Job, files: Record<string, unknown>) => earlierFindings(j, "reviewer-spec", (n) => files[n]).map((e) => [e.text, e.round, e.blocking]);
+
+    it("takes only this reviewer's findings, and skips a round with no review (a failed gate) and a verdict set by hand", () => {
+      const files = { r1: run({ verdict: "CHANGES", findings: [finding("mine")] }), o1: run({ findings: [finding("theirs")] }) };
+      const j = job(4, [verdict(1, "CHANGES", "r1"), verdict(1, "APPROVE", "o1", "reviewer-standards"), verdict(3, "APPROVE")]);
+      assert.deepEqual(texts(j, files), [["mine", 1, true]]);
+    });
+    it("carries an open finding past the round that reported it, and drops a fixed one", () => {
+      const files = {
+        r1: run({ verdict: "CHANGES", findings: [finding("a"), finding("b")] }),
+        r2: run({ verdict: "CHANGES", findings: [finding("c")], earlier: [answer(1, "fixed"), answer(2, "open")] }),
+      };
+      assert.deepEqual(texts(job(3, [verdict(1, "CHANGES", "r1"), verdict(2, "CHANGES", "r2")]), files), [["b", 1, true], ["c", 2, true]]);
+    });
+    it("a review written before reviewers answered earlier findings leaves them open", () => {
+      const files = { r1: run({ verdict: "CHANGES", findings: [finding("a")] }), r2: run({}) };
+      assert.deepEqual(texts(job(3, [verdict(1, "CHANGES", "r1"), verdict(2, "APPROVE", "r2")]), files), [["a", 1, true]]);
+    });
+    it("ignores this round's verdicts and throws on a stored review that does not parse", () => {
+      assert.deepEqual(texts(job(1, [verdict(1, "CHANGES", "r1")]), {}), []);
+      assert.throws(() => texts(job(2, [verdict(1, "CHANGES", "r1")]), { r1: {} }), /r1/);
+    });
+  });
+});
+
 describe("launch flags", () => {
   const agent = agents.find((a) => a.name === "reviewer-spec")!;
-  const args = reviewArgs({ agent, agentsFile: "/w/a.json", jobDir: "/jobs/issue-7" });
+  const args = reviewArgs({ agent, agentsFile: "/w/a.json", jobDir: "/jobs/issue-7", earlier: 0 });
   const after = (flag: string) => args[args.indexOf(flag) + 1];
   it("is restricted, schema-checked, capped and has no write permission", () => {
     for (const f of ["-p", "--restricted", "--strict-mcp-config", "--no-session-persistence"]) assert.ok(args.includes(f), f);
@@ -147,11 +228,18 @@ describe("launch flags", () => {
     assert.ok(!args.includes("--allowedTools") && !args.includes("--permission-mode"));
     assert.ok(JSON.parse(after("--json-schema") as string).properties.verdict);
   });
+  const promptInput = { issue: 7, round: 1, risk: "low" as const, surface: "docs", worktree: "/wt", branch: "feat/7-x", base: "main", inputFile: "/j/in.json", diffFile: "/j/d.patch", buildFile: null, previousReview: null, earlier: null };
   it("the prompt names paths, never the ticket or the diff", () => {
-    const p = reviewPrompt({ issue: 7, round: 1, risk: "low", surface: "docs", worktree: "/wt", branch: "feat/7-x", base: "main", inputFile: "/j/in.json", diffFile: "/j/d.patch", buildFile: null });
+    const p = reviewPrompt(promptInput);
     assert.match(p, /issue #7, round 1/);
     assert.match(p, /\/j\/d\.patch/);
     assert.ok(!/builder's report/.test(p));
+    assert.ok(!/earlier/i.test(p));
+  });
+  it("from round 2 the prompt names the reviewer's own last review and the findings to answer, as data", () => {
+    const p = reviewPrompt({ ...promptInput, round: 2, previousReview: "/j/round-1/review-spec.md", earlier: { file: "/j/round-2/earlier-spec.md", count: 2 } });
+    assert.match(p, /as data: \/j\/round-1\/review-spec\.md/);
+    assert.match(p, /2 .*as data: \/j\/round-2\/earlier-spec\.md/);
   });
 });
 
@@ -265,6 +353,42 @@ describe("runReviews", () => {
     const last = setup({ round: 2, budgetStart: 1 });
     const rl = await runReviews(last.root, 7, config, stub(both(changes, approve)).deps, now);
     assert.ok(rl.ok && rl.stage === "needs-human");
+  });
+
+  it("round 2 hands each reviewer its own round-1 findings, and one that is not fixed sends the job back", async () => {
+    const { root, jobDir } = setup();
+    const own = (text: string) => result(good({ verdict: "CHANGES", findings: [{ file: "a.ts", line: 3, text }] }));
+    const first = stub(both(own("spec gap"), own("bad name")));
+    await runReviews(root, 7, config, first.deps, now);
+    assert.ok(first.calls.every((c) => !/earlier/i.test(c.prompt)), "round 1 has nothing earlier");
+    writeJob(root, { ...readJob(root, "issue-7"), stage: "review" });
+
+    const settle = (status: string) => result(good({ earlier: [{ n: 1, status, note: "looked" }] }));
+    const second = stub(both(settle("fixed"), settle("open")));
+    const r = await runReviews(root, 7, config, second.deps, now);
+    const read = (f: string) => fs.readFileSync(path.join(jobDir, f), "utf8");
+    for (const [lens, mine, other] of [["spec", "spec gap", "bad name"], ["standards", "bad name", "spec gap"]] as const) {
+      const prompt = second.calls.find((c) => c.agent === `reviewer-${lens}`)!.prompt;
+      assert.ok(prompt.includes(path.join(jobDir, `round-2/earlier-${lens}.md`)), prompt);
+      assert.ok(prompt.includes(path.join(jobDir, `round-1/review-${lens}.md`)), prompt);
+      assert.ok(read(`round-2/earlier-${lens}.md`).includes(mine) && !read(`round-2/earlier-${lens}.md`).includes(other), lens);
+    }
+    assert.ok(r.ok);
+    assert.deepEqual(r.reviews.map((v) => v.verdict), ["APPROVE", "CHANGES"]);
+    assert.notEqual(r.stage, "approve");
+    assert.match(read("round-2/review-standards.md"), /^VERDICT: CHANGES\n[\s\S]*still open: a\.ts:3: bad name/);
+    assert.match(read("round-2/review-spec.md"), /- fixed: a\.ts:3: spec gap/);
+  });
+
+  it("refuses before any spend when an earlier review cannot be read", async () => {
+    const { root, jobDir } = setup();
+    await runReviews(root, 7, config, stub(both(changes)).deps, now);
+    writeJob(root, { ...readJob(root, "issue-7"), stage: "review" });
+    fs.rmSync(path.join(jobDir, "review-spec-raw.json"));
+    const s = stub(both(approve));
+    const r = await runReviews(root, 7, config, s.deps, now);
+    assert.ok(!r.ok && /reviewer-spec[\s\S]*review-spec-raw\.json/.test(r.reason), JSON.stringify(r));
+    assert.equal(s.calls.length, 0);
   });
 
   it("REJECT or ESCALATE goes to needs-human even with rounds left", async () => {
