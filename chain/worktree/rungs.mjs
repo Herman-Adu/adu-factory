@@ -9,6 +9,7 @@
  * @property {string} root             Canonical repo root.
  * @property {number} commitsAhead     Commits on the branch ahead of origin/<base>.
  * @property {{ verify: boolean, review: boolean }} gates  Which gates are on record for the worktree's HEAD (record.mjs).
+ * @property {boolean} [dirty]      The worktree has uncommitted changes, which no record covers.
  * @property {number|null} pr          PR number for the branch, null before make-pr.
  * @property {{ open: number, resolved: number }|null} threads  Review threads, null when no PR.
  * @property {boolean} reviewed      A submitted review exists on the PR; no review yet means resolve is still waiting.
@@ -36,11 +37,12 @@ function finishLines(s, hasPr) {
   return ["terminal:", ...cmds.map((c) => `  ${c}`), "Claude Code:", `  /finish-work ${s.issue}`];
 }
 
-/** What still has to be recorded for the head, as the commands that record it; null when nothing is missing. */
-function missingGates({ verify, review }) {
+/** What still has to happen before the head counts as cleared, as the commands that do it; null when nothing is missing. */
+function missingEvidence({ dirty, gates: { verify, review } }) {
+  if (dirty) return "(uncommitted changes: commit them, then verify and review the new head)";
   const run = [];
   if (!verify) run.push("npm run verify");
-  if (!review) run.push("/code-review, then node scripts/worktree.mjs reviewed <head sha>");
+  if (!review) run.push("/code-review and any review skill CLAUDE.md names, then node scripts/worktree.mjs reviewed <head sha>");
   return run.length > 0 ? `(not recorded for the head: ${run.join("; ")})` : null;
 }
 
@@ -61,8 +63,8 @@ export function renderRungs(s) {
   };
 
   // In copilot mode the resolve station and the Copilot gate own the head once there is a PR.
-  // In local mode nothing else does, so the record has to match for as long as the PR is open.
-  const missing = s.merged || (hasPr && s.review !== "local") ? null : missingGates(s.gates);
+  // In local mode no later review comes, so the record has to match for as long as the PR is open.
+  const missing = s.merged || (hasPr && s.review !== "local") ? null : missingEvidence(s);
 
   const rungs = [
     { name: "start-work", done: s.merged || s.worktree !== null, text: `start-work #${s.issue}` },

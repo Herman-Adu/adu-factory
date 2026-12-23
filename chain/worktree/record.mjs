@@ -9,13 +9,15 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { makeCleanMerge } from "./range.mjs";
+
 const FILE = "chain-gates.json";
 
 const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 }).trim();
 const recordPath = (cwd) => path.resolve(cwd, git(cwd, ["rev-parse", "--git-path", FILE]));
 
 /** What the worktree at `cwd` has checked out. A gate covers `head` only when `clean`. */
-export const snapshot = (cwd) => ({ head: git(cwd, ["rev-parse", "HEAD"]), clean: git(cwd, ["status", "--porcelain"]) === "" });
+export const snapshot = (cwd) => ({ head: git(cwd, ["rev-parse", "HEAD"]), clean: git(cwd, ["status", "--porcelain", "--untracked-files=normal"]) === "" });
 
 /** The record as written; anything unreadable is an empty one, so nothing ticks on it. */
 function read(cwd) {
@@ -35,6 +37,24 @@ function read(cwd) {
  */
 export function recordGate(cwd, gate, sha) {
   fs.writeFileSync(recordPath(cwd), `${JSON.stringify({ ...read(cwd), [gate]: { sha, at: new Date().toISOString() } }, null, 2)}\n`);
+}
+
+/**
+ * `head`, or the commit under it once clean merges of the base are peeled off: the last one that
+ * holds the branch's own work. `finish` makes such a merge when the branch is behind.
+ * @param {string} cwd
+ * @param {string} head
+ * @param {string} baseRef  e.g. origin/main
+ */
+export function beneathBaseMerges(cwd, head, baseRef) {
+  const run = (args) => git(cwd, args);
+  const isCleanMerge = makeCleanMerge({ run, fetchHead: () => {} });
+  const onBase = (sha) => run(["merge-base", sha, baseRef]) === sha;
+  for (let commit = head; ; ) {
+    const [, ...parents] = run(["rev-list", "--parents", "-n", "1", commit]).split(" ");
+    if (parents.length !== 2 || !onBase(parents[1]) || !isCleanMerge(commit, parents)) return commit;
+    commit = parents[0];
+  }
 }
 
 /** Which gates are on record for `head`. */

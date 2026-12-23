@@ -98,7 +98,7 @@ describe("renderRungs", () => {
 
 describe("renderRungs implement evidence", () => {
   const VERIFY = "npm run verify";
-  const REVIEW = "/code-review, then node scripts/worktree.mjs reviewed <head sha>";
+  const REVIEW = "/code-review and any review skill CLAUDE.md names, then node scripts/worktree.mjs reviewed <head sha>";
   const ahead = { ...base, commitsAhead: 1 };
 
   it.each([
@@ -108,6 +108,12 @@ describe("renderRungs implement evidence", () => {
   ])("commits with $name: un-ticked, next, and the note says what to run", ({ gates, note }) => {
     expect(lines({ ...ahead, gates })[3]).toBe(`implement #84 in ${WT}  ${note}`);
     expect(next({ ...ahead, gates })).toBe("implement");
+  });
+
+  it("uncommitted changes: un-ticked whatever is on record, and the note says so", () => {
+    const s = { ...ahead, dirty: true };
+    expect(lines(s)[3]).toBe(`implement #84 in ${WT}  (uncommitted changes: commit them, then verify and review the new head)`);
+    expect(next(s)).toBe("implement");
   });
 
   it("a record without a commit ticks nothing", () => {

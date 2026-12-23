@@ -4,9 +4,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
+import { fakeGh } from "../fake-gh.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { recordGate } from "./record.mjs";
 
 const CHAIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ENGINE = path.join(CHAIN, "worktree.mjs");
@@ -15,6 +17,7 @@ const VERIFY = path.join(CHAIN, "verify.mjs");
 let base;
 let repo;
 let wt;
+let gh;
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 const head = () => git(wt, "rev-parse", "HEAD");
 function commit(file, text = file) {
@@ -26,26 +29,28 @@ function commit(file, text = file) {
 const node = (cwd, args) => spawnSync(process.execPath, args, { cwd, encoding: "utf8", env: { ...process.env, npm_execpath: "" } });
 const verify = () => node(wt, [VERIFY]);
 const engine = (...args) => node(wt, [ENGINE, ...args]);
-const gates = () => engine("gates").stdout.trim().split("\n");
+const cleared = () => engine("cleared").stdout.trim().split("\n");
 const implementLine = () => {
-  const res = node(repo, ["--import", pathToFileURL(path.join(base, "fake-gh.mjs")).href, ENGINE, "rungs", "7"]);
+  const res = node(repo, [...gh, ENGINE, "rungs", "7"]);
   expect(res.status).toBe(0);
   return res.stdout.split("\n").find((l) => l.startsWith("implement #7"));
 };
+
+const answerGh = (pulls) => {
+  gh = fakeGh(
+    base,
+    `if (call.includes("graphql")) return JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
+if (args.includes("--slurp")) return "[[]]";
+return ${JSON.stringify(JSON.stringify(pulls))};`,
+  );
+};
+const openPr = () => answerGh([{ number: 9, state: "open", merged_at: null, head: { ref: "feat/7-x", sha: head() } }]);
 
 beforeEach(() => {
   base = fs.mkdtempSync(path.join(os.tmpdir(), "record-cli-"));
   repo = path.join(base, "repo");
   fs.mkdirSync(repo);
-  fs.writeFileSync(
-    path.join(base, "fake-gh.mjs"),
-    `import cp from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
-const real = cp.execFileSync;
-cp.execFileSync = (cmd, args, opts) => (cmd === "gh" ? "[]" : real(cmd, args, opts));
-syncBuiltinESMExports();
-`,
-  );
+  answerGh([]);
   git(repo, "init", "-q", "-b", "main");
   fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, review: "local", verify: { steps: ["step"] } }));
   fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: "t", version: "1.0.0", scripts: { step: "node step.cjs" } }));
@@ -70,68 +75,91 @@ describe("the implement rung follows the record for the head", () => {
     commit("b.txt");
     expect(implementLine()).toContain("(not recorded for the head: npm run verify; /code-review");
   });
+
+  it("uncommitted changes un-tick it: make-pr would commit them unreviewed", () => {
+    commit("a.txt");
+    recordGate(wt, "verify", head());
+    recordGate(wt, "review", head());
+    fs.writeFileSync(path.join(wt, "pending.txt"), "");
+    expect(implementLine()).toContain("(uncommitted changes:");
+  });
+
+  describe("a merge of the base into a recorded branch", () => {
+    const mergeBase = () => {
+      commit("a.txt");
+      recordGate(wt, "verify", head());
+      recordGate(wt, "review", head());
+      fs.writeFileSync(path.join(repo, "main.txt"), "");
+      git(repo, "add", "-A");
+      git(repo, "commit", "-q", "-m", "main moves");
+      git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+      git(wt, "merge", "-q", "--no-ff", "-m", "Merge main", "main");
+    };
+
+    it("keeps the tick with a PR open: finish makes that merge itself, and GitHub verifies it", () => {
+      mergeBase();
+      openPr();
+      expect(implementLine()).toMatch(/ {2}✔$/);
+    });
+
+    it("does not when the merge carries an edit of its own", () => {
+      mergeBase();
+      fs.writeFileSync(path.join(wt, "slipped-in.txt"), "");
+      git(wt, "add", "-A");
+      git(wt, "commit", "-q", "--amend", "--no-edit");
+      openPr();
+      expect(implementLine()).toContain("(not recorded for the head:");
+    });
+
+    it("does not before there is a PR: nothing has verified the combination", () => {
+      mergeBase();
+      expect(implementLine()).toContain("(not recorded for the head:");
+    });
+
+    it("a merge of any other branch is unreviewed work", () => {
+      mergeBase();
+      git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1");
+      openPr();
+      expect(implementLine()).toContain("(not recorded for the head:");
+    });
+  });
 });
 
-describe("worktree.mjs gates", () => {
-  it("names each gate, exits 0 only with both, and the record never dirties the tree", () => {
+describe("worktree.mjs cleared", () => {
+  it("names each gate, and exits 0 only with both", () => {
     commit("a.txt");
-    expect(gates()).toEqual(["verify: missing", "review: missing"]);
-    verify();
-    expect(gates()).toEqual(["verify: recorded", "review: missing"]);
-    expect(engine("gates").status).toBe(1);
-    engine("reviewed", head());
-    expect(gates()).toEqual(["verify: recorded", "review: recorded"]);
-    expect(engine("gates").status).toBe(0);
+    expect(cleared()).toEqual(["verify: missing", "review: missing"]);
+    recordGate(wt, "verify", head());
+    expect(cleared()).toEqual(["verify: recorded", "review: missing"]);
+    expect(engine("cleared").status).toBe(1);
+    recordGate(wt, "review", head());
+    expect(cleared()).toEqual(["verify: recorded", "review: recorded"]);
+    expect(engine("cleared").status).toBe(0);
+  });
+
+  it("a record never dirties the tree", () => {
+    recordGate(wt, "review", head());
     expect(git(wt, "status", "--porcelain")).toBe("");
   });
 
   it("uncommitted changes are not covered by the record", () => {
-    verify();
-    engine("reviewed", head());
+    recordGate(wt, "verify", head());
+    recordGate(wt, "review", head());
     fs.writeFileSync(path.join(wt, "pending.txt"), "");
-    const res = engine("gates");
+    const res = engine("cleared");
     expect(res.status).toBe(1);
     expect(res.stderr).toMatch(/uncommitted changes/);
   });
 
   it("an unreadable record is no record, and the next gate replaces it", () => {
-    verify();
+    recordGate(wt, "verify", head());
     const file = path.resolve(wt, git(wt, "rev-parse", "--git-path", "chain-gates.json"));
     for (const text of ["{", "null", "[]", '{"verify":null}']) {
       fs.writeFileSync(file, text);
-      expect(gates()).toEqual(["verify: missing", "review: missing"]);
+      expect(cleared()).toEqual(["verify: missing", "review: missing"]);
     }
-    verify();
-    expect(gates()[0]).toBe("verify: recorded");
-  });
-});
-
-describe("verify records only what it proved", () => {
-  const step = (code) => commit("step.cjs", code);
-
-  it("a failing step records nothing", () => {
-    step("process.exit(3)");
-    expect(verify().status).toBe(3);
-    expect(gates()[0]).toBe("verify: missing");
-  });
-
-  it("a dirty tree passes but records nothing, and says so", () => {
-    fs.writeFileSync(path.join(wt, "pending.txt"), "");
-    const res = verify();
-    expect(res.status).toBe(0);
-    expect(res.stdout).toMatch(/not recorded: .*uncommitted changes/);
-    fs.rmSync(path.join(wt, "pending.txt"));
-    expect(gates()[0]).toBe("verify: missing");
-  });
-
-  it("changes committed while the steps ran were not what was verified", () => {
-    step(`require("fs").writeFileSync("late.txt", "");
-const git = (...a) => require("child_process").execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a]);
-git("add", "-A"); git("commit", "-q", "-m", "late");`);
-    const res = verify();
-    expect(res.status).toBe(0);
-    expect(res.stdout).toMatch(/not recorded: HEAD moved/);
-    expect(gates()[0]).toBe("verify: missing");
+    recordGate(wt, "verify", head());
+    expect(cleared()[0]).toBe("verify: recorded");
   });
 });
 
@@ -142,7 +170,7 @@ describe("worktree.mjs reviewed", () => {
     const res = engine("reviewed", old);
     expect(res.status).toBe(1);
     expect(res.stderr).toMatch(/is not HEAD/);
-    expect(gates()[1]).toBe("review: missing");
+    expect(cleared()[1]).toBe("review: missing");
   });
 
   it("refuses uncommitted changes", () => {

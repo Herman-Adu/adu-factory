@@ -4,8 +4,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
+import { fakeGh } from "../fake-gh.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { reportNext } from "./next.mjs";
 
@@ -20,24 +21,14 @@ afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
 /** Run the engine with `routes`: substring of the gh call -> the JSON it prints. First match wins; no open issue unless a route says so. */
 function run(routes, ...args) {
-  const preload = path.join(base, "fake-gh.mjs");
-  fs.writeFileSync(
-    preload,
-    `import cp from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
-const real = cp.execFileSync;
-const routes = ${JSON.stringify([...routes, ["issues?state=open", []]])};
-cp.execFileSync = (cmd, args, opts) => {
-  if (cmd !== "gh") return real(cmd, args, opts);
-  const call = args.join(" ");
-  const hit = routes.find(([part]) => call.includes(part));
-  if (!hit) throw new Error("unexpected gh " + call);
-  return JSON.stringify(args.includes("--slurp") ? [hit[1]] : hit[1]);
-};
-syncBuiltinESMExports();
-`,
+  const gh = fakeGh(
+    base,
+    `const routes = ${JSON.stringify([...routes, ["issues?state=open", []]])};
+const hit = routes.find(([part]) => call.includes(part));
+if (!hit) throw new Error("unexpected gh " + call);
+return JSON.stringify(args.includes("--slurp") ? [hit[1]] : hit[1]);`,
   );
-  return spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, ENGINE, ...args], { cwd: base, encoding: "utf8" });
+  return spawnSync(process.execPath, [...gh, ENGINE, ...args], { cwd: base, encoding: "utf8" });
 }
 
 const sprint = (number) => ({ number, title: `sprint ${number}`, state: "open", html_url: `https://github.com/o/r/issues/${number}` });

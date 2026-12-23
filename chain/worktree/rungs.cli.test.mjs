@@ -4,8 +4,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
+import { fakeGh } from "../fake-gh.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -27,23 +28,13 @@ afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 const pull = (number, ref, extra) => ({ number, state: "closed", merged_at: null, head: { ref, repo: { full_name: "o/r" } }, base: { repo: { full_name: "o/r" } }, ...extra });
 
 function rungs(issue, pulls) {
-  const preload = path.join(base, "fake-gh.mjs");
-  fs.writeFileSync(
-    preload,
-    `import cp from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
-const real = cp.execFileSync;
-cp.execFileSync = (cmd, args, opts) => {
-  if (cmd !== "gh") return real(cmd, args, opts);
-  const call = args.join(" ");
-  if (call.includes("graphql")) return JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [{ isResolved: true }] } } } } });
-  if (call.includes("/reviews")) return JSON.stringify([[{ state: "COMMENTED" }]]);
-  return JSON.stringify([${JSON.stringify(pulls)}]);
-};
-syncBuiltinESMExports();
-`,
+  const gh = fakeGh(
+    base,
+    `if (call.includes("graphql")) return JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [{ isResolved: true }] } } } } });
+if (call.includes("/reviews")) return JSON.stringify([[{ state: "COMMENTED" }]]);
+return JSON.stringify([${JSON.stringify(pulls)}]);`,
   );
-  const res = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, ENGINE, "rungs", String(issue)], { cwd: repo, encoding: "utf8" });
+  const res = spawnSync(process.execPath, [...gh, ENGINE, "rungs", String(issue)], { cwd: repo, encoding: "utf8" });
   expect(res.status).toBe(0);
   return res.stdout.trimEnd().split("\n");
 }

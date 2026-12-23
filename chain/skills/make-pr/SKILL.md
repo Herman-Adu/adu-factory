@@ -24,8 +24,8 @@ too large to summarise with confidence.
 
 ## 2. Local gate before pushing
 
-Commit any pending changes first (§3), then run `node scripts/worktree.mjs gates` in the
-worktree. Exit `0` means `npm run verify` and `/code-review` are both on record for this
+Commit any pending changes first (§3), then run `node scripts/worktree.mjs cleared` in the
+worktree. Exit `0` means `npm run verify` and the review are both on record for this
 exact head: go to §4. Otherwise run only what it prints as `missing`, as below, and
 run it again if more commits land before the push.
 
@@ -36,14 +36,14 @@ run the cheap steps of the repo's `verify.steps` in `worktree.config.json`
 checks), each as `npm run <step>`. Fix failures first. The full list runs on
 GitHub once `finish-work` marks the PR ready; do not duplicate it here.
 
-**`review: missing`.** Run `node scripts/worktree.mjs reinstall`, and run it again if more commits land before the push. Exit 0 means the range is a pure
+**`review: missing`.** Run `node scripts/worktree.mjs reinstall`. Exit 0 means the range is a pure
 template re-install: every changed file matches the template at the SHA pinned in
 `factory.lock.json`, apart from the lock and `docs/STATE.md`. Skip `/code-review` and say
-so in the PR body ("Code review skipped: verified template re-install"); Copilot still
-reviews. Any other exit, including one that could not check, means run `/code-review` on the
+so in the PR body ("Code review skipped: verified template re-install"); in
+`copilot` mode Copilot still reviews. Any other exit, including one that could not check, means run `/code-review` on the
 range, plus any repo-specific review skill the repo's `CLAUDE.md` names for it
 (both agent-callable), and fix what they find before opening the PR. Review the fix commits too, then record the head with
-`node scripts/worktree.mjs reviewed <head sha>` (`docs/agents/rungs.md`); a re-install is recorded by its own check.
+`node scripts/worktree.mjs reviewed <head sha>` (`docs/agents/rungs.md`); `reinstall` records a whole-branch re-install itself.
 
 ## 3. Commits
 
@@ -86,14 +86,14 @@ review per PR is requested by hand (step 5).
 
 Read `review` in `worktree.config.json` (absent means `copilot`). If it is
 `local`, do not request Copilot and print no "request Copilot" line. §2 already
-reviewed this head; confirm with `node scripts/worktree.mjs gates` (exit `0`), and if
+reviewed this head; confirm with `node scripts/worktree.mjs cleared` (exit `0`), and if
 commits landed since, repeat §2 for them and push. Tick the PR checklist for what the
 diff satisfies, and end with this line instead:
 
 - `PR is a draft, review is local (worktree.config.json): no Copilot review awaited; resolve-review-suggestions is not needed, so next is finish-work from the main checkout`
 
 (The "independent review" checkbox stays unticked: a local review is not independent of the author.)
-Then go to §6, reporting `Review:  local (/code-review)`.
+Then go to §6, reporting `Review:  local (/code-review)`, or `Review:  skipped (verified template re-install)`.
 
 Otherwise (`copilot`): the Copilot review is one manual request per PR, made by the owner on the final
 head (`docs/agents/copilot-review.md`). `make-pr` starts no Monitor, polls no

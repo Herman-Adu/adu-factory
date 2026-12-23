@@ -21,9 +21,9 @@ it, including after its code-review fixes.
 
 **`implement` is ticked on evidence, not on commits.** End it with everything
 committed, then in the worktree: `npm run verify` (records its own pass),
-`/code-review`, and once every finding is settled
-`node scripts/worktree.mjs reviewed <head sha>`. A later commit voids both, so
-verify and review it, then record again. Never record a review that did not run.
+`/code-review` and any review skill this file names, and once every finding is
+settled `node scripts/worktree.mjs reviewed <head sha>`. A later commit voids
+both. Never record a review that did not run. Rules: `docs/agents/rungs.md`.
 
 ## Best practice, not inference
 

@@ -11,8 +11,8 @@
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
-//   node scripts/worktree.mjs gates                      exit 0 only if verify and review are on record for HEAD, here
-//   node scripts/worktree.mjs reviewed <head-sha>        records that /code-review covered HEAD and its findings are settled
+//   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here
+//   node scripts/worktree.mjs reviewed <head-sha>        records that the review covered HEAD and every finding is settled
 //   node scripts/worktree.mjs next                          prints done sprints to close, the first ready ticket, and open issues in no sprint
 //   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed, a pull request, or held by others and not you
 //   node scripts/worktree.mjs finish <issue> [--waive-review "<reason>" --head <sha>]   land the PR, tear down, print the rung block
@@ -32,7 +32,7 @@ import { makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
-import { recordedGates, recordGate, snapshot } from "./worktree/record.mjs";
+import { beneathBaseMerges, recordedGates, recordGate, snapshot } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
@@ -443,11 +443,6 @@ function rungsText(issue) {
     } catch {
       state.commitsAhead = 0;
     }
-    try {
-      state.gates = recordedGates(tree.path, git(["rev-parse", "HEAD"], tree.path));
-    } catch (e) {
-      console.error(`worktree: could not read which gates are recorded (${failure(e)}); implement stays unticked`);
-    }
   }
   try {
     const { get, pages } = ghApi(root);
@@ -466,6 +461,17 @@ function rungsText(issue) {
     }
   } catch (e) {
     console.error(`worktree: could not read all of the PR state (${failure(e)}); what is unread stays unticked or unnoted`);
+  }
+  if (tree) {
+    try {
+      const { head, clean } = snapshot(tree.path);
+      state.dirty = !clean;
+      // With a PR open, a clean merge of the base (`finish` makes one) keeps the record: it adds no work of
+      // the branch's own, and the PR's verify check runs on the merged head. Before a PR nothing has.
+      state.gates = recordedGates(tree.path, state.pr === null ? head : beneathBaseMerges(tree.path, head, `origin/${base}`));
+    } catch (e) {
+      console.error(`worktree: could not read which gates are recorded (${failure(e)}); an unread one stays unticked`);
+    }
   }
   return renderRungs(state);
 }
@@ -602,7 +608,7 @@ async function finishCmd(...args) {
 }
 
 /** What is on record for HEAD of the worktree this runs in; make-pr skips a gate that is. */
-function gates() {
+function cleared() {
   const { head, clean } = snapshot(process.cwd());
   const recorded = recordedGates(process.cwd(), head);
   for (const [gate, ok] of Object.entries(recorded)) console.log(`${gate}: ${ok ? "recorded" : "missing"}`);
@@ -646,13 +652,13 @@ try {
   else if (cmd === "gate") gate(...rest);
   else if (cmd === "checks") checks(...rest);
   else if (cmd === "rungs") rungs(...rest);
-  else if (cmd === "gates") gates();
+  else if (cmd === "cleared") cleared();
   else if (cmd === "reviewed") reviewed(...rest);
   else if (cmd === "next") next();
   else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | gates | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

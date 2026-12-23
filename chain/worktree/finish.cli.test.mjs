@@ -4,8 +4,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
+import { fakeGh } from "../fake-gh.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -13,26 +14,19 @@ const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "wo
 let base;
 let repo;
 let tree;
+let gh;
 
 const writeConfig = (over = {}) =>
   fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] }, ...over }));
 
 /** Preload that answers `gh`: no pages, `threads` for GraphQL, a pull by its own route, and `pulls` for any other. */
-function fakeGh(pulls, threads = []) {
-  fs.writeFileSync(
-    path.join(base, "fake-gh.mjs"),
-    `import cp from "node:child_process";
-import { syncBuiltinESMExports } from "node:module";
-const real = cp.execFileSync;
-const pulls = ${JSON.stringify(pulls)};
-cp.execFileSync = (cmd, args, opts) => {
-  if (cmd !== "gh") return real(cmd, args, opts);
-  if (args.includes("--slurp")) return "[[]]";
-  if (args.includes("graphql")) return ${JSON.stringify(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: threads } } } } }))};
-  return JSON.stringify(pulls.find((p) => args.some((a) => a.endsWith("/pulls/" + p.number))) ?? pulls);
-};
-syncBuiltinESMExports();
-`,
+function answerGh(pulls, threads = []) {
+  gh = fakeGh(
+    base,
+    `const pulls = ${JSON.stringify(pulls)};
+if (args.includes("--slurp")) return "[[]]";
+if (args.includes("graphql")) return ${JSON.stringify(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: threads } } } } }))};
+return JSON.stringify(pulls.find((p) => args.some((a) => a.endsWith("/pulls/" + p.number))) ?? pulls);`,
   );
 }
 
@@ -47,12 +41,12 @@ beforeEach(() => {
   git("add", "-A");
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
   git("worktree", "add", "-q", "-b", "feat/7-x", tree);
-  fakeGh([]);
+  answerGh([]);
 });
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
 const run = (cwd, ...args) =>
-  spawnSync(process.execPath, ["--import", pathToFileURL(path.join(base, "fake-gh.mjs")).href, ENGINE, "finish", ...args], { cwd, encoding: "utf8" });
+  spawnSync(process.execPath, [...gh, ENGINE, "finish", ...args], { cwd, encoding: "utf8" });
 
 describe("worktree.mjs finish", () => {
   it("refuses from inside the worktree it would remove, names the command, and still prints the rung block", () => {
@@ -88,7 +82,7 @@ describe("worktree.mjs finish", () => {
     const pull = { number: 9, state: "open", draft: true, head: { ref: "feat/7-x", sha: "a".repeat(40) }, base: { ref: "main" } };
     const refuse = (threads) => {
       writeConfig({ review: "local" });
-      fakeGh([pull], threads);
+      answerGh([pull], threads);
       fs.writeFileSync(path.join(tree, "stray.txt"), "x");
       const res = run(repo, "7");
       expect(res.status).toBe(3);

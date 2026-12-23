@@ -11,8 +11,9 @@ Absent means `copilot`, today's behaviour. The owner sets it once; agents never
 change it and never waive per PR.
 
 - `copilot`: everything below applies.
-- `local`: for a repo with Copilot review switched off. `make-pr` ends by running
-  `/code-review` and any repo-specific review skill its `CLAUDE.md` names, and ticking the PR
+- `local`: for a repo with Copilot review switched off. `make-pr` runs `/code-review`
+  and any repo-specific review skill its `CLAUDE.md` names before it pushes, unless the
+  head is already on record as reviewed (`docs/agents/rungs.md`), ticks the PR
   checklist, and asks for no Copilot review. `gate` and `finish` wait for none:
   `finish <n>` merges once `verify` and `conventions` pass, with no
   `--waive-review` or `--head`. The gate prints `ok (local review)` and posts one
