@@ -26,9 +26,10 @@ too large to summarise with confidence.
 
 Commit any pending changes first (§3), then run `node scripts/worktree.mjs cleared` in the
 worktree. Exit `0` means `npm run verify` and the review are both on record for this
-exact head: go to §4 (if the review reads `verified template re-install`, the PR body still
-says so, as below). Otherwise run only what it prints as `missing`, as below, and
-run it again if more commits land before the push.
+exact head: go to §4. Otherwise run only what it prints as `missing`, as below, and
+run it again if more commits land before the push. Whatever the exit code, when it prints
+`review: recorded (verified template re-install)`, say so in the PR body ("Code review
+skipped: verified template re-install").
 
 **`verify: missing`.** With `"review": "local"` in `worktree.config.json`, run
 `npm run verify`: it records its own pass, and the `implement` rung needs it. Otherwise

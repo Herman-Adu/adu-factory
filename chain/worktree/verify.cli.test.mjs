@@ -93,6 +93,15 @@ describe("chain/verify.mjs records only what it proved", () => {
     expect(recorded()).toBe(false);
   });
 
+  it("refuses to run when the earlier record cannot be dropped", () => {
+    makeRepo(["a"], { a: node("console.log('step ran')") });
+    fs.mkdirSync(path.join(repo, ".git", "chain-gates.json")); // unwritable on every platform, root included
+    const res = run();
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/could not drop the earlier record/);
+    expect(res.stdout).not.toContain("step ran");
+  });
+
   it("a dirty tree passes but records nothing, and says so", () => {
     makeRepo(["a"], { a: node("") });
     pending();

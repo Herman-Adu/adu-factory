@@ -54,9 +54,16 @@ function recordPass(before) {
   }
 }
 
-let before = null;
+// Fatal: if the last pass cannot be dropped, a failure now would leave it standing.
 try {
   dropGate(root, "verify");
+} catch (e) {
+  console.error(`verify: could not drop the earlier record, so nothing ran: ${e.message}`);
+  process.exit(1);
+}
+
+let before = null;
+try {
   before = snapshot(root);
 } catch (e) {
   console.error(`verify: the pass will not be recorded: ${e.message}`); // e.g. no commit yet
