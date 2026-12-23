@@ -28,11 +28,11 @@ import { fileURLToPath } from "node:url";
 
 import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
-import { makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
+import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
-import { recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
+import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
@@ -320,8 +320,7 @@ function gateVerdict(pr, sha, waiver) {
   const onBase = (parent) => ["behind", "identical"].includes(gh([`repos/{owner}/{repo}/compare/${prData.base.ref}...${parent}`]).status);
   const run = (args) => execFileSync("git", args, { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "ignore"] }).trim();
   const fetchHead = () => run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]);
-  const isCleanMerge = makeCleanMerge({ run, fetchHead });
-  const baseMerge = (commit, parents) => parents.length > 1 && parents.slice(1).every(onBase) && isCleanMerge(commit, parents);
+  const baseMerge = makeBaseMerge({ onBase, isCleanMerge: makeCleanMerge({ run, fetchHead }) });
   // The head itself is tolerant: a git failure means no waiver. Historical merges are strict (see rangeSince).
   const mergesOnlyBase = (() => {
     try {
@@ -436,7 +435,7 @@ function rungsText(issue) {
   const { base, review } = loadConfig(root);
   const ofIssue = issueBranch(issue);
   const tree = listTrees(root).find((w) => w.branch && ofIssue.test(w.branch));
-  const state = { issue, review, worktree: tree ? path.resolve(tree.path) : null, root, commitsAhead: 0, gates: { verify: false, review: false }, pr: null, threads: null, reviewed: false, merged: false, tornDown: false };
+  const state = { issue, review, worktree: tree ? path.resolve(tree.path) : null, root, commitsAhead: 0, gates: { verify: false, review: false }, pr: null, threads: null, prReviewed: false, merged: false, tornDown: false };
   if (tree) {
     try {
       state.commitsAhead = Number(git(["rev-list", "--count", `origin/${base}..HEAD`], tree.path));
@@ -455,7 +454,7 @@ function rungsText(issue) {
         state.worktree = worktreeDir(root, pr.head.ref); // where it was, so the block reads as it did
         state.tornDown = !fs.existsSync(state.worktree); // unregistered is not deleted: cleanup can fail between the two
       }
-      state.reviewed = pages(`repos/{owner}/{repo}/pulls/${pr.number}/reviews?per_page=100`).some((r) => r.state !== "PENDING");
+      state.prReviewed = pages(`repos/{owner}/{repo}/pulls/${pr.number}/reviews?per_page=100`).some((r) => r.state !== "PENDING");
       const nodes = reviewThreads(root, pr.number);
       state.threads = { open: nodes.filter((n) => !n.isResolved).length, resolved: nodes.filter((n) => n.isResolved).length };
     }
@@ -466,6 +465,8 @@ function rungsText(issue) {
     try {
       const { head, clean } = snapshot(tree.path);
       state.dirty = !clean;
+      // `finish` fast-forwards to the PR head before it merges, so commits only the PR has are not cleared by this record.
+      state.behindPr = Boolean(state.headSha) && !state.merged && !holdsCommit(tree.path, state.headSha);
       // With a PR open, a clean merge of the base (`finish` makes one) keeps the record: it adds no work of
       // the branch's own, and the PR's verify check runs on the merged head. Before a PR nothing has.
       state.gates = recordedGates(tree.path, state.pr === null ? [head] : throughBaseMerges(tree.path, head, `origin/${base}`));
@@ -611,7 +612,8 @@ async function finishCmd(...args) {
 function cleared() {
   const { head, clean } = snapshot(process.cwd());
   const recorded = recordedGates(process.cwd(), [head]);
-  for (const [gate, ok] of Object.entries(recorded)) console.log(`${gate}: ${ok ? "recorded" : "missing"}`);
+  console.log(`verify: ${recorded.verify ? "recorded" : "missing"}`);
+  console.log(`review: ${recorded.reinstall ? "recorded (verified template re-install)" : recorded.review ? "recorded" : "missing"}`);
   if (!clean) die("uncommitted changes are not covered by any record; commit them, then check");
   if (!recorded.verify || !recorded.review) throw new Exit(1);
 }
@@ -635,7 +637,7 @@ async function reinstall(base = "origin/main") {
   const cwd = process.cwd();
   const fork = (ref) => git(["merge-base", ref, "HEAD"], cwd);
   try {
-    if (fork(base) === fork(`origin/${loadConfig(canonicalRoot()).base}`)) recordGate(cwd, "review", git(["rev-parse", "HEAD"], cwd));
+    if (fork(base) === fork(`origin/${loadConfig(canonicalRoot()).base}`)) recordGate(cwd, "review", git(["rev-parse", "HEAD"], cwd), "reinstall");
   } catch (e) {
     console.error(`worktree: could not record the review: ${failure(e)}`);
   }

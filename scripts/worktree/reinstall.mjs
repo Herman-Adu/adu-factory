@@ -5,12 +5,12 @@
 // changed file is compared with what the template, at the SHA the lock pins, would install.
 
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { gitRaw as git } from "./git.mjs";
 import { failure } from "./lib.mjs";
 import { snapshot } from "./record.mjs";
 
@@ -64,8 +64,6 @@ export function reinstallVerdict({ changed, shipped, read, before, previous }) {
   }
   return { reinstall: true, reason: "every changed file matches the template at the pinned SHA" };
 }
-
-const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
 
 function* files(root, rel) {
   const dir = path.join(root, rel);

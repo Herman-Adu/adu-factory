@@ -3,7 +3,7 @@ import { describe, expect, it } from "../test-kit.mjs";
 import { renderRungs } from "./rungs.mjs";
 
 const WT = "C:\\repo\\worktrees\\feat-84-x";
-const base = { issue: 84, worktree: WT, root: "C:\\repo\\adu-dev", commitsAhead: 0, gates: { verify: true, review: true }, pr: null, threads: null, reviewed: true, merged: false, tornDown: false };
+const base = { issue: 84, worktree: WT, root: "C:\\repo\\adu-dev", commitsAhead: 0, gates: { verify: true, review: true }, pr: null, threads: null, prReviewed: true, merged: false, tornDown: false };
 const lines = (s) => renderRungs(s).split("\n");
 const next = (s) => /← next: (\S+)/.exec(lines(s)[0])[1];
 
@@ -46,7 +46,7 @@ describe("renderRungs", () => {
   });
 
   it("no review yet: resolve stays unticked, waiting, and is the next rung", () => {
-    const s = { ...base, commitsAhead: 1, pr: 90, reviewed: false, threads: { open: 0, resolved: 0 } };
+    const s = { ...base, commitsAhead: 1, pr: 90, prReviewed: false, threads: { open: 0, resolved: 0 } };
     expect(lines(s)[5]).toBe(`resolve-review-suggestions #90 in ${WT}  (awaiting review)`);
     expect(next(s)).toBe("resolve-review-suggestions");
   });
@@ -136,7 +136,7 @@ describe("renderRungs implement evidence", () => {
 });
 
 describe("renderRungs in local review mode", () => {
-  const local = { ...base, review: "local", commitsAhead: 1, pr: 90, reviewed: false, threads: { open: 0, resolved: 0 } };
+  const local = { ...base, review: "local", commitsAhead: 1, pr: 90, prReviewed: false, threads: { open: 0, resolved: 0 } };
 
   it("never lists resolve-review-suggestions, and next points at finish-work after make-pr", () => {
     const out = renderRungs(local);

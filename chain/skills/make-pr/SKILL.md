@@ -26,7 +26,8 @@ too large to summarise with confidence.
 
 Commit any pending changes first (§3), then run `node scripts/worktree.mjs cleared` in the
 worktree. Exit `0` means `npm run verify` and the review are both on record for this
-exact head: go to §4. Otherwise run only what it prints as `missing`, as below, and
+exact head: go to §4 (if the review reads `verified template re-install`, the PR body still
+says so, as below). Otherwise run only what it prints as `missing`, as below, and
 run it again if more commits land before the push.
 
 **`verify: missing`.** With `"review": "local"` in `worktree.config.json`, run
@@ -93,7 +94,7 @@ diff satisfies, and end with this line instead:
 - `PR is a draft, review is local (worktree.config.json): no Copilot review awaited; resolve-review-suggestions is not needed, so next is finish-work from the main checkout`
 
 (The "independent review" checkbox stays unticked: a local review is not independent of the author.)
-Then go to §6, reporting `Review:  local (/code-review)`, or `Review:  skipped (verified template re-install)`.
+Then go to §6, reporting `Review:  local (/code-review)`, or `Review:  skipped (verified template re-install)` when `cleared` says that.
 
 Otherwise (`copilot`): the Copilot review is one manual request per PR, made by the owner on the final
 head (`docs/agents/copilot-review.md`). `make-pr` starts no Monitor, polls no

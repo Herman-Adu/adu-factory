@@ -6,15 +6,14 @@
 // dirty it, and `git worktree remove` takes it away. The verify half is written by the runner that
 // ran the steps. The review half is the agent's word: /code-review leaves nothing a script can check.
 
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { makeCleanMerge } from "./range.mjs";
+import { git } from "./git.mjs";
+import { isAncestor, makeBaseMerge, makeCleanMerge } from "./range.mjs";
 
 const FILE = "chain-gates.json";
 
-const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 }).trim();
 const recordPath = (cwd) => path.resolve(cwd, git(cwd, ["rev-parse", "--git-path", FILE]));
 
 /** What the worktree at `cwd` has checked out. A gate covers `head` only when `clean`. */
@@ -30,15 +29,19 @@ function read(cwd) {
   }
 }
 
+const write = (cwd, record) => fs.writeFileSync(recordPath(cwd), `${JSON.stringify(record, null, 2)}\n`);
+
+/** Forget `gate`: before it runs again, so a run that fails cannot leave an earlier pass standing. */
+export const dropGate = (cwd, gate) => write(cwd, { ...read(cwd), [gate]: undefined });
+
 /**
  * Record that `gate` passed for `sha`.
  * @param {string} cwd
  * @param {"verify"|"review"} gate
  * @param {string} sha
+ * @param {"reinstall"} [exemption]  why no review had to run; absent when one did.
  */
-export function recordGate(cwd, gate, sha) {
-  fs.writeFileSync(recordPath(cwd), `${JSON.stringify({ ...read(cwd), [gate]: { sha, at: new Date().toISOString() } }, null, 2)}\n`);
-}
+export const recordGate = (cwd, gate, sha, exemption) => write(cwd, { ...read(cwd), [gate]: { sha, at: new Date().toISOString(), exemption } });
 
 /**
  * The commits whose record still speaks for `head`: itself, then each one under a clean merge of the
@@ -50,18 +53,27 @@ export function recordGate(cwd, gate, sha) {
  */
 export function throughBaseMerges(cwd, head, baseRef) {
   const run = (args) => git(cwd, args);
-  const isCleanMerge = makeCleanMerge({ run, fetchHead: () => {} });
-  const onBase = (sha) => run(["merge-base", sha, baseRef]) === sha;
+  const isBaseMerge = makeBaseMerge({ onBase: (sha) => isAncestor(run, sha, baseRef), isCleanMerge: makeCleanMerge({ run, fetchHead: () => {} }) });
   const commits = [head];
   for (;;) {
     const [commit, ...parents] = run(["rev-list", "--parents", "-n", "1", commits.at(-1)]).split(" ");
-    if (parents.length !== 2 || !onBase(parents[1]) || !isCleanMerge(commit, parents)) return commits;
+    if (!isBaseMerge(commit, parents)) return commits;
     commits.push(parents[0]);
   }
 }
 
-/** Which gates are on record for any of `commits`. */
+/** Whether the worktree's HEAD holds the PR head; one never fetched is not there, so that is a no too. */
+export function holdsCommit(cwd, sha) {
+  try {
+    return isAncestor((args) => git(cwd, args), sha, "HEAD");
+  } catch {
+    return false;
+  }
+}
+
+/** Which gates are on record for any of `commits`; `reinstall` when the review half is that exemption. */
 export function recordedGates(cwd, commits) {
   const { verify, review } = read(cwd);
-  return { verify: commits.includes(verify?.sha), review: commits.includes(review?.sha) };
+  const reviewed = commits.includes(review?.sha);
+  return { verify: commits.includes(verify?.sha), review: reviewed, reinstall: reviewed && review.exemption === "reinstall" };
 }

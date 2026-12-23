@@ -19,6 +19,7 @@ chain/
   verify.mjs                the generic verify runner: runs the steps worktree.config.json lists
   skills/                   the four station skills (start-work, make-pr, resolve-review-suggestions, finish-work), repo-neutral
   test-kit.mjs              maps the engine's vitest-style tests onto node:test
+  fake-gh.mjs               answers `gh` in-process for the engine's CLI tests
   (the list of what ships lives in factory/src/chain-manifest.mjs: install copies factory/src, never chain/)
   sync.mjs                  generates this repo's own scripts/, .claude/ and docs/agents/ from chain/; --check fails on drift
   skills-vendor.mjs         check/pull for the vendored set

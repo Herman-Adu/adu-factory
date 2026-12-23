@@ -4,13 +4,14 @@
 //   node chain/verify.mjs        (or `npm run verify` where package.json points here)
 //
 // A pass is recorded for the commit it ran on, which the rung block reads (worktree/record.mjs).
+// Each run first drops the last one's record, so only the latest run speaks.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import { parseConfig } from "./worktree/config.mjs";
-import { recordGate, snapshot } from "./worktree/record.mjs";
+import { dropGate, recordGate, snapshot } from "./worktree/record.mjs";
 import { runVerify } from "./worktree/verify.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -55,6 +56,7 @@ function recordPass(before) {
 
 let before = null;
 try {
+  dropGate(root, "verify");
   before = snapshot(root);
 } catch (e) {
   console.error(`verify: the pass will not be recorded: ${e.message}`); // e.g. no commit yet

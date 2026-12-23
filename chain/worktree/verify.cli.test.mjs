@@ -84,6 +84,15 @@ describe("chain/verify.mjs records only what it proved", () => {
     expect(recorded()).toBe(false);
   });
 
+  it("a failing re-run drops the pass an earlier run recorded for the same head", () => {
+    makeRepo(["a"], { a: node("process.exit(require('node:fs').existsSync('.git/fail-now') ? 3 : 0)") });
+    expect(run().status).toBe(0);
+    expect(recorded()).toBe(true);
+    fs.writeFileSync(path.join(repo, ".git", "fail-now"), "");
+    expect(run().status).toBe(3);
+    expect(recorded()).toBe(false);
+  });
+
   it("a dirty tree passes but records nothing, and says so", () => {
     makeRepo(["a"], { a: node("") });
     pending();

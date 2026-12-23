@@ -44,7 +44,7 @@ if (args.includes("--slurp")) return "[[]]";
 return ${JSON.stringify(JSON.stringify(pulls))};`,
   );
 };
-const openPr = () => answerGh([{ number: 9, state: "open", merged_at: null, head: { ref: "feat/7-x", sha: head() } }]);
+const openPr = (sha = head()) => answerGh([{ number: 9, state: "open", merged_at: null, head: { ref: "feat/7-x", sha } }]);
 
 beforeEach(() => {
   base = fs.mkdtempSync(path.join(os.tmpdir(), "record-cli-"));
@@ -82,6 +82,33 @@ describe("the implement rung follows the record for the head", () => {
     recordGate(wt, "review", head());
     fs.writeFileSync(path.join(wt, "pending.txt"), "");
     expect(implementLine()).toContain("(uncommitted changes:");
+  });
+
+  describe("a PR head that is not the recorded one", () => {
+    const recordHead = () => {
+      commit("a.txt");
+      recordGate(wt, "verify", head());
+      recordGate(wt, "review", head());
+    };
+
+    it("un-ticks when the PR has a commit the worktree lacks, fetched or not", () => {
+      recordHead();
+      const recorded = head();
+      commit("pushed-from-elsewhere.txt");
+      const pushed = head();
+      git(wt, "reset", "-q", "--hard", recorded);
+      for (const sha of [pushed, "f".repeat(40)]) {
+        openPr(sha);
+        expect(implementLine()).toContain(`(the PR head ${sha.slice(0, 7)} is not in the worktree: pull it`);
+      }
+    });
+
+    it("keeps the tick while recorded commits wait to be pushed", () => {
+      const pushed = head();
+      recordHead();
+      openPr(pushed);
+      expect(implementLine()).toMatch(/ {2}✔$/);
+    });
   });
 
   describe("a merge of the base into a recorded branch", () => {
@@ -131,6 +158,17 @@ describe("the implement rung follows the record for the head", () => {
       expect(implementLine()).toContain("(not recorded for the head:");
     });
 
+    it("a merge of unrelated history is unreviewed work, and a record on it still counts", () => {
+      commit("a.txt");
+      record();
+      const orphan = git(wt, "commit-tree", "-m", "orphan", git(wt, "rev-parse", "HEAD^{tree}"));
+      git(wt, "merge", "-q", "--no-ff", "--allow-unrelated-histories", "-m", "Merge orphan", orphan);
+      openPr();
+      expect(implementLine()).toContain("(not recorded for the head:");
+      record();
+      expect(implementLine()).toMatch(/ {2}✔$/);
+    });
+
     it("a merge of any other branch is unreviewed work", () => {
       mergeBase();
       git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1");
@@ -150,6 +188,11 @@ describe("worktree.mjs cleared", () => {
     recordGate(wt, "review", head());
     expect(cleared()).toEqual(["verify: recorded", "review: recorded"]);
     expect(engine("cleared").status).toBe(0);
+  });
+
+  it("says when the review was a verified re-install, which make-pr has to report", () => {
+    recordGate(wt, "review", head(), "reinstall");
+    expect(cleared()).toEqual(["verify: missing", "review: recorded (verified template re-install)"]);
   });
 
   it("a record never dirties the tree", () => {
