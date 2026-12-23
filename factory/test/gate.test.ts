@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { globToRegExp, protectedViolations, runGate } from "../src/gate.ts";
+import { globToRegExp, protectedViolations, runGate, withGateLock } from "../src/gate.ts";
 
 describe("protected paths", () => {
   const patterns = ["factory/**", ".github/**", ".claude/**"];
@@ -29,6 +29,22 @@ describe("protected paths", () => {
   it("a single star stays within one segment", () => {
     assert.equal(globToRegExp("src/*.ts").test("src/a.ts"), true);
     assert.equal(globToRegExp("src/*.ts").test("src/deep/a.ts"), false);
+  });
+});
+
+describe("withGateLock", () => {
+  const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "gate-lock-"));
+  it("holds the lock while it runs, refuses a second gate, and lets go also after a throw", () => {
+    const d = dir();
+    withGateLock(d, () => assert.throws(() => withGateLock(d, () => assert.fail("ran")), /another run holds .*gate\.lock/));
+    assert.throws(() => withGateLock(d, () => { throw new Error("boom"); }), /boom/);
+    assert.equal(withGateLock(d, () => 7), 7);
+    assert.deepEqual(fs.readdirSync(d), []);
+  });
+  it("leaves a lock that is not its own: ours was deleted and another gate took it", () => {
+    const d = dir();
+    withGateLock(d, () => fs.writeFileSync(path.join(d, "gate.lock"), JSON.stringify({ pid: process.ppid })));
+    assert.deepEqual(fs.readdirSync(d), ["gate.lock"]);
   });
 });
 

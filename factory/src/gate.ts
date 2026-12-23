@@ -2,8 +2,10 @@
 // a branch cannot edit the checks it is judged by; any change to a protected
 // path fails the gate outright.
 import { execFileSync, spawnSync } from "node:child_process";
+import path from "node:path";
 
 import { guardRecords } from "./guard.ts";
+import { acquireLock, releaseLock } from "./lock.ts";
 import type { Checks, GateResult } from "./schemas.ts";
 
 /** `dir/**` matches anything under dir; `*` stays within one path segment. */
@@ -53,6 +55,21 @@ export interface RunOptions {
   round: number;
   phase: GateResult["phase"];
   now?: () => Date;
+}
+
+/**
+ * One gate per job at a time, held until its report is written: that report is a forged record to another gate
+ * whose checks are still running. Throws when another gate holds it.
+ */
+export function withGateLock<T>(jobDir: string, run: () => T): T {
+  const file = path.join(jobDir, "gate.lock");
+  const held = acquireLock(file, new Date());
+  if (held !== null) throw new Error(held);
+  try {
+    return run();
+  } finally {
+    releaseLock(file);
+  }
 }
 
 export function runGate(opts: RunOptions): GateResult {

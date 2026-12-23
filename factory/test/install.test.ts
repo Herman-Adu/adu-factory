@@ -14,6 +14,8 @@ const FILE = "factory/addenda/approver.addendum.md";
 // No git config but this: a machine's hooks, signing or excludes must not reach the test's repos, nor the install's own git.
 const GIT_ENV = {
   GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", // git maps it on Windows too; os.devNull it cannot open
+  // The default excludes file (~/.config/git/ignore) is read even with no config at all, unless one is named.
+  GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.excludesFile", GIT_CONFIG_VALUE_0: "/dev/null",
   GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
 };
 const git = (cwd: string, ...args: string[]) =>
