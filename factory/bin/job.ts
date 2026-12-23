@@ -39,7 +39,7 @@ import { BUILD_TIMEOUT_MS, type WorktreeInfo } from "../src/build-launch.ts";
 import { runBuild } from "../src/build-run.ts";
 import { APPROVE_TIMEOUT_MS } from "../src/approve-launch.ts";
 import { runApprover } from "../src/approve-run.ts";
-import { runGate, withGateLock } from "../src/gate.ts";
+import { runGate } from "../src/gate.ts";
 import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
 import { mergeLine, reconcileJob, runMerge } from "../src/merge.ts";
@@ -321,7 +321,7 @@ async function main(argv: string[]): Promise<number> {
         worktree: (issue) => makeWorktree(root, issue),
         sync: syncBranch,
         // The checks come from the main checkout, never from the branch they judge.
-        gate: (wt, round) => withGateLock(jobDir(root, jobId(n)), () => runGate({ checks, worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: loadWorktreeConfig(root).base, round, phase: "pre-merge" })),
+        gate: (wt, round) => runGate({ checks, worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: loadWorktreeConfig(root).base, round, phase: "pre-merge" }),
         push: pushBranch,
         prMergedAt: (pr) => gh.prMergedAt(repo, pr, root),
         clock: () => new Date(),

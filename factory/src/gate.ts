@@ -57,12 +57,15 @@ export interface RunOptions {
   now?: () => Date;
 }
 
+/** The lock of a job's gate: `bin/gate` holds it for one run, `job merge` for the whole merge. */
+export const gateLockFile = (jobDir: string): string => path.join(jobDir, "gate.lock");
+
 /**
  * One gate per job at a time, held until its report is written: that report is a forged record to another gate
  * whose checks are still running. Throws when another gate holds it.
  */
 export function withGateLock<T>(jobDir: string, run: () => T): T {
-  const file = path.join(jobDir, "gate.lock");
+  const file = gateLockFile(jobDir);
   const held = acquireLock(file, new Date());
   if (held !== null) throw new Error(held);
   try {

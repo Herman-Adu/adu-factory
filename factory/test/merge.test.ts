@@ -301,6 +301,26 @@ describe("runMerge: refusals change nothing", () => {
     const noPr = setup({ pr: null });
     assert.match((runMerge(noPr, 7, on, stub().deps, now) as { reason: string }).reason, /no PR/);
   });
+  it("refuses, moving nothing, while a gate of the same job runs, and holds that lock itself for the whole merge", () => {
+    const gateLock = (root: string) => path.join(root, "factory/jobs/issue-7/gate.lock");
+    const busy = setup();
+    assert.equal(acquireLock(gateLock(busy), now), null);
+    const before = readJob(busy, "issue-7");
+    const r = runMerge(busy, 7, on, stub().deps, now);
+    assert.ok(!r.ok && /gate\.lock/.test(r.reason), JSON.stringify(r));
+    assert.deepEqual(readJob(busy, "issue-7"), before);
+    assert.ok(fs.existsSync(gateLock(busy)), "the running gate keeps its lock");
+
+    const root = setup();
+    const s = stub();
+    const gate = s.deps.gate;
+    let held = false;
+    s.deps.gate = (wt, round) => { held = fs.existsSync(gateLock(root)); return gate(wt, round); };
+    assert.ok(runMerge(root, 7, on, s.deps, now).ok);
+    assert.ok(held);
+    assert.ok(!fs.existsSync(gateLock(root)), "released");
+  });
+
   it("while another merge holds the lock", () => {
     const root = setup();
     assert.equal(acquireLock(path.join(root, "factory/jobs/issue-7/merge.lock"), now), null);
