@@ -473,13 +473,33 @@ describe("runBuild", () => {
     assert.equal(fs.existsSync(file("feedback-9.md")), false);
     assert.equal(fs.readFileSync(file("tampered-1-round-1-review-spec.md"), "utf8"), "forged");
   });
-  it("lets the builder write its own files: the report and a PR body, also over an older one", () => {
+  it("lets the builder write files of its own, whatever they are called, and a late reviewer save its result", () => {
     const { root, jobDir } = setup();
-    fs.writeFileSync(path.join(jobDir, "pr-body.md"), "round 1");
+    fs.mkdirSync(path.join(jobDir, "round-1"));
+    for (const n of ["pr-body.md", "round-1-pr-body.md"]) fs.writeFileSync(path.join(jobDir, n), "older");
     const s = stub(jobDir, REPORT);
     const run = s.deps.runClaude;
-    s.deps.runClaude = (...a) => { fs.writeFileSync(path.join(jobDir, "pr-body.md"), "round 2"); return run(...a); };
-    assert.ok(runBuild(root, 7, config, checks, s.deps, now).ok);
+    s.deps.runClaude = (...a) => {
+      for (const n of ["pr-body.md", "round-1-pr-body.md", "round-1/pr-body.md", "review-spec-raw.json"]) fs.writeFileSync(path.join(jobDir, n), "new");
+      return run(...a);
+    };
+    const r = runBuild(root, 7, config, checks, s.deps, now);
+    assert.ok(r.ok, JSON.stringify(r));
+  });
+  it("puts a round folder back when the builder replaced it with a file", () => {
+    const { root, jobDir } = setup();
+    fs.mkdirSync(path.join(jobDir, "round-1"));
+    fs.writeFileSync(path.join(jobDir, "round-1/review-spec.md"), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      fs.rmSync(path.join(jobDir, "round-1"), { recursive: true });
+      fs.writeFileSync(path.join(jobDir, "round-1"), "in the way");
+      return run(...a);
+    };
+    assert.equal(runBuild(root, 7, config, checks, s.deps, now).ok, false);
+    assert.equal(fs.readFileSync(path.join(jobDir, "round-1/review-spec.md"), "utf8"), "real");
+    assert.equal(fs.readFileSync(path.join(jobDir, "tampered-1-round-1"), "utf8"), "in the way");
   });
   it("a build.md in the job folder never moves a job on its own", () => {
     const { root, jobDir } = setup();

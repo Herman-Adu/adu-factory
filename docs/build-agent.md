@@ -33,9 +33,9 @@ against what git and GitHub say before a job moves.
 - `bin/gate` now also writes `round-<n>-gate.md`, because `job.gate` is cleared when a job returns to
   build. A later round's prompt lists that file, the previous report and
   the last round's reviews, and any round's prompt lists what a person wrote with `job feedback`.
-- A run in which the builder adds, changes or deletes a record in the job folder records nothing: the files are
-  put back and what it wrote is kept as `tampered-<n>-<name>` (`src/guard.ts`). Records are the ticket
-  (`intake-input.json`), `feedback-<k>.md`, every `*-raw.json`, the gate reports and the `round-<n>/` folders.
+- A run in which the builder changes or deletes a record in the job folder, or adds a `feedback-<k>.md`,
+  records nothing: the records are put back and what it wrote is kept as `tampered-<n>-<name>` (`src/guard.ts`). Records are the ticket
+  (`intake-input.json`), `feedback-<k>.md`, every `*-raw.json` and `*-raw-<n>.json`, the gate reports and the `round-<n>/` folders.
 - `job advance <n> gate --worktree <path>` applies the same rule from the command line; without
   `--worktree` it is refused, because the spine looks at the world itself.
 

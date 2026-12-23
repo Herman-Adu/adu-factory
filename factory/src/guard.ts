@@ -4,8 +4,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+const FEEDBACK = /^feedback-\d+\.md$/;
 /** The ticket, what a person said, every raw agent result, each gate report, and everything in a round's folder. */
-const RECORD = /^(intake-input\.json|feedback-\d+\.md|.+-raw(-\d+)?\.json|round-\d+-.+\.md|round-\d+\/[^/]+)$/;
+const RECORD = /^(intake-input\.json|feedback-\d+\.md|[^/]+-raw(-\d+)?\.json|round-\d+-gate\.md|round-\d+\/[^/]+)$/;
 
 /** Each record's text, or null for something that is not a file, which is never the spine's. */
 function read(dir: string): Map<string, string | null> {
@@ -19,28 +20,37 @@ function read(dir: string): Map<string, string | null> {
 
 /**
  * Remembers the records as they are now. The returned check, called once the builder has ended, puts back every one
- * it changed, added or deleted, keeps what it wrote as `tampered-<n>-<name>`, and returns the names.
+ * it changed or deleted, takes away any feedback it added, keeps what it wrote as `tampered-<n>-<name>`, and returns
+ * the names. Any other new file is left alone: agents are only pointed at records the spine wrote, and at every
+ * `feedback-<k>.md`.
  */
 export function guardRecords(dir: string): () => string[] {
   const before = read(dir);
   return () => {
     const after = read(dir);
-    const touched = [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f));
+    const touched = [
+      ...[...before.keys()].filter((f) => after.get(f) !== before.get(f)),
+      ...[...after.keys()].filter((f) => !before.has(f) && FEEDBACK.test(f)),
+    ];
     for (const f of touched) {
-      if (after.has(f)) fs.renameSync(path.join(dir, f), unused(dir, f));
+      setAside(dir, f);
       const original = before.get(f);
       if (typeof original !== "string") continue;
-      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      const folder = path.dirname(f);
+      if (fs.statSync(path.join(dir, folder), { throwIfNoEntry: false })?.isDirectory() === false) setAside(dir, folder);
+      fs.mkdirSync(path.join(dir, folder), { recursive: true });
       fs.writeFileSync(path.join(dir, f), original);
     }
     return touched;
   };
 }
 
-/** The first free name, so an earlier attempt's evidence is kept too. */
-function unused(dir: string, f: string): string {
+/** Moves the builder's version, if there is one, to the first free name, so an earlier attempt's evidence is kept too. */
+function setAside(dir: string, f: string): void {
+  const from = path.join(dir, f);
+  if (fs.lstatSync(from, { throwIfNoEntry: false }) === undefined) return;
   for (let n = 1; ; n++) {
-    const file = path.join(dir, `tampered-${n}-${f.replaceAll("/", "-")}`);
-    if (!fs.existsSync(file)) return file;
+    const to = path.join(dir, `tampered-${n}-${f.replaceAll("/", "-")}`);
+    if (!fs.existsSync(to)) return fs.renameSync(from, to);
   }
 }
