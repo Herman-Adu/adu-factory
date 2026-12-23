@@ -36,8 +36,12 @@ function read(dir: string): Map<string, string | null> {
 export function guardRecords(dir: string): () => string[] {
   const before = read(dir);
   return () => {
+    // A file or a link in a round folder's place goes first: through a link, the records below would be another folder's.
+    const posing = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => /^round-\d+$/i.test(e.name) && !e.isDirectory()).map((e) => e.name);
+    for (const f of posing) setAside(dir, f);
     const after = read(dir);
     const touched = [
+      ...posing,
       ...[...before.keys()].filter((f) => after.get(f) !== before.get(f)),
       ...[...after.keys()].filter((f) => !before.has(f) && FOUND_BY_NAME.test(f)),
     ];
@@ -46,9 +50,7 @@ export function guardRecords(dir: string): () => string[] {
     for (const f of touched) {
       const original = before.get(f);
       if (typeof original !== "string") continue;
-      const folder = path.dirname(f);
-      if (fs.lstatSync(path.join(dir, folder), { throwIfNoEntry: false })?.isDirectory() === false) setAside(dir, folder);
-      fs.mkdirSync(path.join(dir, folder), { recursive: true });
+      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
       fs.writeFileSync(path.join(dir, f), original);
     }
     return touched;
@@ -58,9 +60,11 @@ export function guardRecords(dir: string): () => string[] {
 /** Moves the builder's version, if there is one, to the first free name, so an earlier attempt's evidence is kept too. */
 function setAside(dir: string, f: string): void {
   const from = path.join(dir, f);
-  if (fs.lstatSync(from, { throwIfNoEntry: false }) === undefined) return;
+  // lstat, not existsSync: a dead link is there, and is not a free name.
+  const isThere = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+  if (!isThere(from)) return;
   for (let n = 1; ; n++) {
     const to = path.join(dir, `tampered-${n}-${f.replaceAll("/", "-")}`);
-    if (!fs.existsSync(to)) return fs.renameSync(from, to);
+    if (!isThere(to)) return fs.renameSync(from, to);
   }
 }

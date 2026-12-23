@@ -521,6 +521,27 @@ describe("runBuild", () => {
     for (const n of records) assert.equal(fs.readFileSync(file(n), "utf8"), "real", n);
     assert.ok(fs.readdirSync(jobDir).includes("feedback-1.md"), "under its own name");
   });
+  it("puts every record back when a round folder became a link to another folder", () => {
+    for (const target of ["round-2", "old"]) {
+      const { root, jobDir } = setup();
+      const file = (n: string) => path.join(jobDir, n);
+      const records = ["round-1/review-spec.md", "round-1/diff.patch", "round-2/review-spec.md"];
+      for (const n of records) { fs.mkdirSync(path.dirname(file(n)), { recursive: true }); fs.writeFileSync(file(n), n); }
+      fs.symlinkSync(file("nowhere"), file("tampered-1-round-1"), "junction"); // a dead link is not a free name
+      const s = stub(jobDir, REPORT);
+      const run = s.deps.runClaude;
+      s.deps.runClaude = (...a) => {
+        fs.renameSync(file("round-1"), file("old"));
+        fs.symlinkSync(file(target), file("round-1"), "junction");
+        fs.writeFileSync(file("old/review-spec.md"), "forged");
+        return run(...a);
+      };
+      const r = runBuild(root, 7, config, checks, s.deps, now);
+      assert.ok(!r.ok && r.reason.includes("round-1"), JSON.stringify(r));
+      assert.ok(fs.lstatSync(file("round-1")).isDirectory());
+      for (const n of records) assert.equal(fs.readFileSync(file(n), "utf8"), n, `${target}: ${n}`);
+    }
+  });
   it("puts a round folder back when the builder replaced it with a link to nowhere", () => {
     const { root, jobDir } = setup();
     fs.mkdirSync(path.join(jobDir, "round-1"));
