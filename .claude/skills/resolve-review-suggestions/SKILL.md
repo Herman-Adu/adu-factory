@@ -26,7 +26,9 @@ decided under "Check the gate on the new head".
 **Not needed in local review mode.** If `worktree.config.json` sets
 `"review": "local"`, no Copilot review is coming and the rung block has no rung
 for this station. Say so and stop, unless a human left an unresolved thread on
-the PR: then resolve that one as below.
+the PR: then resolve that one as below. A fix pushed there voids the gate record, so
+finish with `npm run verify`, `/code-review` on the fix and
+`node scripts/worktree.mjs reviewed <head sha>` (`docs/agents/rungs.md`).
 
 **Be automated.** Ask only when no single PR can be identified, the
 worktree has unrelated dirty changes, a thread needs a product decision, or no

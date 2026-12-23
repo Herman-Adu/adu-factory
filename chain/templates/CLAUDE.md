@@ -19,6 +19,12 @@ last thing in the final message. A `Stop` hook refuses a station turn without
 it. `/implement` is vendored and cannot carry this itself, so this rule covers
 it, including after its code-review fixes.
 
+**`implement` is ticked on evidence, not on commits.** End it with everything
+committed, then in the worktree: `npm run verify` (records its own pass),
+`/code-review`, and once every finding is settled
+`node scripts/worktree.mjs reviewed <head sha>`. A later commit voids both, so
+verify and review it, then record again. Never record a review that did not run.
+
 ## Best practice, not inference
 
 Implement the established best-practice solution: the documented idiom of the

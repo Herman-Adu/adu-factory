@@ -8,6 +8,7 @@
  * @property {string|null} worktree    Absolute path of the issue's worktree (where it was, once torn down), null if none.
  * @property {string} root             Canonical repo root.
  * @property {number} commitsAhead     Commits on the branch ahead of origin/<base>.
+ * @property {{ verify: boolean, review: boolean }} gates  Which gates are on record for the worktree's HEAD (record.mjs).
  * @property {number|null} pr          PR number for the branch, null before make-pr.
  * @property {{ open: number, resolved: number }|null} threads  Review threads, null when no PR.
  * @property {boolean} reviewed      A submitted review exists on the PR; no review yet means resolve is still waiting.
@@ -35,6 +36,14 @@ function finishLines(s, hasPr) {
   return ["terminal:", ...cmds.map((c) => `  ${c}`), "Claude Code:", `  /finish-work ${s.issue}`];
 }
 
+/** What still has to be recorded for the head, as the commands that record it; null when nothing is missing. */
+function missingGates({ verify, review }) {
+  const run = [];
+  if (!verify) run.push("npm run verify");
+  if (!review) run.push("/code-review, then node scripts/worktree.mjs reviewed <head sha>");
+  return run.length > 0 ? `(not recorded for the head: ${run.join("; ")})` : null;
+}
+
 /** @param {RungState} s */
 export function renderRungs(s) {
   const wt = s.worktree ?? "<worktree path>";
@@ -51,9 +60,13 @@ export function renderRungs(s) {
     return threadNote(open, resolved);
   };
 
+  // In copilot mode the resolve station and the Copilot gate own the head once there is a PR.
+  // In local mode nothing else does, so the record has to match for as long as the PR is open.
+  const missing = s.merged || (hasPr && s.review !== "local") ? null : missingGates(s.gates);
+
   const rungs = [
     { name: "start-work", done: s.merged || s.worktree !== null, text: `start-work #${s.issue}` },
-    { name: "implement", done: s.merged || s.commitsAhead > 0, text: `implement #${s.issue} in ${wt}` },
+    { name: "implement", done: s.merged || (s.commitsAhead > 0 && missing === null), text: `implement #${s.issue} in ${wt}`, note: s.commitsAhead > 0 ? missing : null },
     {
       name: "make-pr",
       done: hasPr,

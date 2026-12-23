@@ -2,12 +2,15 @@
 // repo's worktree.config.json under "verify", in order, and names the one that fails.
 //
 //   node chain/verify.mjs        (or `npm run verify` where package.json points here)
+//
+// A pass is recorded for the commit it ran on, which the rung block reads (worktree/record.mjs).
 
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import { parseConfig } from "./worktree/config.mjs";
+import { recordGate, snapshot } from "./worktree/record.mjs";
 import { runVerify } from "./worktree/verify.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -35,5 +38,27 @@ const runStep = (name, env) => {
   return res.status;
 };
 
+/** Record the pass, or say why it proves nothing about a commit. Never changes the verdict. */
+function recordPass(before) {
+  try {
+    const after = snapshot(root);
+    if (before.head !== after.head) console.log("verify: not recorded: HEAD moved while the steps ran");
+    else if (!before.clean || !after.clean) console.log("verify: not recorded: the tree has uncommitted changes; commit them and run it again");
+    else {
+      recordGate(root, "verify", after.head);
+      console.log(`verify: recorded for ${after.head}`);
+    }
+  } catch (e) {
+    console.error(`verify: could not record the pass: ${e.message}`);
+  }
+}
+
+let before = null;
+try {
+  before = snapshot(root);
+} catch (e) {
+  console.error(`verify: the pass will not be recorded: ${e.message}`); // e.g. no commit yet
+}
 const res = runVerify({ steps: cfg.verify.steps, env: cfg.verify.env, runStep, log: console.log, logError: console.error });
+if (res.ok && before) recordPass(before);
 process.exit(res.status);
