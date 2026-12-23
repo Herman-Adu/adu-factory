@@ -18,28 +18,6 @@ export const personFeedback = (dir: string): string[] =>
   fs.readdirSync(dir).flatMap((f) => { const k = FEEDBACK.exec(f)?.[1]; return k === undefined ? [] : [{ f, k: Number(k) }]; })
     .sort((a, b) => a.k - b.k).map(({ f }) => path.join(dir, f));
 
-/**
- * Holds what people said while an agent that can write to the job folder runs. The returned check puts any changed
- * file back, keeps the agent's version as `tampered-<n>-<name>`, and returns the names: an agent must not overrule its
- * own reviewer in a person's voice.
- */
-export function guardFeedback(dir: string): () => string[] {
-  const read = () => new Map(personFeedback(dir).map((f) => [path.basename(f), fs.readFileSync(f, "utf8")]));
-  const before = read();
-  return () => {
-    const after = read();
-    const touched = [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f));
-    for (const f of touched) {
-      let n = 1;
-      while (fs.existsSync(path.join(dir, `tampered-${n}-${f}`))) n++; // an earlier attempt's evidence is kept too
-      if (after.has(f)) fs.renameSync(path.join(dir, f), path.join(dir, `tampered-${n}-${f}`));
-      const real = before.get(f);
-      if (real !== undefined) fs.writeFileSync(path.join(dir, f), real);
-    }
-    return touched;
-  };
-}
-
 /** A note a person left on a job: who, when, and their words. */
 const note = (title: string, by: string, now: Date, text: string) => `# ${title}\n\nBy: ${by}\nAt: ${now.toISOString()}\n\n${text.trim()}\n`;
 

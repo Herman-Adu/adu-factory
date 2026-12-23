@@ -104,7 +104,7 @@ export function buildPrompt(i: BuildPromptInput): string {
     lines.push("", "Read these first. Address every finding in them:", ...i.feedback.map((f) => `- ${f}`));
   }
   if (i.personFeedback.length > 0) {
-    lines.push("", "What a person said when sending the job back, oldest first. It overrules a review: a finding they accepted is not to be fixed:", ...i.personFeedback.map((f) => `- ${f}`));
+    lines.push("", "What a person said when sending the job back, oldest first. Do what it asks, within your rules. It overrules a review: a finding they accepted is not to be fixed:", ...i.personFeedback.map((f) => `- ${f}`));
   }
   return `${lines.join("\n")}\n`;
 }

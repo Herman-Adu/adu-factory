@@ -10,7 +10,8 @@ import { loadAgents } from "./agents.ts";
 import { BUILD_FILE, parseBuildMd, type BuildFacts } from "./build.ts";
 import { buildArgs, buildPrompt, feedbackFiles, type WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
-import { guardFeedback, personFeedback } from "./human.ts";
+import { guardRecords } from "./guard.ts";
+import { personFeedback } from "./human.ts";
 import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
 import { agentsJson, lastResult } from "./intake-launch.ts";
 import { launchAgent } from "./launch.ts";
@@ -79,15 +80,15 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
       issue, round: launched.round, worktree: wt.path, branch: wt.branch, base: wt.base, jobDir, inputFile,
       reportFile: path.join(jobDir, BUILD_FILE), config, checks, feedback, personFeedback: personFeedback(jobDir),
     });
-    const tampered = guardFeedback(jobDir);
+    const restoreRecords = guardRecords(jobDir);
     let stdout: string | null = null;
     const launch = launchAgent({ readVersion: deps.readVersion, spawn: () => { archivePrevious(jobDir); stdout = deps.runClaude(args, prompt, wt.path); return { exitCode: 0 }; } });
     if (!launch.launched) return { ok: false, reason: launch.message };
 
+    const touched = restoreRecords(); // first, so that nothing after it can fail and leave a forged record behind
     const run = stdout === null ? { unreadable: "claude did not run to completion (spawn failure or timeout)" } : lastResult(stdout);
     const rawFile = path.basename(saveRawResult(jobDir, run, "build"));
-    const touched = tampered();
-    if (touched.length > 0) return { ok: false, reason: `the builder wrote a person's feedback (${touched.join(", ")}); it was put back, and its version kept as tampered-<n>-<name>` };
+    if (touched.length > 0) return { ok: false, reason: `the builder changed records that are not its own (${touched.join(", ")}); they were put back, and any version it wrote is kept as tampered-<n>-<name>` };
     const accepted = acceptBuildRun(run);
     if (!accepted.ok) return { ok: false, reason: accepted.reason };
 

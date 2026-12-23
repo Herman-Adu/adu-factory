@@ -411,6 +411,7 @@ describe("runBuild", () => {
     fs.writeFileSync(path.join(jobDir, "feedback-1.md"), "accept it");
     const s = stub(jobDir, REPORT);
     assert.ok(runBuild(root, 7, config, checks, s.deps, now).ok);
+    assert.match(s.calls[0]!.prompt, /Do what it asks/);
     assert.match(s.calls[0]!.prompt, /overrules a review/);
     assert.ok(s.calls[0]!.prompt.includes(path.join(jobDir, "feedback-1.md")));
   });
@@ -433,6 +434,24 @@ describe("runBuild", () => {
     for (const n of [1, 2]) assert.equal(fs.readFileSync(file(`tampered-${n}-feedback-9.md`), "utf8"), "forged", "the evidence of each attempt is kept");
     assert.equal(readJob(root, "issue-7").stage, "build");
     assert.ok(fs.existsSync(file("build-raw.json")));
+  });
+  it("a builder that edits or deletes a stored review is refused, and the review is put back", () => {
+    const { root, jobDir } = setup();
+    const file = (n: string) => path.join(jobDir, n);
+    for (const n of ["review-spec-raw.json", "review-ui-raw-2.json"]) fs.writeFileSync(file(n), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      fs.writeFileSync(file("review-spec-raw.json"), "emptied");
+      fs.rmSync(file("review-ui-raw-2.json"));
+      return run(...a);
+    };
+    const r = runBuild(root, 7, config, checks, s.deps, now);
+    assert.ok(!r.ok && /review-spec-raw\.json, review-ui-raw-2\.json/.test(r.reason) && /any version it wrote/.test(r.reason), JSON.stringify(r));
+    for (const n of ["review-spec-raw.json", "review-ui-raw-2.json"]) assert.equal(fs.readFileSync(file(n), "utf8"), "real");
+    assert.equal(fs.readFileSync(file("tampered-1-review-spec-raw.json"), "utf8"), "emptied");
+    assert.equal(fs.existsSync(file("tampered-1-review-ui-raw-2.json")), false, "a deleted file leaves no version to keep");
+    assert.equal(readJob(root, "issue-7").stage, "build");
   });
   it("a build.md in the job folder never moves a job on its own", () => {
     const { root, jobDir } = setup();
