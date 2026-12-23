@@ -4,17 +4,20 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** Every file the spine writes in a job folder for a later agent to go by, or for the audit. */
+/**
+ * What the spine writes in a job folder for a later agent to go by, or for the audit. Not `build.md` and its
+ * `build.prev-<k>.md` copies: they are the builder's own report. Case is ignored because Windows paths ignore it.
+ */
 const RECORD = new RegExp(`^(${[
   "intake-input\\.json",
   "feedback-\\d+\\.md",
   "(intake|build|approve|review-[^/]+)-raw(-\\d+)?\\.json",
   "round-\\d+-gate\\.md",
-  "round-\\d+/((review|earlier)-[^/]+\\.md|gate\\.md|decision\\.md|diff\\.patch)",
-].join("|")})$`);
+  "round-\\d+/((review|earlier)-[^/]*\\.md|gate\\.md|decision\\.md|diff\\.patch)",
+].join("|")})$`, "i");
 
 /** Records an agent is pointed at because they are there: a new one is a forgery. The rest are named in `job.json` or overwritten. */
-const FOUND_BY_NAME = /^(feedback-\d+\.md|round-\d+-gate\.md|round-\d+\/review-[^/]+\.md)$/;
+const FOUND_BY_NAME = /^(feedback-\d+\.md|round-\d+-gate\.md|round-\d+\/review-[^/]*\.md)$/i;
 
 /** Each record's text, or null for something that is not a file, which is never the spine's. */
 function read(dir: string): Map<string, string | null> {

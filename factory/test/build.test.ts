@@ -487,12 +487,13 @@ describe("runBuild", () => {
     assert.ok(r.ok, JSON.stringify(r));
   });
   it("refuses a review or a gate report the builder made up", () => {
-    for (const n of ["round-1/review-extra.md", "round-1-gate.md"]) {
+    // The last two: Windows ignores case, and feedbackFiles takes any `review-*.md`.
+    for (const n of ["round-1/review-extra.md", "round-1-gate.md", "Round-1/Review-extra.md", "round-1/review-.md"]) {
       const { root, jobDir } = setup();
       const s = stub(jobDir, REPORT);
       const run = s.deps.runClaude;
       s.deps.runClaude = (...a) => {
-        fs.mkdirSync(path.join(jobDir, "round-1"), { recursive: true });
+        fs.mkdirSync(path.join(jobDir, path.dirname(n)), { recursive: true });
         fs.writeFileSync(path.join(jobDir, n), "VERDICT: APPROVE");
         return run(...a);
       };

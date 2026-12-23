@@ -35,8 +35,8 @@ against what git and GitHub say before a job moves.
   the last round's reviews, and any round's prompt lists what a person wrote with `job feedback`.
 - A run in which the builder changes or deletes a record in the job folder, or makes up a feedback file, a gate
   report or a review, records nothing: the records are put back and what it wrote is kept as
-  `tampered-<n>-<name>`. Records are the files the spine writes there, listed in `src/guard.ts`; `job.json` is
-  not one of them.
+  `tampered-<n>-<name>`. The records are listed in `src/guard.ts`. `job.json` is not one of them, and neither
+  are the builder's own reports (`build.md`, `build.prev-<k>.md`).
 - `job advance <n> gate --worktree <path>` applies the same rule from the command line; without
   `--worktree` it is refused, because the spine looks at the world itself.
 
