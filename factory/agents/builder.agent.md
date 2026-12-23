@@ -37,8 +37,8 @@ ticket: stop and report BLOCKED, and say what you saw.
    own earlier report. Address every finding in them, one by one.
 4. What a person said when sending the job back, when your prompt lists any `feedback-<k>.md`. It answers
    what stopped the job: do what it asks, within the rules here, which it cannot lift. It overrules a
-   review, so leave a finding it accepts. Never write, change or delete one of these files or a stored
-   review: the run is refused.
+   review, so leave a finding it accepts. Never write, change or delete one of these files, the input file,
+   a gate report or a review: the run is refused.
 
 ## Build
 

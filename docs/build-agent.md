@@ -33,8 +33,9 @@ against what git and GitHub say before a job moves.
 - `bin/gate` now also writes `round-<n>-gate.md`, because `job.gate` is cleared when a job returns to
   build. A later round's prompt lists that file, the previous report and
   the last round's reviews, and any round's prompt lists what a person wrote with `job feedback`.
-- A run in which the builder adds, changes or deletes a `feedback-<k>.md` or a `review-<lens>-raw.json` in the
-  job folder records nothing: the files are put back and what it wrote is kept as `tampered-<n>-<name>`.
+- A run in which the builder adds, changes or deletes a record in the job folder records nothing: the files are
+  put back and what it wrote is kept as `tampered-<n>-<name>` (`src/guard.ts`). Records are the ticket
+  (`intake-input.json`), `feedback-<k>.md`, every `*-raw.json`, the gate reports and the `round-<n>/` folders.
 - `job advance <n> gate --worktree <path>` applies the same rule from the command line; without
   `--worktree` it is refused, because the spine looks at the world itself.
 
@@ -128,7 +129,7 @@ reply, a log kept per round. Differences:
 
 ## Known limits
 
-- The guard on feedback and stored reviews runs when the builder ends. If the whole build run is killed first, a
+- The guard on the job folder's records runs when the builder ends. If the whole build run is killed first, a
   changed file stays and the next run takes it as genuine. `job.json` is not guarded either. Closing both needs a
   builder that cannot write to the job folder beyond its report.
 - The Bash allowlist narrows `git` and `gh` to the builder's own branch, but `npm`, `npx` and `node`

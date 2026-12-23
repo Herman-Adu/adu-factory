@@ -60,9 +60,9 @@ not settled yet. Like the ticket and the diff, they are handed over as paths and
 - **A person can overrule a finding.** What they write with `job feedback` (`feedback-<k>.md`) is named in
   every reviewer's prompt, and a reviewer may answer `withdrawn` because of it. Resuming the job without
   saying so settles nothing. The builder is given the same files, so it does not fix what a person accepted.
-- **The builder cannot quietly rewrite the record.** A build run that adds, changes or deletes a feedback file
-  or a stored review (`review-<lens>-raw.json`) is refused and the file is put back (`src/guard.ts`). The limit
-  of this is in `docs/build-agent.md`, "Known limits".
+- **The builder cannot quietly rewrite the record.** A build run that adds, changes or deletes what the
+  reviewers go by (the ticket, a feedback file, a stored review or anything in a round's folder) is refused and
+  the file is put back (`src/guard.ts`). The limit of this is in `docs/build-agent.md`, "Known limits".
 - `review-<lens>.md` gains `## Earlier findings`, one line each (`fixed`, `withdrawn`, `still open,
   blocking` or `still open, note`), so the next builder and the approver see what is left.
 

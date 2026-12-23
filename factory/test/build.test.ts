@@ -453,6 +453,34 @@ describe("runBuild", () => {
     assert.equal(fs.existsSync(file("tampered-1-review-ui-raw-2.json")), false, "a deleted file leaves no version to keep");
     assert.equal(readJob(root, "issue-7").stage, "build");
   });
+  it("guards the ticket and the round folders too, and a folder under a record's name does not stop the restore", () => {
+    const { root, jobDir } = setup();
+    const file = (n: string) => path.join(jobDir, n);
+    fs.mkdirSync(file("round-1"));
+    const records = ["intake-input.json", "round-1-gate.md", "round-1/review-spec.md"];
+    for (const n of records) fs.writeFileSync(file(n), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      for (const n of records) fs.writeFileSync(file(n), "forged");
+      fs.mkdirSync(file("feedback-9.md"));
+      return run(...a);
+    };
+    const r = runBuild(root, 7, config, checks, s.deps, now);
+    assert.ok(!r.ok);
+    for (const n of [...records, "feedback-9.md"]) assert.ok(r.reason.includes(n), r.reason);
+    for (const n of records) assert.equal(fs.readFileSync(file(n), "utf8"), "real", n);
+    assert.equal(fs.existsSync(file("feedback-9.md")), false);
+    assert.equal(fs.readFileSync(file("tampered-1-round-1-review-spec.md"), "utf8"), "forged");
+  });
+  it("lets the builder write its own files: the report and a PR body, also over an older one", () => {
+    const { root, jobDir } = setup();
+    fs.writeFileSync(path.join(jobDir, "pr-body.md"), "round 1");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => { fs.writeFileSync(path.join(jobDir, "pr-body.md"), "round 2"); return run(...a); };
+    assert.ok(runBuild(root, 7, config, checks, s.deps, now).ok);
+  });
   it("a build.md in the job folder never moves a job on its own", () => {
     const { root, jobDir } = setup();
     fs.writeFileSync(path.join(jobDir, "build.md"), REPORT);
