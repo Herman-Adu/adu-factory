@@ -31,7 +31,12 @@ against what git and GitHub say before a job moves.
 - A protected-path change fails the gate (`protectedViolations`, unchanged). The builder is told the
   protected patterns by name in its prompt and ordered to stop as BLOCKED.
 - `bin/gate` now also writes `round-<n>-gate.md`, because `job.gate` is cleared when a job returns to
-  build. A later round's prompt lists that file and the previous report.
+  build. A later round's prompt lists that file, the previous report and
+  the last round's reviews, and any round's prompt lists what a person wrote with `job feedback`.
+- A run in which the builder changes or deletes a record in the job folder, or makes up a feedback file, a gate
+  report or a review, records nothing: the records are put back and what it wrote is kept as
+  `tampered-<n>-<name>`. The records are listed in `src/guard.ts`. `job.json` is not one of them, and neither
+  are the builder's own reports (`build.md`, `build.prev-<k>.md`).
 - `job advance <n> gate --worktree <path>` applies the same rule from the command line; without
   `--worktree` it is refused, because the spine looks at the world itself.
 
@@ -125,6 +130,9 @@ reply, a log kept per round. Differences:
 
 ## Known limits
 
+- The guard on the job folder's records runs when the builder ends. If the whole build run is killed first, a
+  changed file stays and the next run takes it as genuine. `job.json` is not guarded either. Closing both needs a
+  builder that cannot write to the job folder beyond its report.
 - The Bash allowlist narrows `git` and `gh` to the builder's own branch, but `npm`, `npx` and `node`
   stay open because the builder must run the repo's checks. They can run arbitrary code inside the
   worktree. The `--restricted` launch and the gate (protected paths, branch, PR, clean tree) are the

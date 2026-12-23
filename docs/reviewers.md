@@ -15,7 +15,7 @@ the `always` pair, plus those for its surface, plus those for its risk. `job rev
 
 1. Takes `review.lock` (one run per job; a lock left by a dead process is taken over).
 2. Refuses before spawning anything if a routed reviewer has no agent file (the refusal names it), if the
-   job is not in `review`, if the branch has no diff, or if `claude` is missing or too old.
+   job is not in `review`, if the branch has no diff, if an earlier review cannot be read, or if `claude` is missing or too old.
 3. Makes the worktree, writes the branch's diff against the base to `round-<n>/diff.patch`, and launches
    every routed reviewer that has no verdict yet this round **at once**, then waits for all of them.
 4. Per reviewer: saves the raw result (`review-<lens>-raw.json`), accepts it or not, records the verdict
@@ -32,10 +32,42 @@ A run that hit a cap, errored, or returned output that does not parse records no
 The job stays in `review`, the command exits 3 naming it, and running it again asks only the reviewers
 still missing. A reviewer that reports `injection_suspected` is recorded as `ESCALATE`, whatever it said.
 The verdict set is the job's existing `APPROVE`, `CHANGES`, `REJECT`, `ESCALATE`, so `job.json` did not
-change. A CHANGES with no finding is not accepted: the builder would have nothing to act on.
+change. A CHANGES with no finding, new or still open from an earlier round, is not accepted: the builder would have
+nothing to act on.
 
 `review-<lens>.md` starts with `VERDICT: <verdict>`, then `## Summary` (three to five bullets) and
 `## Findings` (`file:line: text`). The next build round's prompt lists the previous round's reviews.
+
+## From round 2: a reviewer settles its own earlier findings
+
+Before anything is launched, the run reads each reviewer's own earlier reviews from the job folder (the
+raw file each verdict names in `job.json`). From round 2 its prompt names two more files: its review from
+the last round it spoke in, and `round-<n>/earlier-<lens>.md`, a numbered list of its findings that are
+not settled yet. Like the ticket and the diff, they are handed over as paths and treated as data.
+
+- **Every finding is answered**, by number, as `fixed`, `open` or `withdrawn` (it was wrong or no longer
+  applies), with a note. The schema asks for exactly that many answers and `acceptReview` refuses a review
+  that skips, repeats or invents one, so a finding cannot be passed over in silence.
+- **An open finding stays on the list** in every later round until it is settled. A round whose gate failed
+  has no reviews and loses nothing.
+- **An open finding blocks** when the reviewer withheld its APPROVE over it: it gave CHANGES, REJECT or
+  ESCALATE with the finding new or still open. If it later approves with that finding still open, the
+  spine records CHANGES. A finding that only ever came with an APPROVE is a note: it is reported as still
+  open but does not block. What counts is the verdict the reviewer gave, not one the spine recorded
+  instead.
+- **A suspected injection settles nothing.** The answers in such a review are ignored, and what it found
+  blocks, whatever its verdict said.
+- **A person can overrule a finding.** What they write with `job feedback` (`feedback-<k>.md`) is named in
+  every reviewer's prompt, and a reviewer may answer `withdrawn` because of it. Resuming the job without
+  saying so settles nothing. The builder is given the same files, so it does not fix what a person accepted.
+- **The builder cannot quietly rewrite the record.** A build run that changes or deletes what the reviewers
+  go by (the ticket, a feedback file, a stored review, or a gate report, diff or decision), or makes up a feedback file or a review,
+  is refused and the record is put back (`src/guard.ts`). The limit of this is in `docs/build-agent.md`, "Known limits".
+- `review-<lens>.md` gains `## Earlier findings`, one line each (`fixed`, `withdrawn`, `still open,
+  blocking` or `still open, note`), so the next builder and the approver see what is left.
+
+An earlier review that cannot be read is a refusal before any spend. A verdict a person set with `job verdict`
+has no raw file, so it adds no findings.
 
 ## Decision: the UX lens (matches v2)
 
@@ -68,10 +100,11 @@ Launched with `--max-turns 30` and `--max-budget-usd 2` (`REVIEW_MAX_TURNS`, `RE
 `factory/src/review-launch.ts`), and a 15 minute timeout. A cap hit ends the run with `error_max_turns`
 or `error_max_budget_usd`, which `acceptReview` rejects.
 
-**Not measured yet.** No live reviewer run has happened, so there is no cost per review to report, and
-none is guessed here. These caps are a ceiling chosen to stop a runaway, as the builder's are. Run the
-on-demand suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this
-section and re-set the caps to about twice the largest run observed:
+**Partly measured.** `docs/e2e-proof.md` ("Model tier for the proof") has the cost per reviewer from the live
+proof; the largest was $0.223. Turns are not recorded, only one comparison between tiers is (S3 in the same file), and the caps have not been
+re-set from those runs: they are a ceiling chosen to stop a runaway, as the builder's are. Run the on-demand
+suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this section and
+re-set the caps to about twice the largest run observed:
 
 ```
 REVIEW_LIVE_ISSUE=<n> node factory/live/review.live.ts
@@ -83,14 +116,17 @@ It spends money, so `npm test` and CI never run it. It prints each reviewer's ve
 ## Against the v2 baseline
 
 Matched: one reviewer per lens, read-only; each reads the diff and the criteria; one verdict from the same
-four words; a short summary and findings with file and line; reviewers run in parallel and the job waits for
-all; REJECT and ESCALATE go to a person; a lens for UX and one for UI; model chosen by risk; ticket text is
-data. Ours adds: the spine checks the answer against a schema and records cost per reviewer, a reviewer that
-fails stays missing rather than being skipped, and a missing reviewer agent is a refusal before any spend.
+four words; a short summary and findings with file and line; reviewers run in parallel and the job waits
+for all; REJECT and ESCALATE go to a person; a lens for UX and one for UI; model chosen by risk; ticket
+text is data; from round 2 a reviewer re-reads its own last review. Ours adds: every earlier finding must
+be answered and an open one blocks (above), the spine checks the answer against a schema and records cost
+per reviewer, a reviewer that fails stays missing rather than being skipped, and a missing reviewer agent
+is a refusal before any spend.
 
 ## Known limits
 
-- The caps and the cost per review are unmeasured (above).
+- Settling earlier findings is unit-tested only: no live reviewer has given CHANGES yet (`docs/e2e-proof.md`, S3).
+- Turns per review are not recorded, the cost by tier barely is, and the caps are not set from measurements (above).
 - A reviewer reads the checked-out branch and the diff, not the running app, so a UI or UX finding is a
   read of code, not a look at a screen.
 - `agent check` reads the main checkout, so it lists the reviewers only after merge.

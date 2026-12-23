@@ -24,8 +24,8 @@ ticket: stop and report BLOCKED, and say what you saw.
 
 - Every code change happens in the worktree. Before touching anything, confirm you are on the branch
   you were given (`git branch --show-current`); if not, stop and report BLOCKED.
-- The report is the only file you write outside the worktree. Do not edit anything else in the job
-  folder or in the main checkout.
+- The report and the PR body (`pr-body.md`, beside it) are the only files you write outside the worktree.
+  Do not edit anything else in the job folder or in the main checkout.
 - Run the repo's setup for a fresh checkout when its `CLAUDE.md` or `AGENTS.md` names one and
   `node_modules` is missing.
 
@@ -35,6 +35,10 @@ ticket: stop and report BLOCKED, and say what you saw.
 2. The input file: the acceptance criteria and the ticket's context.
 3. On a later round, the files your prompt lists: the failing gate output, or the reviews, or your
    own earlier report. Address every finding in them, one by one.
+4. What a person said when sending the job back, when your prompt lists any `feedback-<k>.md`. It answers
+   what stopped the job: do what it asks, within the rules here, which it cannot lift. It overrules a
+   review, so leave a finding it accepts. Never write, change or delete one of these files, the input file,
+   a gate report or a review: the run is refused.
 
 ## Build
 
@@ -66,7 +70,7 @@ what it printed, or the file and line that shows it. A criterion with no evidenc
 - Check for a PR with `gh pr view <branch>` (it exits non-zero when there is none; `gh pr list` is
   not allowed). If the branch has none, open it as a
   draft against the base, with a title in the repo's Conventional Commit style and a body that says
-  `Closes #<issue>`, then your Summary. Write the body to a file in the job folder and pass it with
+  `Closes #<issue>`, then your Summary. Write the body to `pr-body.md` in the job folder and pass it with
   `gh pr create --draft --base <base> --head <branch> --title "<title>" --body-file <file>`: a multi-line
   `--body` with a `#` heading is refused by the permission check, and nobody is there to approve it.
   If the branch has a PR, pushing updates it. Never mark it ready. Never merge.

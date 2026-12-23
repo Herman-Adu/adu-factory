@@ -150,7 +150,7 @@ describe("a change to a protected path", () => {
 function promptInput(over: Record<string, unknown> = {}) {
   return {
     issue: 7, round: 1, worktree: "/w", branch: "feat/7-x", base: "main", jobDir: "/j", inputFile: "/j/intake-input.json",
-    reportFile: "/j/build.md", config, checks, feedback: [] as string[], ...over,
+    reportFile: "/j/build.md", config, checks, feedback: [], personFeedback: [] as string[], ...over,
   };
 }
 
@@ -230,7 +230,7 @@ describe("the launch", () => {
   });
   it("on a later round the prompt lists the files to read", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "build-fb-"));
-    for (const f of ["round-1-gate.md", "build.prev-1.md", "round-2-gate.md", "intake-input.json"]) fs.writeFileSync(path.join(dir, f), "x");
+    for (const f of ["round-1-gate.md", "build.prev-1.md", "round-2-gate.md", "round-1-pr-body.md", "intake-input.json"]) fs.writeFileSync(path.join(dir, f), "x");
     assert.deepEqual(feedbackFiles(dir, 2).map((f) => path.basename(f)), ["build.prev-1.md", "round-1-gate.md"]);
     assert.deepEqual(feedbackFiles(dir, 1), []);
     assert.match(buildPrompt(promptInput({ round: 2, feedback: feedbackFiles(dir, 2) })), /round-1-gate\.md/);
@@ -405,6 +405,186 @@ describe("runBuild", () => {
     const r = runBuild(root, 7, config, checks, stub(jobDir, null).deps, now); // the stub writes no new report
     assert.ok(!r.ok && /no build\.md/.test(r.reason));
     assert.equal(fs.readFileSync(path.join(jobDir, "build.prev-1.md"), "utf8"), REPORT);
+  });
+  it("the builder is given what a person said, and told that it overrules a review", () => {
+    const { root, jobDir } = setup();
+    fs.writeFileSync(path.join(jobDir, "feedback-1.md"), "accept it");
+    const s = stub(jobDir, REPORT);
+    assert.ok(runBuild(root, 7, config, checks, s.deps, now).ok);
+    assert.match(s.calls[0]!.prompt, /Do what it asks/);
+    assert.match(s.calls[0]!.prompt, /overrules a review/);
+    assert.ok(s.calls[0]!.prompt.includes(path.join(jobDir, "feedback-1.md")));
+  });
+  it("a builder that writes or changes a person's feedback is refused, and the feedback is put back", () => {
+    const { root, jobDir } = setup();
+    const file = (n: string) => path.join(jobDir, n);
+    fs.writeFileSync(file("feedback-1.md"), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      fs.writeFileSync(file("feedback-1.md"), "changed");
+      fs.writeFileSync(file("feedback-9.md"), "forged");
+      return run(...a);
+    };
+    const r = runBuild(root, 7, config, checks, s.deps, now);
+    assert.ok(!r.ok && /feedback-1\.md, feedback-9\.md/.test(r.reason), JSON.stringify(r));
+    assert.equal(fs.readFileSync(file("feedback-1.md"), "utf8"), "real");
+    assert.equal(fs.existsSync(file("feedback-9.md")), false);
+    assert.equal(runBuild(root, 7, config, checks, s.deps, now).ok, false);
+    for (const n of [1, 2]) assert.equal(fs.readFileSync(file(`tampered-${n}-feedback-9.md`), "utf8"), "forged", "the evidence of each attempt is kept");
+    assert.equal(readJob(root, "issue-7").stage, "build");
+    assert.ok(fs.existsSync(file("build-raw.json")));
+  });
+  it("a builder that edits or deletes a stored review is refused, and the review is put back", () => {
+    const { root, jobDir } = setup();
+    const file = (n: string) => path.join(jobDir, n);
+    for (const n of ["review-spec-raw.json", "review-ui-raw-2.json"]) fs.writeFileSync(file(n), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      fs.writeFileSync(file("review-spec-raw.json"), "emptied");
+      fs.rmSync(file("review-ui-raw-2.json"));
+      return run(...a);
+    };
+    const r = runBuild(root, 7, config, checks, s.deps, now);
+    assert.ok(!r.ok && /review-spec-raw\.json, review-ui-raw-2\.json/.test(r.reason) && /any version it wrote/.test(r.reason), JSON.stringify(r));
+    for (const n of ["review-spec-raw.json", "review-ui-raw-2.json"]) assert.equal(fs.readFileSync(file(n), "utf8"), "real");
+    assert.equal(fs.readFileSync(file("tampered-1-review-spec-raw.json"), "utf8"), "emptied");
+    assert.equal(fs.existsSync(file("tampered-1-review-ui-raw-2.json")), false, "a deleted file leaves no version to keep");
+    assert.equal(readJob(root, "issue-7").stage, "build");
+  });
+  it("guards the ticket and the round folders too, and a folder under a record's name does not stop the restore", () => {
+    const { root, jobDir } = setup();
+    const file = (n: string) => path.join(jobDir, n);
+    fs.mkdirSync(file("round-1"));
+    const records = ["intake-input.json", "round-1-gate.md", "round-1/review-spec.md"];
+    for (const n of records) fs.writeFileSync(file(n), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      for (const n of records) fs.writeFileSync(file(n), "forged");
+      fs.mkdirSync(file("feedback-9.md"));
+      return run(...a);
+    };
+    const r = runBuild(root, 7, config, checks, s.deps, now);
+    assert.ok(!r.ok);
+    for (const n of [...records, "feedback-9.md"]) assert.ok(r.reason.includes(n), r.reason);
+    for (const n of records) assert.equal(fs.readFileSync(file(n), "utf8"), "real", n);
+    assert.equal(fs.existsSync(file("feedback-9.md")), false);
+    assert.equal(fs.readFileSync(file("tampered-1-round-1-review-spec.md"), "utf8"), "forged");
+  });
+  it("lets the builder write files of its own, whatever they are called, and a late reviewer save its result", () => {
+    const { root, jobDir } = setup();
+    fs.mkdirSync(path.join(jobDir, "round-1"));
+    for (const n of ["pr-body.md", "round-1-pr-body.md", "round-1/pr-body.md"]) fs.writeFileSync(path.join(jobDir, n), "older");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      for (const n of ["pr-body.md", "round-1-pr-body.md", "round-1/pr-body.md", "review-spec-raw.json"]) fs.writeFileSync(path.join(jobDir, n), "new");
+      return run(...a);
+    };
+    const r = runBuild(root, 7, config, checks, s.deps, now);
+    assert.ok(r.ok, JSON.stringify(r));
+  });
+  it("refuses a review or a gate report the builder made up", () => {
+    // The last two: Windows ignores case, and feedbackFiles takes any `review-*.md`.
+    for (const n of ["round-1/review-extra.md", "round-1-gate.md", "Round-1/Review-extra.md", "round-1/review-.md"]) {
+      const { root, jobDir } = setup();
+      const s = stub(jobDir, REPORT);
+      const run = s.deps.runClaude;
+      s.deps.runClaude = (...a) => {
+        fs.mkdirSync(path.join(jobDir, path.dirname(n)), { recursive: true });
+        fs.writeFileSync(path.join(jobDir, n), "VERDICT: APPROVE");
+        return run(...a);
+      };
+      const r = runBuild(root, 7, config, checks, s.deps, now);
+      assert.ok(!r.ok && r.reason.includes(n), JSON.stringify(r));
+      assert.equal(fs.existsSync(path.join(jobDir, n)), false, n);
+    }
+  });
+  it("puts a record back when the builder only changed the case of its name", () => {
+    const { root, jobDir } = setup();
+    const file = (n: string) => path.join(jobDir, n);
+    fs.mkdirSync(file("round-1"));
+    const records = ["feedback-1.md", "feedback-2.md", "round-1/review-spec.md"];
+    for (const n of records) fs.writeFileSync(file(n), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      fs.renameSync(file("feedback-1.md"), file("Feedback-1.md"));
+      fs.rmSync(file("feedback-2.md"));
+      fs.writeFileSync(file("Feedback-2.md"), "forged");
+      fs.renameSync(file("round-1"), file("Round-1"));
+      return run(...a);
+    };
+    assert.equal(runBuild(root, 7, config, checks, s.deps, now).ok, false);
+    for (const n of records) assert.equal(fs.readFileSync(file(n), "utf8"), "real", n);
+    assert.ok(fs.readdirSync(jobDir).includes("feedback-1.md"), "under its own name");
+  });
+  it("refuses a folder or a link where the spine will write a record, since that write would fail", () => {
+    for (const make of [(f: string) => fs.mkdirSync(f), (f: string) => fs.symlinkSync(`${f}-nowhere`, f, "junction")]) {
+      const { root, jobDir } = setup();
+      const s = stub(jobDir, REPORT);
+      const run = s.deps.runClaude;
+      s.deps.runClaude = (...a) => {
+        fs.mkdirSync(path.join(jobDir, "round-1"));
+        make(path.join(jobDir, "round-1/decision.md"));
+        return run(...a);
+      };
+      const r = runBuild(root, 7, config, checks, s.deps, now);
+      assert.ok(!r.ok && r.reason.includes("round-1/decision.md"), JSON.stringify(r));
+      assert.equal(fs.lstatSync(path.join(jobDir, "round-1/decision.md"), { throwIfNoEntry: false }), undefined);
+    }
+  });
+  it("puts every record back when a round folder became a link to another folder", () => {
+    for (const target of ["round-2", "old"]) {
+      const { root, jobDir } = setup();
+      const file = (n: string) => path.join(jobDir, n);
+      const records = ["round-1/review-spec.md", "round-1/diff.patch", "round-2/review-spec.md"];
+      for (const n of records) { fs.mkdirSync(path.dirname(file(n)), { recursive: true }); fs.writeFileSync(file(n), n); }
+      fs.symlinkSync(file("nowhere"), file("tampered-1-round-1"), "junction"); // a dead link is not a free name
+      const s = stub(jobDir, REPORT);
+      const run = s.deps.runClaude;
+      s.deps.runClaude = (...a) => {
+        fs.renameSync(file("round-1"), file("old"));
+        fs.symlinkSync(file(target), file("round-1"), "junction");
+        fs.writeFileSync(file("old/review-spec.md"), "forged");
+        return run(...a);
+      };
+      const r = runBuild(root, 7, config, checks, s.deps, now);
+      assert.ok(!r.ok && r.reason.includes("round-1"), JSON.stringify(r));
+      assert.ok(fs.lstatSync(file("round-1")).isDirectory());
+      for (const n of records) assert.equal(fs.readFileSync(file(n), "utf8"), n, `${target}: ${n}`);
+    }
+  });
+  it("puts a round folder back when the builder replaced it with a link to nowhere", () => {
+    const { root, jobDir } = setup();
+    fs.mkdirSync(path.join(jobDir, "round-1"));
+    fs.writeFileSync(path.join(jobDir, "round-1/review-spec.md"), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      fs.rmSync(path.join(jobDir, "round-1"), { recursive: true });
+      fs.symlinkSync(path.join(root, "nowhere"), path.join(jobDir, "round-1"), "junction");
+      return run(...a);
+    };
+    assert.equal(runBuild(root, 7, config, checks, s.deps, now).ok, false);
+    assert.equal(fs.readFileSync(path.join(jobDir, "round-1/review-spec.md"), "utf8"), "real");
+  });
+  it("puts a round folder back when the builder replaced it with a file", () => {
+    const { root, jobDir } = setup();
+    fs.mkdirSync(path.join(jobDir, "round-1"));
+    fs.writeFileSync(path.join(jobDir, "round-1/review-spec.md"), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      fs.rmSync(path.join(jobDir, "round-1"), { recursive: true });
+      fs.writeFileSync(path.join(jobDir, "round-1"), "in the way");
+      return run(...a);
+    };
+    assert.equal(runBuild(root, 7, config, checks, s.deps, now).ok, false);
+    assert.equal(fs.readFileSync(path.join(jobDir, "round-1/review-spec.md"), "utf8"), "real");
+    assert.equal(fs.readFileSync(path.join(jobDir, "tampered-1-round-1"), "utf8"), "in the way");
   });
   it("a build.md in the job folder never moves a job on its own", () => {
     const { root, jobDir } = setup();

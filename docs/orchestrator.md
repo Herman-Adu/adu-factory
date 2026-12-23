@@ -36,8 +36,8 @@ A job parked in `needs-human` or `needs-info` waits for a person. Both commands 
 stdin, never from an argument, and `--by <name>` overrides the operator they are attributed to.
 
 - `job feedback <n>`: `needs-human` to `build`. The text is saved as the next `feedback-<k>.md` in the
-  job folder and the builder gets a fresh round budget. Refuses empty text, any other stage, and a full
-  house (the same `concurrency` rule as `create`).
+  job folder, named in the builder's and every reviewer's prompt, and the builder gets a fresh round
+  budget. Refuses empty text, any other stage, and a full house (the same `concurrency` rule as `create`).
 - `job reject <n>`: `needs-info` or `needs-human` to `rejected`. The reason is saved as `rejection.md`
   and in the history entry, posted on the issue, and the job's PR (if any) is closed. Refuses an empty
   reason. If GitHub fails the job stays rejected and the command says what to finish by hand.
