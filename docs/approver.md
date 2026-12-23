@@ -10,8 +10,8 @@ node factory/bin/job.ts merge <issue>           the only merge
 ## The approver
 
 `factory/agents/approver.agent.md`, role `approver`, read-only (`Read, Grep, Glob, StructuredOutput`), on
-`config.models.approver`. It reads the ticket, the builder's report, the gate result, the diff and the review of every
-routed lens for the round (all as paths, never in the prompt, and all as data), and answers through a schema:
+`config.models.approver`. It reads the ticket, the builder's report, the gate result, the diff, the review of every
+routed lens for the round and any `feedback-<k>.md` (all as paths, never in the prompt, and all as data), and answers through a schema:
 `verdict` (`APPROVE` or `ESCALATE`), a `summary` of three to five bullets, `injection_suspected`, and a
 `question`. An `ESCALATE` must carry the question and an `APPROVE` must not: a person is asked one specific
 thing, and "this is fine" is not escalated. An approver that suspects an injection is recorded as `ESCALATE`.
@@ -20,7 +20,9 @@ thing, and "this is fine" is not escalated. An approver that suspects an injecti
 identity; deploy, CI or hosting config; a schema migration; email; production data; a new dependency; a
 business decision taken as an assumption. The list is in the agent's prompt, and a project adds to it in
 `factory/addenda/approver.addendum.md` (`factory/agents/README.md`, "Project addenda"). The approver has no
-git, so it judges the list on `round-<n>/diff.patch`, the diff the reviewers read. It is a prompt rule: no
+git, so it judges the list on `round-<n>/diff.patch`, the diff the reviewers read. A person
+accepts such a change by merging the PR, or with `job feedback`, which the next round's approver reads and does
+not ask about again. It is a prompt rule: no
 code checks that a change on the list was escalated.
 
 `approve-run` refuses, spawning nothing, unless the job is in `approve` with a risk, has no approver verdict
@@ -88,7 +90,7 @@ enforced is that the base is never pushed and the push is never forced.
 ## Caps
 
 `APPROVE_MAX_TURNS` 20 and `APPROVE_MAX_BUDGET_USD` 1, in `src/approve-launch.ts`. **Provisional**: no live
-approver run has been measured yet. Measure with `APPROVE_LIVE_ISSUE=<n> node factory/live/approve.live.ts`
+approver run has been measured yet, and the diff is now part of what it reads. Measure with `APPROVE_LIVE_ISSUE=<n> node factory/live/approve.live.ts`
 on a job in `approve`, record the turns and cost here, and set the caps at about twice the largest run, as
 `docs/build-agent.md` did for the builder.
 

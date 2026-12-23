@@ -2,9 +2,8 @@
 // returns a finding (ok, warn or fail, with the one-line fix). Nothing here writes, and nothing here
 // calls the network: `gh` and the filesystem reach a check only through `Probe`, so a test hands it
 // a fake. `bin/doctor.ts` builds the real probe.
-import crypto from "node:crypto";
-
-import { ADDENDA_DIR, addendaDrift, addendumProblem, hashAddendum, isAddendum } from "./addenda.ts";
+import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
+import { hashText } from "./agents.ts";
 import { FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
 import { toRequiredContexts } from "./github.ts";
 
@@ -37,9 +36,6 @@ type Lock = FactoryLock;
 const ok = (check: string, message: string): Finding => ({ check, level: "ok", message });
 const warn = (check: string, message: string, fix: string): Finding => ({ check, level: "warn", message, fix });
 const fail = (check: string, message: string, fix: string): Finding => ({ check, level: "fail", message, fix });
-
-/** The same normalisation the lock's hashes were taken with: CRLF read as LF. */
-const sha256 = (text: string) => crypto.createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
 
 function parseJson(text: string | null): unknown {
   if (text === null) return undefined;
@@ -84,7 +80,7 @@ export function checkChainEdited(probe: Probe, lock: Lock | null = readLock(prob
   const edited: string[] = [];
   for (const [rel, hash] of Object.entries(files)) {
     const text = probe.read(rel);
-    if (text === null || sha256(text) !== hash) edited.push(rel);
+    if (text === null || hashText(text) !== hash) edited.push(rel);
   }
   if (edited.length === 0) return ok(name, `${Object.keys(files).length} chain and agent file(s) match the lock`);
   const shown = edited.slice(0, 5).join(", ") + (edited.length > 5 ? `, and ${edited.length - 5} more` : "");
@@ -96,18 +92,12 @@ export function checkAddenda(probe: Probe, lock: Lock | null = readLock(probe)):
   const name = "addenda";
   if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
   const agents = Object.keys(lock.agents ?? {}).filter((f) => f.endsWith(".agent.md")).map((f) => f.slice(0, -".agent.md".length));
-  const now: Record<string, string> = {};
-  const unusable: string[] = [];
-  for (const f of probe.list(ADDENDA_DIR).filter(isAddendum)) {
-    const text = probe.read(`${ADDENDA_DIR}/${f}`);
-    const problem = text === null ? `${f}: cannot be read` : addendumProblem(f, text, agents);
-    if (problem !== null) unusable.push(problem);
-    now[f] = hashAddendum(text ?? "");
-  }
+  const files = addendumFiles(probe.list(ADDENDA_DIR), (f) => probe.read(`${ADDENDA_DIR}/${f}`));
+  const unusable = addendaProblems(files, agents);
   if (unusable.length > 0) return fail(name, `${ADDENDA_DIR}: ${unusable.join("; ")}`, "fix or delete the file, then run `node factory/bin/agent.ts pin`");
-  const drift = addendaDrift(now, lock.addenda ?? {});
+  const drift = addendaDrift(files, lock.addenda);
   if (drift.length > 0) return fail(name, `${ADDENDA_DIR}: ${drift.join("; ")}`, "revert it, or if the change is meant run `node factory/bin/agent.ts pin` and commit the lock with it");
-  const count = Object.keys(now).length;
+  const count = files.size;
   return ok(name, count === 0 ? `no project addenda in ${ADDENDA_DIR}` : `${count} project addend${count === 1 ? "um matches" : "a match"} the lock`);
 }
 

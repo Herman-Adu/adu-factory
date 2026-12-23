@@ -48,8 +48,8 @@ up as drift. Print what would be launched with `node factory/bin/agent.ts json <
 
 A project adds its own rules to a pinned agent in `factory/addenda/<agent>.addendum.md`: plain Markdown, no
 frontmatter, appended to that agent's prompt under a `Project addendum` heading. It adds to the pinned
-rules and never relaxes them. The one most projects want is `approver.addendum.md`, the answer to "what must
-a person always see in this project?":
+rules and never relaxes them. The one most projects want is `approver.addendum.md`, the changes
+this project never wants merged without a person:
 
 ```
 Also always ESCALATE a change that:
@@ -62,7 +62,8 @@ The files are the project's own. `bin/install` never writes them, and records a 
 in `factory.lock.json`. After changing one, run `node factory/bin/agent.ts pin` and commit the lock with it;
 until then `node factory/bin/doctor.ts` and `agent.ts check` fail. A file that would add nothing is an error
 and stops the run: a name that is not `<agent>.addendum.md`, an agent that does not exist, or no text (a
-`README.md` there is ignored). A run reads the addenda of the main checkout, like the agents, so a job's
+`README.md` there is ignored). The intake suite scores the pinned
+intake prompt alone. A run reads the addenda of the main checkout, like the agents, so a job's
 branch cannot change the rules it is judged by.
 
 This file is documentation; only `*.agent.md` files are agents.

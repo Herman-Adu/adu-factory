@@ -117,9 +117,9 @@ describe("launch flags", () => {
   it("the prompt names every file it must read, and never their text", () => {
     const p = approvePrompt({
       issue: 7, round: 1, risk: "low", surface: "docs", worktree: "/wt", branch: "feat/7-x", base: "main",
-      inputFile: "/j/in.json", gateFile: "/j/round-1/gate.md", diffFile: "/j/round-1/diff.patch", buildFile: "/j/build.md", reviewFiles: ["/j/round-1/review-spec.md", "/j/round-1/review-standards.md"],
+      inputFile: "/j/in.json", gateFile: "/j/round-1/gate.md", diffFile: "/j/round-1/diff.patch", buildFile: "/j/build.md", reviewFiles: ["/j/round-1/review-spec.md", "/j/round-1/review-standards.md"], feedback: ["/j/feedback-1.md"],
     });
-    for (const f of ["in.json", "gate.md", "diff.patch", "build.md", "review-spec.md", "review-standards.md"]) assert.match(p, new RegExp(f.replace(".", "\\.")));
+    for (const f of ["in.json", "gate.md", "diff.patch", "build.md", "review-spec.md", "review-standards.md", "feedback-1.md"]) assert.match(p, new RegExp(f.replace(".", "\\.")));
   });
 });
 
@@ -183,6 +183,16 @@ describe("runApprover", () => {
     const prompt = JSON.parse(launched).approver.prompt as string;
     assert.match(prompt, /## Always escalate/);
     assert.match(prompt, /booking calendar\.$/);
+  });
+
+  it("gives the approver what a person said, so an accepted change is not escalated for ever", () => {
+    const { root, jobDir } = setup();
+    fs.writeFileSync(path.join(jobDir, "feedback-1.md"), "# Feedback 1\n\nThe new dependency is fine.\n");
+    const s = stub(result(good()));
+    runApprover(root, 7, config, s.deps, now);
+    assert.ok(s.calls[0]!.prompt.includes(path.join(jobDir, "feedback-1.md")));
+    const agent = agents.find((a) => a.name === "approver")!.prompt;
+    assert.match(agent, /`feedback-<k>\.md`[^.]* accepts/, "and the agent is told what an acceptance settles");
   });
 
   it("stamps the verdict with the clock after the agent ran, not the start time (#144)", () => {

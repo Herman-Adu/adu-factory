@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { ADDENDA_DIR, addendaDrift, assertAddenda, hashAddenda } from "../src/addenda.ts";
+import { ADDENDA_DIR, addendaDrift, assertAddenda, hashAddenda, readAddenda } from "../src/addenda.ts";
 import { assertRegularPath, installAgents, loadAgents, lstatOrNull } from "../src/agents.ts";
 import { installChain, repoOfRemote } from "../src/chain.ts";
 import { exitCodeOf, formatFindings, reason } from "../src/doctor.ts";
@@ -111,11 +111,11 @@ try {
 // The previous lock says which files an earlier install shipped, so a skill the template
 // dropped is removed rather than left behind.
 let previousChain: Record<string, string> | undefined;
-let previousAddenda: Record<string, string> = {};
+let previousAddenda: Record<string, string> | undefined;
 try {
   const previous = FactoryLockSchema.parse(JSON.parse(fs.readFileSync(path.join(target, LOCK), "utf8")));
   previousChain = previous.chain;
-  previousAddenda = previous.addenda ?? {};
+  previousAddenda = previous.addenda;
 } catch (e) {
   // No lock, or one from before the chain existed, is normal. A lock that is there but
   // unreadable means orphaned files cannot be found, so say so instead of hiding it.
@@ -165,7 +165,7 @@ try {
     // The project's own addenda are only hashed. Pinning one that changed is said out loud, so an edit
     // nobody meant is not accepted in silence.
     const addenda = hashAddenda(target);
-    for (const d of addendaDrift(addenda, previousAddenda)) console.log(`install: re-pinned ${ADDENDA_DIR}: ${d}`);
+    for (const d of addendaDrift(readAddenda(target), previousAddenda)) console.log(`install: re-pinned ${ADDENDA_DIR}: ${d}`);
     console.log(Object.keys(addenda).length > 0
       ? `install: kept ${ADDENDA_DIR} (the project's own, ${Object.keys(addenda).length} file(s), hashed in the lock)`
       : `install: no ${ADDENDA_DIR}: to say what a person must always see in this project, see factory/agents/README.md, "Project addenda"`);

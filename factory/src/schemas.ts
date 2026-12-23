@@ -123,7 +123,7 @@ export const ConfigSchema = z.object({
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
-/** factory.lock.json: written by bin/install. `agents` is the sha256 of each file in factory/agents, `addenda` of each in factory/addenda. */
+/** factory.lock.json: written by bin/install (`bin/agent pin` rewrites `addenda` alone). `agents` is the sha256 of each file in factory/agents, `addenda` of each in factory/addenda. */
 export const FactoryLockSchema = z.object({
   schemaVersion: z.literal(1),
   template: z.string(),

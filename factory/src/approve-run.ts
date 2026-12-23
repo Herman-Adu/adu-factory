@@ -14,6 +14,7 @@ import { BUILD_FILE } from "./build.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
 import { gateReport } from "./gate.ts";
+import { personFeedback } from "./human.ts";
 import { agentsJson, lastResult } from "./intake-launch.ts";
 import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
 import { launchAgent } from "./launch.ts";
@@ -91,7 +92,7 @@ export function runApprover(root: string, issue: number, config: Config, deps: A
     fs.writeFileSync(agentsFile, agentsJson(agent, config, risk));
     const prompt = approvePrompt({
       issue, round: launched.round, risk, surface: launched.surface, worktree: wt.path, branch: wt.branch, base: wt.base,
-      inputFile, gateFile, diffFile, buildFile: fs.existsSync(buildFile) ? buildFile : null, reviewFiles,
+      inputFile, gateFile, diffFile, buildFile: fs.existsSync(buildFile) ? buildFile : null, reviewFiles, feedback: personFeedback(jobDir),
     });
 
     let stdout: string | null = null;

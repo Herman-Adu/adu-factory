@@ -139,4 +139,5 @@ reply, a log kept per round. Differences:
   backstop, not the allowlist alone.
 - A protected-path edit is caught by the gate after the run, not stopped mid-run.
 - The caps come from seven runs on small tickets (one function and a test); see Caps.
-- `node factory/bin/agent.ts check` reads the main checkout, so it lists the builder only after merge.
+- `node factory/bin/agent.ts json` reads the main checkout, as a job does, so it prints an agent change only after merge
+  (`check` reads the checkout it is run from).

@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { ADDENDA_DIR, addendaDrift, hashAddenda, loadProjectAgents, pinAddenda } from "../src/addenda.ts";
-import { loadAgents } from "../src/agents.ts";
+import { ADDENDA_DIR, hashAddenda, loadProjectAgents, pinAddenda } from "../src/addenda.ts";
+import { hashDrift, loadAgents } from "../src/agents.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
 
 const agentsDir = path.join(import.meta.dirname, "../agents");
@@ -55,11 +55,11 @@ describe("pinning addenda", () => {
   it("drift: changed, missing and unrecorded addenda are each reported", () => {
     const root = project({ "approver.addendum.md": RULE, "builder.addendum.md": "x" });
     const locked = hashAddenda(root);
-    assert.deepEqual(addendaDrift(hashAddenda(root), locked), []);
+    assert.deepEqual(hashDrift(hashAddenda(root), locked, "changed since it was pinned"), []);
     put(root, "approver.addendum.md", "nothing to see");
     fs.rmSync(path.join(root, ADDENDA_DIR, "builder.addendum.md"));
     put(root, "intake.addendum.md", "y");
-    const out = addendaDrift(hashAddenda(root), locked).join("\n");
+    const out = hashDrift(hashAddenda(root), locked, "changed since it was pinned").join("\n");
     assert.match(out, /approver\.addendum\.md: changed since/);
     assert.match(out, /builder\.addendum\.md: recorded in the lock but missing/);
     assert.match(out, /intake\.addendum\.md: on disk but not in the lock/);
@@ -73,6 +73,11 @@ describe("pinning addenda", () => {
     const after = JSON.parse(fs.readFileSync(file, "utf8"));
     assert.deepEqual(after, { ...lock, addenda: hashAddenda(root) });
     assert.deepEqual(FactoryLockSchema.parse(after).addenda, hashAddenda(root));
+  });
+  it("pin refuses a lock that records no agents: the doctor could not accept what it pinned", () => {
+    const root = project({ "approver.addendum.md": RULE });
+    fs.writeFileSync(path.join(root, "factory.lock.json"), JSON.stringify({ schemaVersion: 1, template: "o/t", sha: "abc", installedAt: "x" }));
+    assert.throws(() => pinAddenda(root), /records no agents.*install/);
   });
   it("pin refuses an unusable addendum, and a repo with no lock", () => {
     assert.throws(() => pinAddenda(project({ "approver.addendum.md": RULE })), /factory\.lock\.json/);
