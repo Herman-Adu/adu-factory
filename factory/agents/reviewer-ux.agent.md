@@ -42,7 +42,7 @@ Answer every number once in `earlier`, with a `note` naming what you saw:
 
 - **fixed**: the problem is gone, by the fix you asked for or by another that works.
 - **open**: it is still there, in whole or in part. The note says what is missing. Do not repeat it in
-  `findings`. If you had asked for CHANGES because of it, you cannot APPROVE.
+  `findings`. If the list marks it blocking, you cannot APPROVE.
 - **withdrawn**: the finding was wrong, or no longer applies. The note says why. Never use it to let a real
   problem pass.
 

@@ -25,33 +25,30 @@ const earlierAnswerSchema = z.strictObject({
 });
 type EarlierAnswer = z.infer<typeof earlierAnswerSchema>;
 
-const fields = {
+const baseSchema = z.strictObject({
   verdict: z.enum(REVIEW_VERDICTS),
   summary: z.array(z.string().min(1).max(400)).min(SUMMARY_MIN).max(SUMMARY_MAX),
   findings: z.array(findingSchema).max(40),
   injection_suspected: z.boolean(),
-};
+});
 
-export interface Review {
-  verdict: (typeof REVIEW_VERDICTS)[number];
-  summary: string[];
-  findings: z.infer<typeof findingSchema>[];
-  injection_suspected: boolean;
-  /** One answer per earlier finding; empty when there were none. */
-  earlier: EarlierAnswer[];
-}
-type RawReview = Omit<Review, "earlier"> & { earlier?: EarlierAnswer[] | undefined };
+/** A review already on disk: it was accepted against its own round's list, so only the shape is checked. */
+const storedReviewSchema = baseSchema.extend({ earlier: z.array(earlierAnswerSchema).optional() });
+type StoredReview = z.infer<typeof storedReviewSchema>;
 
-/** What a reviewer may answer, when it was given `earlier` findings of its own to settle. */
-function reviewSchema(earlier: number): z.ZodType<RawReview> {
-  const shape: z.ZodType<RawReview> = earlier === 0
-    ? z.strictObject(fields)
-    : z.strictObject({ ...fields, earlier: z.array(earlierAnswerSchema).length(earlier) });
+/** `earlier` has one answer per earlier finding; it is empty when there were none. */
+export type Review = StoredReview & { earlier: EarlierAnswer[] };
+
+/** What a reviewer may answer, when it was given `earlierCount` findings of its own to settle. */
+function reviewSchema(earlierCount: number): z.ZodType<StoredReview> {
+  const shape: z.ZodType<StoredReview> = earlierCount === 0
+    ? baseSchema
+    : baseSchema.extend({ earlier: z.array(earlierAnswerSchema).length(earlierCount) });
   return shape.superRefine((r, ctx) => {
     const answers = r.earlier ?? [];
     // With the length fixed, no repeat and nothing above the count means every finding is answered once.
-    if (new Set(answers.map((a) => a.n)).size !== answers.length || answers.some((a) => a.n > earlier)) {
-      ctx.addIssue({ code: "custom", path: ["earlier"], message: `answer each earlier finding, 1 to ${earlier}, exactly once` });
+    if (new Set(answers.map((a) => a.n)).size !== answers.length || answers.some((a) => a.n > earlierCount)) {
+      ctx.addIssue({ code: "custom", path: ["earlier"], message: `answer each earlier finding, 1 to ${earlierCount}, exactly once` });
     }
     if (r.verdict === "CHANGES" && r.findings.length === 0 && !answers.some((a) => a.status === "open")) {
       ctx.addIssue({ code: "custom", path: ["findings"], message: "CHANGES needs at least one finding, new or still open: the builder has nothing to act on otherwise" });
@@ -60,19 +57,19 @@ function reviewSchema(earlier: number): z.ZodType<RawReview> {
 }
 
 /** The `--json-schema` argument, generated from the schema. Claude Code's validator refuses the `$schema` stamp. */
-export function reviewJsonSchema(earlier: number): Record<string, unknown> {
-  const { $schema: _stamp, ...rest } = z.toJSONSchema(reviewSchema(earlier)) as Record<string, unknown>;
+export function reviewJsonSchema(earlierCount: number): Record<string, unknown> {
+  const { $schema: _stamp, ...rest } = z.toJSONSchema(reviewSchema(earlierCount)) as Record<string, unknown>;
   return rest;
 }
 
 export type AcceptedReview = { ok: true; review: Review } | { ok: false; reason: string };
 
-/** A review counts only from a run that finished cleanly with output that parses and settles all `earlier` findings. */
-export function acceptReview(run: unknown, earlier = 0): AcceptedReview {
-  return acceptWith(reviewSchema(earlier), run);
+/** A review counts only from a run that finished cleanly with output that parses and settles all `earlierCount` findings. */
+export function acceptReview(run: unknown, earlierCount: number): AcceptedReview {
+  return acceptWith(reviewSchema(earlierCount), run);
 }
 
-function acceptWith(schema: z.ZodType<RawReview>, run: unknown): AcceptedReview {
+function acceptWith(schema: z.ZodType<StoredReview>, run: unknown): AcceptedReview {
   if (typeof run !== "object" || run === null || Array.isArray(run)) return { ok: false, reason: "the run result is not an object" };
   const r = run as Record<string, unknown>;
   if (r["subtype"] !== "success") return { ok: false, reason: `the run ended with subtype ${JSON.stringify(r["subtype"])}, not success (a turn or budget cap, or an error)` };
@@ -85,17 +82,25 @@ function acceptWith(schema: z.ZodType<RawReview>, run: unknown): AcceptedReview 
 /** A finding this reviewer made in an earlier round and has not settled since. */
 export interface EarlierFinding extends z.infer<typeof findingSchema> {
   round: number;
-  /** It came with a CHANGES verdict, so the branch cannot pass while it is open. Otherwise it was a note. */
+  /** The reviewer withheld its APPROVE over it, so the branch cannot pass while it is open. Otherwise it was a note. */
   blocking: boolean;
 }
 
-/** A review already on disk: it was accepted against its own round's list, so only the shape is checked here. */
-const storedReviewSchema: z.ZodType<RawReview> = z.strictObject({ ...fields, earlier: z.array(earlierAnswerSchema).optional() });
+/** Each earlier finding with the answer it got, matched by its 1-based number. An unanswered one is open. */
+function settle(earlier: EarlierFinding[], answers: EarlierAnswer[]): { finding: EarlierFinding; status: EarlierAnswer["status"]; note: string | null }[] {
+  const byNumber = new Map(answers.map((a) => [a.n, a]));
+  return earlier.map((finding, i) => {
+    const a = byNumber.get(i + 1);
+    return { finding, status: a?.status ?? "open", note: a?.note ?? null };
+  });
+}
 
 /**
  * What `agent` must settle this round: the findings of all its earlier reviews, less those it has since called
- * fixed or withdrawn. An unanswered one stays open. A round without a review (its gate failed) adds nothing, and
- * neither does a verdict a person set by hand, which has no raw file. Throws when a stored review cannot be read.
+ * fixed or withdrawn. Every finding a review leaves open under a verdict other than APPROVE blocks from then on;
+ * that is the reviewer's own verdict, since the spine may have recorded another. A round without a review (its
+ * gate failed) adds nothing, and neither does a verdict a person set by hand, which has no raw file. Throws when
+ * a stored review cannot be read.
  */
 export function earlierFindings(job: Job, agent: string, readRaw: (file: string) => unknown): EarlierFinding[] {
   let open: EarlierFinding[] = [];
@@ -103,10 +108,10 @@ export function earlierFindings(job: Job, agent: string, readRaw: (file: string)
     if (v.agent !== agent || v.round >= job.round || v.raw === undefined) continue;
     const stored = acceptWith(storedReviewSchema, readRaw(v.raw));
     if (!stored.ok) throw new Error(`${v.raw}: ${stored.reason}`);
-    const settled = new Set(stored.review.earlier.filter((a) => a.status !== "open").map((a) => a.n));
+    const withheld = stored.review.verdict !== "APPROVE";
     open = [
-      ...open.filter((_, i) => !settled.has(i + 1)),
-      ...stored.review.findings.map((f) => ({ ...f, round: v.round, blocking: v.verdict === "CHANGES" })),
+      ...settle(open, stored.review.earlier).filter((s) => s.status === "open").map(({ finding: f }) => ({ ...f, blocking: f.blocking || withheld })),
+      ...stored.review.findings.map((f) => ({ ...f, round: v.round, blocking: withheld })),
     ];
   }
   return open;
@@ -116,20 +121,20 @@ const oneLine = (f: EarlierFinding): string => `${f.file}:${f.line}: ${f.text}`.
 
 /** The numbered list a reviewer answers by number. */
 export function renderEarlier(earlier: EarlierFinding[]): string {
-  const items = earlier.map((f, i) => `${i + 1}. [round ${f.round}, ${f.blocking ? "asked for CHANGES" : "note"}] ${oneLine(f)}`);
+  const items = earlier.map((f, i) => `${i + 1}. [round ${f.round}, ${f.blocking ? "blocking" : "note"}] ${oneLine(f)}`);
   return `${["# Your earlier findings, not settled yet", "", ...items].join("\n")}\n`;
 }
 
 /**
  * The verdict the spine records. A reviewer that suspects an injection in the ticket or the diff has been
- * aimed at, so what it concluded cannot be trusted: a person decides. One that approves while its own request
- * for changes is still open contradicts itself, and the open finding wins.
+ * aimed at, so what it concluded cannot be trusted: a person decides. One that approves while its own
+ * blocking finding is still open contradicts itself, and the open finding wins.
  */
 export function decideReview(review: Review, earlier: EarlierFinding[]): { verdict: Verdict; override: string | null } {
   if (review.injection_suspected && review.verdict !== "ESCALATE") {
     return { verdict: "ESCALATE", override: `injection suspected: ${review.verdict} became ESCALATE` };
   }
-  const unfixed = review.earlier.filter((a) => a.status === "open" && earlier[a.n - 1]?.blocking).length;
+  const unfixed = settle(earlier, review.earlier).filter((s) => s.status === "open" && s.finding.blocking).length;
   if (review.verdict === "APPROVE" && unfixed > 0) {
     return { verdict: "CHANGES", override: `${unfixed} earlier finding(s) still open: APPROVE became CHANGES` };
   }
@@ -151,11 +156,8 @@ export function renderReview(agent: string, review: Review, verdict: Verdict, ov
   if (override !== null) lines.push(`Spine override: ${override}. The reviewer said ${review.verdict}.`, "");
   lines.push("## Summary", ...review.summary.map((s) => `- ${s}`), "");
   if (earlier.length > 0) {
-    const answers = new Map(review.earlier.map((a) => [a.n, a]));
-    lines.push("## Earlier findings", ...earlier.map((f, i) => {
-      const a = answers.get(i + 1);
-      return `- ${a === undefined || a.status === "open" ? "still open" : a.status}: ${oneLine(f)}${a === undefined ? "" : ` (${a.note})`}`;
-    }), "");
+    lines.push("## Earlier findings", ...settle(earlier, review.earlier).map(({ finding, status, note }) =>
+      `- ${status === "open" ? "still open" : status}: ${oneLine(finding)}${note === null ? "" : ` (${note})`}`), "");
   }
   lines.push("## Findings");
   lines.push(...(review.findings.length === 0 ? ["None."] : review.findings.map((f) => `- ${f.file}:${f.line}: ${f.text}`)));

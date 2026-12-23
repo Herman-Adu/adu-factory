@@ -15,7 +15,7 @@ the `always` pair, plus those for its surface, plus those for its risk. `job rev
 
 1. Takes `review.lock` (one run per job; a lock left by a dead process is taken over).
 2. Refuses before spawning anything if a routed reviewer has no agent file (the refusal names it), if the
-   job is not in `review`, if the branch has no diff, or if `claude` is missing or too old.
+   job is not in `review`, if the branch has no diff, if an earlier review cannot be read, or if `claude` is missing or too old.
 3. Makes the worktree, writes the branch's diff against the base to `round-<n>/diff.patch`, and launches
    every routed reviewer that has no verdict yet this round **at once**, then waits for all of them.
 4. Per reviewer: saves the raw result (`review-<lens>-raw.json`), accepts it or not, records the verdict
@@ -32,7 +32,8 @@ A run that hit a cap, errored, or returned output that does not parse records no
 The job stays in `review`, the command exits 3 naming it, and running it again asks only the reviewers
 still missing. A reviewer that reports `injection_suspected` is recorded as `ESCALATE`, whatever it said.
 The verdict set is the job's existing `APPROVE`, `CHANGES`, `REJECT`, `ESCALATE`, so `job.json` did not
-change. A CHANGES with no finding is not accepted: the builder would have nothing to act on.
+change. A CHANGES with no finding, new or still open from an earlier round, is not accepted: the builder would have
+nothing to act on.
 
 `review-<lens>.md` starts with `VERDICT: <verdict>`, then `## Summary` (three to five bullets) and
 `## Findings` (`file:line: text`). The next build round's prompt lists the previous round's reviews.
@@ -49,9 +50,12 @@ Like the ticket and the diff, they are handed over as paths and treated as data.
   that skips, repeats or invents one, so a finding cannot be passed over in silence.
 - **An open finding stays on the list** in every later round until it is settled. A round whose gate failed
   has no reviews and loses nothing.
-- **An open finding blocks.** If the reviewer had asked for CHANGES and approves with that finding still
-  open, the spine records CHANGES. A finding that came with another verdict is a note: it is reported as
-  still open but does not block.
+- **An open finding blocks** when the reviewer withheld its APPROVE over it: it gave CHANGES, REJECT or
+  ESCALATE with the finding new or still open. If it later approves with that finding still open, the spine
+  records CHANGES. A person who overrules a REJECT and resumes the job does not settle its findings: the
+  reviewer fixes the record by calling them `withdrawn`. A finding that only ever came with an APPROVE is a
+  note: it is reported as still open but does not block. What counts is the verdict the reviewer gave, not
+  one the spine recorded instead.
 - `review-<lens>.md` gains `## Earlier findings`, one line each (`fixed`, `still open` or `withdrawn`), so the
   next builder and the approver see what is left.
 

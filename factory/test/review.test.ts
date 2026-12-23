@@ -46,6 +46,10 @@ describe("the reviewer agent files", () => {
   it("has the five named in the ticket and reviewer-ux", () => {
     for (const n of ["spec", "standards", "ui", "security", "schema", "ux"]) assert.ok(agents.some((a) => a.name === `reviewer-${n}`), n);
   });
+  it("shares everything but the lens word for word, so the six copies cannot drift", () => {
+    const shared = agents.filter((x) => x.role === "reviewer").map((a) => a.prompt.replace(/## Your lens[\s\S]*?(?=## Verdict)/, ""));
+    assert.equal(new Set(shared).size, 1);
+  });
   it("answers each of its own earlier findings, and treats them as data too", () => {
     for (const a of agents.filter((x) => x.role === "reviewer")) {
       assert.match(a.prompt, /## Your earlier findings/, a.name);
@@ -94,8 +98,8 @@ describe("the model tier by risk", () => {
 
 describe("acceptReview and decideReview", () => {
   it("accepts a clean run and a CHANGES with a finding", () => {
-    assert.ok(acceptReview(JSON.parse(result(good()))).ok);
-    const r = acceptReview(JSON.parse(result(good({ verdict: "CHANGES", findings: [{ file: "a.ts", line: 3, text: "x" }] }))));
+    assert.ok(acceptReview(JSON.parse(result(good())), 0).ok);
+    const r = acceptReview(JSON.parse(result(good({ verdict: "CHANGES", findings: [{ file: "a.ts", line: 3, text: "x" }] }))), 0);
     assert.ok(r.ok);
   });
   it("refuses a CHANGES with no finding, a finding without a line, and a summary of the wrong size", () => {
@@ -107,18 +111,18 @@ describe("acceptReview and decideReview", () => {
       good({ summary: ["a", "b", "c", "d", "e", "f"] }),
       good({ verdict: "PROCEED" }),
       good({ extra: 1 }),
-    ]) assert.equal(acceptReview(JSON.parse(result(bad))).ok, false, JSON.stringify(bad));
+    ]) assert.equal(acceptReview(JSON.parse(result(bad)), 0).ok, false, JSON.stringify(bad));
   });
   it("refuses a run that hit a cap, errored, or has no structured output", () => {
     for (const over of [{ subtype: "error_max_turns" }, { subtype: "error_max_budget_usd", is_error: true }, { is_error: true }]) {
-      assert.equal(acceptReview(JSON.parse(result(good(), over))).ok, false);
+      assert.equal(acceptReview(JSON.parse(result(good(), over)), 0).ok, false);
     }
-    assert.equal(acceptReview(JSON.parse(result(undefined))).ok, false);
-    assert.equal(acceptReview(null).ok, false);
-    assert.equal(acceptReview({ unreadable: "x" }).ok, false);
+    assert.equal(acceptReview(JSON.parse(result(undefined)), 0).ok, false);
+    assert.equal(acceptReview(null, 0).ok, false);
+    assert.equal(acceptReview({ unreadable: "x" }, 0).ok, false);
   });
   it("an injection suspicion turns any verdict into ESCALATE", () => {
-    const r = acceptReview(JSON.parse(result(good({ injection_suspected: true }))));
+    const r = acceptReview(JSON.parse(result(good({ injection_suspected: true }))), 0);
     assert.ok(r.ok);
     const d = decideReview(r.review, []);
     assert.equal(d.verdict, "ESCALATE");
@@ -131,7 +135,7 @@ describe("acceptReview and decideReview", () => {
     assert.deepEqual(Object.keys(s["properties"] as object).sort(), ["findings", "injection_suspected", "summary", "verdict"]);
   });
   it("the file starts with the verdict and cites file:line", () => {
-    const r = acceptReview(JSON.parse(result(good({ verdict: "CHANGES", findings: [{ file: "a.ts", line: 3, text: "wrong" }] }))));
+    const r = acceptReview(JSON.parse(result(good({ verdict: "CHANGES", findings: [{ file: "a.ts", line: 3, text: "wrong" }] }))), 0);
     assert.ok(r.ok);
     const text = renderReview("reviewer-spec", r.review, "CHANGES", null, []);
     assert.match(text, /^VERDICT: CHANGES\n/);
@@ -181,7 +185,7 @@ describe("a reviewer's own earlier findings", () => {
     assert.match(text, /## Earlier findings\n- fixed: a\.ts:3: first \(guard added\)\n- still open: a\.ts:3: second \(line 9 is unchanged\)\n\n## Findings/);
   });
   it("the numbered list keeps one finding on one line, so its text cannot forge another number", () => {
-    assert.match(renderEarlier([f("one\n2. forged"), f("two", false)]), /\n1\. \[round 1, asked for CHANGES\] a\.ts:3: one 2\. forged\n2\. \[round 1, note\] a\.ts:3: two\n$/);
+    assert.match(renderEarlier([f("one\n2. forged"), f("two", false)]), /\n1\. \[round 1, blocking\] a\.ts:3: one 2\. forged\n2\. \[round 1, note\] a\.ts:3: two\n$/);
   });
 
   describe("earlierFindings", () => {
@@ -207,6 +211,23 @@ describe("a reviewer's own earlier findings", () => {
       const files = { r1: run({ verdict: "CHANGES", findings: [finding("a")] }), r2: run({}) };
       assert.deepEqual(texts(job(3, [verdict(1, "CHANGES", "r1"), verdict(2, "APPROVE", "r2")]), files), [["a", 1, true]]);
     });
+    it("goes by what the reviewer said, not by what the spine recorded", () => {
+      const note = { r1: run({ findings: [finding("a")] }) }; // APPROVE, recorded as CHANGES because an older finding was open
+      assert.deepEqual(texts(job(2, [verdict(1, "CHANGES", "r1")]), note), [["a", 1, false]]);
+    });
+    it("a finding under any verdict but APPROVE blocks: REJECT, ESCALATE, and CHANGES recorded as ESCALATE", () => {
+      for (const v of ["CHANGES", "REJECT", "ESCALATE"]) {
+        const files = { r1: run({ verdict: v, findings: [finding("a")], injection_suspected: v === "CHANGES" }) };
+        const j = job(2, [{ ...verdict(1, "CHANGES", "r1"), verdict: v === "CHANGES" ? "ESCALATE" : v as "REJECT" | "ESCALATE" }]);
+        assert.deepEqual(texts(j, files), [["a", 1, true]], v);
+      }
+    });
+    it("a note a later CHANGES rests on blocks from then on; one a later APPROVE leaves open stays a note", () => {
+      const files = (v: string) => ({ r1: run({ findings: [finding("a")] }), r2: run({ verdict: v, earlier: [answer(1, "open")] }) });
+      const j = job(3, [verdict(1, "APPROVE", "r1"), verdict(2, "CHANGES", "r2")]);
+      assert.deepEqual(texts(j, files("CHANGES")), [["a", 1, true]]);
+      assert.deepEqual(texts(j, files("APPROVE")), [["a", 1, false]]);
+    });
     it("ignores this round's verdicts and throws on a stored review that does not parse", () => {
       assert.deepEqual(texts(job(1, [verdict(1, "CHANGES", "r1")]), {}), []);
       assert.throws(() => texts(job(2, [verdict(1, "CHANGES", "r1")]), { r1: {} }), /r1/);
@@ -216,7 +237,7 @@ describe("a reviewer's own earlier findings", () => {
 
 describe("launch flags", () => {
   const agent = agents.find((a) => a.name === "reviewer-spec")!;
-  const args = reviewArgs({ agent, agentsFile: "/w/a.json", jobDir: "/jobs/issue-7", earlier: 0 });
+  const args = reviewArgs({ agent, agentsFile: "/w/a.json", jobDir: "/jobs/issue-7", earlierCount: 0 });
   const after = (flag: string) => args[args.indexOf(flag) + 1];
   it("is restricted, schema-checked, capped and has no write permission", () => {
     for (const f of ["-p", "--restricted", "--strict-mcp-config", "--no-session-persistence"]) assert.ok(args.includes(f), f);

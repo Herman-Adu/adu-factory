@@ -121,7 +121,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
         previousReview: last === undefined ? null : path.join(jobDir, reviewFile(last.round, name)),
         earlier: open.length === 0 ? null : { file: openFile, count: open.length },
       });
-      const stdout = await deps.runClaude(reviewArgs({ agent, agentsFile, jobDir, earlier: open.length }), prompt, wt.path);
+      const stdout = await deps.runClaude(reviewArgs({ agent, agentsFile, jobDir, earlierCount: open.length }), prompt, wt.path);
       return { name, run: stdout === null ? { unreadable: "claude did not run to completion (spawn failure or timeout)" } : lastResult(stdout) };
     }));
 

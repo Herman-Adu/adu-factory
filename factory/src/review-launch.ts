@@ -14,10 +14,10 @@ export const REVIEW_TIMEOUT_MS = 15 * 60_000;
 /**
  * The argv for one review. The working directory is the job's worktree, read-only by the agent's tools;
  * `--add-dir` lets it read the ticket and the diff in the job folder and nothing else outside the repo.
- * `earlier` is how many of its own findings the reviewer must settle: the schema asks for that many answers.
+ * `earlierCount` is how many of its own findings the reviewer must settle: the schema asks for that many answers.
  * Not `--bare`: it would skip the settings the restricted launch relies on.
  */
-export function reviewArgs(opts: { agent: Agent; agentsFile: string; jobDir: string; earlier: number }): string[] {
+export function reviewArgs(opts: { agent: Agent; agentsFile: string; jobDir: string; earlierCount: number }): string[] {
   return [
     "-p",
     "--restricted",
@@ -28,7 +28,7 @@ export function reviewArgs(opts: { agent: Agent; agentsFile: string; jobDir: str
     "--add-dir", opts.jobDir,
     "--permission-prompts", "none",
     "--no-session-persistence",
-    "--json-schema", JSON.stringify(reviewJsonSchema(opts.earlier)),
+    "--json-schema", JSON.stringify(reviewJsonSchema(opts.earlierCount)),
     "--max-turns", String(REVIEW_MAX_TURNS),
     "--max-budget-usd", String(REVIEW_MAX_BUDGET_USD),
     "--output-format", "json",
