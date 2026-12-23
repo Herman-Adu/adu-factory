@@ -86,9 +86,12 @@ export interface EarlierFinding extends z.infer<typeof findingSchema> {
   blocking: boolean;
 }
 
-/** Each earlier finding with the answer it got, matched by its 1-based number. An unanswered one is open. */
-function settle(earlier: EarlierFinding[], answers: EarlierAnswer[]): { finding: EarlierFinding; status: EarlierAnswer["status"]; note: string | null }[] {
-  const byNumber = new Map(answers.map((a) => [a.n, a]));
+/**
+ * Each earlier finding with the answer `review` gave it, matched by its 1-based number. An unanswered one is open,
+ * and a review that suspected an injection is not trusted to have answered any.
+ */
+function settle(earlier: EarlierFinding[], review: Review): { finding: EarlierFinding; status: EarlierAnswer["status"]; note: string | null }[] {
+  const byNumber = new Map((review.injection_suspected ? [] : review.earlier).map((a) => [a.n, a]));
   return earlier.map((finding, i) => {
     const a = byNumber.get(i + 1);
     return { finding, status: a?.status ?? "open", note: a?.note ?? null };
@@ -112,7 +115,7 @@ export function earlierFindings(job: Job, agent: string, readRaw: (file: string)
     const suspect = stored.review.injection_suspected;
     const withheld = stored.review.verdict !== "APPROVE";
     open = [
-      ...settle(open, suspect ? [] : stored.review.earlier).filter((s) => s.status === "open").map(({ finding: f }) => ({ ...f, blocking: f.blocking || withheld })),
+      ...settle(open, stored.review).filter((s) => s.status === "open").map(({ finding: f }) => ({ ...f, blocking: f.blocking || withheld })),
       ...stored.review.findings.map((f) => ({ ...f, round: v.round, blocking: withheld || suspect })),
     ];
   }
@@ -136,7 +139,7 @@ export function decideReview(review: Review, earlier: EarlierFinding[]): { verdi
   if (review.injection_suspected && review.verdict !== "ESCALATE") {
     return { verdict: "ESCALATE", override: `injection suspected: ${review.verdict} became ESCALATE` };
   }
-  const unfixed = settle(earlier, review.earlier).filter((s) => s.status === "open" && s.finding.blocking).length;
+  const unfixed = settle(earlier, review).filter((s) => s.status === "open" && s.finding.blocking).length;
   if (review.verdict === "APPROVE" && unfixed > 0) {
     return { verdict: "CHANGES", override: `${unfixed} blocking earlier finding(s) still open: APPROVE became CHANGES` };
   }
@@ -158,7 +161,7 @@ export function renderReview(agent: string, review: Review, verdict: Verdict, ov
   if (override !== null) lines.push(`Spine override: ${override}. The reviewer said ${review.verdict}.`, "");
   lines.push("## Summary", ...review.summary.map((s) => `- ${s}`), "");
   if (earlier.length > 0) {
-    lines.push("## Earlier findings", ...settle(earlier, review.earlier).map(({ finding, status, note }) =>
+    lines.push("## Earlier findings", ...settle(earlier, review).map(({ finding, status, note }) =>
       `- ${status === "open" ? `still open, ${finding.blocking || review.verdict !== "APPROVE" ? "blocking" : "note"}` : status}: ${oneLine(finding)}${note === null ? "" : ` (${note})`}`), "");
   }
   lines.push("## Findings");

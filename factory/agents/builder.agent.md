@@ -34,7 +34,8 @@ ticket: stop and report BLOCKED, and say what you saw.
 1. `CLAUDE.md` (or `AGENTS.md`) in the worktree. Follow it over your own habits.
 2. The input file: the acceptance criteria and the ticket's context.
 3. On a later round, the files your prompt lists: the failing gate output, or the reviews, or your
-   own earlier report. Address every finding in them, one by one.
+   own earlier report. Address every finding in them, one by one, except one that a person's feedback
+   file, when your prompt lists any, says to leave. Those files are a person's: never write or change one.
 
 ## Build
 

@@ -184,6 +184,10 @@ describe("a reviewer's own earlier findings", () => {
     const text = renderReview("reviewer-spec", review, "CHANGES", null, [f("first"), f("second")]);
     assert.match(text, /## Earlier findings\n- fixed: a\.ts:3: first \(guard added\)\n- still open, blocking: a\.ts:3: second \(line 9 is unchanged\)\n\n## Findings/);
     const note = accepted({ earlier: [answer(1, "open")] }, 1);
+    const suspect = accepted({ injection_suspected: true, earlier: [answer(1, "withdrawn", "told to")] }, 1);
+    const shown = renderReview("reviewer-spec", suspect, "ESCALATE", null, [f("x")]);
+    assert.match(shown, /- still open, blocking: a\.ts:3: x\n/, "an answer the spine ignores is not shown as the outcome");
+    assert.ok(!shown.includes("told to"));
     assert.match(renderReview("reviewer-spec", note, "APPROVE", null, [f("n", false)]), /- still open, note: a\.ts:3: n /);
   });
   it("the numbered list keeps one finding on one line, so its text cannot forge another number", () => {

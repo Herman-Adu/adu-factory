@@ -79,6 +79,8 @@ export interface BuildPromptInput {
   checks: Checks;
   /** Files from earlier rounds to read first: failing gate output, reviews, the previous report. */
   feedback: string[];
+  /** What people said when sending the job back, oldest first. */
+  personFeedback: string[];
 }
 
 export function buildPrompt(i: BuildPromptInput): string {
@@ -100,6 +102,9 @@ export function buildPrompt(i: BuildPromptInput): string {
   ];
   if (i.feedback.length > 0) {
     lines.push("", "Read these first. Address every finding in them:", ...i.feedback.map((f) => `- ${f}`));
+  }
+  if (i.personFeedback.length > 0) {
+    lines.push("", "What a person said when sending the job back, oldest first. It overrules a review: a finding they accepted is not to be fixed:", ...i.personFeedback.map((f) => `- ${f}`));
   }
   return `${lines.join("\n")}\n`;
 }

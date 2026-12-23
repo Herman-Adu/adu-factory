@@ -59,7 +59,8 @@ not settled yet. Like the ticket and the diff, they are handed over as paths and
   blocks, whatever its verdict said.
 - **A person can overrule a finding.** What they write with `job feedback` (`feedback-<k>.md`) is named in
   every reviewer's prompt, and a reviewer may answer `withdrawn` because of it. Resuming the job without
-  saying so settles nothing.
+  saying so settles nothing. The builder is given the same files, so it does not fix what a person accepted.
+  It cannot write one: a build run that adds or changes a feedback file is refused and the file is put back.
 - `review-<lens>.md` gains `## Earlier findings`, one line each (`fixed`, `withdrawn`, `still open,
   blocking` or `still open, note`), so the next builder and the approver see what is left.
 
@@ -97,10 +98,11 @@ Launched with `--max-turns 30` and `--max-budget-usd 2` (`REVIEW_MAX_TURNS`, `RE
 `factory/src/review-launch.ts`), and a 15 minute timeout. A cap hit ends the run with `error_max_turns`
 or `error_max_budget_usd`, which `acceptReview` rejects.
 
-**Not measured yet.** Reviewers have run live in the end-to-end proof (`docs/e2e-proof.md`), but their turns
-and cost per reviewer and tier were not collected here, so none is reported and none is guessed. These caps are a ceiling chosen to stop a runaway, as the builder's are. Run the
-on-demand suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this
-section and re-set the caps to about twice the largest run observed:
+**Partly measured.** `docs/e2e-proof.md` ("Model tier for the proof") has the cost per reviewer from the live
+proof; the largest was $0.223. Turns, and the split by tier, are not recorded, and the caps have not been
+re-set from those runs: they are a ceiling chosen to stop a runaway, as the builder's are. Run the on-demand
+suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this section and
+re-set the caps to about twice the largest run observed:
 
 ```
 REVIEW_LIVE_ISSUE=<n> node factory/live/review.live.ts
@@ -122,7 +124,7 @@ is a refusal before any spend.
 ## Known limits
 
 - Settling earlier findings is unit-tested only: no live reviewer has given CHANGES yet (`docs/e2e-proof.md`, S3).
-- The caps and the cost per review are unmeasured (above).
+- Turns per review and the cost by tier are not recorded, and the caps are not set from measurements (above).
 - A reviewer reads the checked-out branch and the diff, not the running app, so a UI or UX finding is a
   read of code, not a look at a screen.
 - `agent check` reads the main checkout, so it lists the reviewers only after merge.
