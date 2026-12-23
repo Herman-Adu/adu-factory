@@ -6,8 +6,8 @@
 // One list, two consumers: chain/sync.mjs generates the template's own copy from
 // it and CI fails on drift; factory/bin/install.ts copies it into a target and
 // hashes it in factory.lock.json. Plain JS with no dependencies, so both can
-// import it. Tests (`*.test.mjs`) and `test-kit.mjs` never ship: they belong to
-// the template's own CI.
+// import it. Tests (`*.test.mjs`), `test-kit.mjs` and `fake-gh.mjs` never ship: they
+// belong to the template's own CI.
 //
 //   chain/worktree.mjs, worktree/*   -> scripts/worktree.mjs, scripts/worktree/*
 //   chain/verify.mjs, rungs-stop-hook.mjs, skills-vendor.mjs -> scripts/

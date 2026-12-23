@@ -5,13 +5,14 @@
 // changed file is compared with what the template, at the SHA the lock pins, would install.
 
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { gitRaw as git } from "./git.mjs";
 import { failure } from "./lib.mjs";
+import { snapshot } from "./record.mjs";
 
 export const TEMPLATE_REPO = "Herman-Adu/adu-factory";
 const LOCK = "factory.lock.json";
@@ -64,8 +65,6 @@ export function reinstallVerdict({ changed, shipped, read, before, previous }) {
   return { reinstall: true, reason: "every changed file matches the template at the pinned SHA" };
 }
 
-const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
-
 function* files(root, rel) {
   const dir = path.join(root, rel);
   if (!fs.existsSync(dir)) return;
@@ -109,7 +108,7 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
     if (!/^[0-9a-f]{40}$/.test(lock.sha ?? "")) return { reinstall: false, reason: `${LOCK} has no full pinned SHA` };
 
     // The verdict is for HEAD alone: pending edits would reach the PR unchecked.
-    if (git(cwd, ["status", "--porcelain"]).trim()) return { reinstall: false, reason: "the working tree has uncommitted changes; commit them, then check" };
+    if (!snapshot(cwd).clean) return { reinstall: false, reason: "the working tree has uncommitted changes; commit them, then check" };
 
     const changed = git(cwd, ["-c", "core.quotepath=false", "diff", "--raw", "--no-renames", `${base}...HEAD`])
       .split("\n").filter(Boolean)

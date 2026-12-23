@@ -11,10 +11,12 @@
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
+//   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here
+//   node scripts/worktree.mjs reviewed <head-sha>        records that the review covered HEAD and every finding is settled
 //   node scripts/worktree.mjs next                          prints done sprints to close, the first ready ticket, and open issues in no sprint
 //   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed, a pull request, or held by others and not you
 //   node scripts/worktree.mjs finish <issue> [--waive-review "<reason>" --head <sha>]   land the PR, tear down, print the rung block
-//   node scripts/worktree.mjs reinstall [base]           exit 0 only if the range is a verified template re-install
+//   node scripts/worktree.mjs reinstall [base]           exit 0 only if the range is a verified template re-install (recorded as reviewed when it is the whole branch)
 //
 // Worktrees are cut from origin/<base>, live in <repo-parent>/worktrees/, and are
 // never nested. Cleanup refuses to run from inside the tree it removes.
@@ -26,10 +28,11 @@ import { fileURLToPath } from "node:url";
 
 import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
-import { makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
+import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
+import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
@@ -317,8 +320,7 @@ function gateVerdict(pr, sha, waiver) {
   const onBase = (parent) => ["behind", "identical"].includes(gh([`repos/{owner}/{repo}/compare/${prData.base.ref}...${parent}`]).status);
   const run = (args) => execFileSync("git", args, { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "ignore"] }).trim();
   const fetchHead = () => run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]);
-  const isCleanMerge = makeCleanMerge({ run, fetchHead });
-  const baseMerge = (commit, parents) => parents.length > 1 && parents.slice(1).every(onBase) && isCleanMerge(commit, parents);
+  const baseMerge = makeBaseMerge({ onBase, isCleanMerge: makeCleanMerge({ run, fetchHead }) });
   // The head itself is tolerant: a git failure means no waiver. Historical merges are strict (see rangeSince).
   const mergesOnlyBase = (() => {
     try {
@@ -433,7 +435,7 @@ function rungsText(issue) {
   const { base, review } = loadConfig(root);
   const ofIssue = issueBranch(issue);
   const tree = listTrees(root).find((w) => w.branch && ofIssue.test(w.branch));
-  const state = { issue, review, worktree: tree ? path.resolve(tree.path) : null, root, commitsAhead: 0, pr: null, threads: null, reviewed: false, merged: false, tornDown: false };
+  const state = { issue, review, worktree: tree ? path.resolve(tree.path) : null, root, commitsAhead: 0, gates: { verify: false, review: false }, pr: null, threads: null, prReviewed: false, merged: false, tornDown: false };
   if (tree) {
     try {
       state.commitsAhead = Number(git(["rev-list", "--count", `origin/${base}..HEAD`], tree.path));
@@ -452,12 +454,25 @@ function rungsText(issue) {
         state.worktree = worktreeDir(root, pr.head.ref); // where it was, so the block reads as it did
         state.tornDown = !fs.existsSync(state.worktree); // unregistered is not deleted: cleanup can fail between the two
       }
-      state.reviewed = pages(`repos/{owner}/{repo}/pulls/${pr.number}/reviews?per_page=100`).some((r) => r.state !== "PENDING");
+      state.prReviewed = pages(`repos/{owner}/{repo}/pulls/${pr.number}/reviews?per_page=100`).some((r) => r.state !== "PENDING");
       const nodes = reviewThreads(root, pr.number);
       state.threads = { open: nodes.filter((n) => !n.isResolved).length, resolved: nodes.filter((n) => n.isResolved).length };
     }
   } catch (e) {
     console.error(`worktree: could not read all of the PR state (${failure(e)}); what is unread stays unticked or unnoted`);
+  }
+  if (tree) {
+    try {
+      const { head, clean } = snapshot(tree.path);
+      state.dirty = !clean;
+      // `finish` fast-forwards to the PR head before it merges, so commits only the PR has are not cleared by this record.
+      state.behindPr = Boolean(state.headSha) && !state.merged && !holdsCommit(tree.path, state.headSha);
+      // With a PR open, a clean merge of the base (`finish` makes one) keeps the record: it adds no work of
+      // the branch's own, and the PR's verify check runs on the merged head. Before a PR nothing has.
+      state.gates = recordedGates(tree.path, state.pr === null ? [head] : throughBaseMerges(tree.path, head, `origin/${base}`));
+    } catch (e) {
+      console.error(`worktree: could not read which gates are recorded (${failure(e)}); an unread one stays unticked`);
+    }
   }
   return renderRungs(state);
 }
@@ -593,11 +608,39 @@ async function finishCmd(...args) {
   if (code) throw new Exit(code);
 }
 
+/** What is on record for HEAD of the worktree this runs in; make-pr skips a gate that is. */
+function cleared() {
+  const { head, clean } = snapshot(process.cwd());
+  const recorded = recordedGates(process.cwd(), [head]);
+  console.log(`verify: ${recorded.verify ? "recorded" : "missing"}`);
+  console.log(`review: ${recorded.reinstall ? "recorded (verified template re-install)" : recorded.review ? "recorded" : "missing"}`);
+  if (!clean) die("uncommitted changes are not covered by any record; commit them, then check");
+  if (!recorded.verify || !recorded.review) throw new Exit(1);
+}
+
+/** The sha is typed, not read from HEAD, so a review of an older commit cannot clear a newer one. */
+function reviewed(sha) {
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) die("usage: reviewed <full 40-char head sha>", 2);
+  const { head, clean } = snapshot(process.cwd());
+  if (sha !== head) die(`${sha} is not HEAD (${head}); review the commits since, then record HEAD`);
+  if (!clean) die("the tree has uncommitted changes the review did not cover; commit and review them first");
+  recordGate(process.cwd(), "review", sha);
+  console.log(`review: recorded for ${sha}`);
+}
+
 /** Exit 0 only for a proven re-install; 1 means run /code-review, and says why. */
 async function reinstall(base = "origin/main") {
   const v = await checkReinstall({ cwd: process.cwd(), base });
   console.log(`${v.reinstall ? "re-install" : "review"}: ${v.reason}`);
   if (!v.reinstall) throw new Exit(1);
+  // The template reviewed this code, so nothing is left to review: but only if the range was the whole branch.
+  const cwd = process.cwd();
+  const fork = (ref) => git(["merge-base", ref, "HEAD"], cwd);
+  try {
+    if (fork(base) === fork(`origin/${loadConfig(canonicalRoot()).base}`)) recordGate(cwd, "review", git(["rev-parse", "HEAD"], cwd), "reinstall");
+  } catch (e) {
+    console.error(`worktree: could not record the review: ${failure(e)}`);
+  }
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -611,11 +654,13 @@ try {
   else if (cmd === "gate") gate(...rest);
   else if (cmd === "checks") checks(...rest);
   else if (cmd === "rungs") rungs(...rest);
+  else if (cmd === "cleared") cleared();
+  else if (cmd === "reviewed") reviewed(...rest);
   else if (cmd === "next") next();
   else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

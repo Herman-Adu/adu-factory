@@ -3,7 +3,7 @@ import { describe, expect, it } from "../test-kit.mjs";
 import { renderRungs } from "./rungs.mjs";
 
 const WT = "C:\\repo\\worktrees\\feat-84-x";
-const base = { issue: 84, worktree: WT, root: "C:\\repo\\adu-dev", commitsAhead: 0, pr: null, threads: null, reviewed: true, merged: false, tornDown: false };
+const base = { issue: 84, worktree: WT, root: "C:\\repo\\adu-dev", commitsAhead: 0, gates: { verify: true, review: true }, pr: null, threads: null, prReviewed: true, merged: false, tornDown: false };
 const lines = (s) => renderRungs(s).split("\n");
 const next = (s) => /← next: (\S+)/.exec(lines(s)[0])[1];
 
@@ -15,7 +15,7 @@ describe("renderRungs", () => {
     expect(out[3]).toBe(`implement #84 in ${WT}`);
   });
 
-  it("commits ahead tick implement; pre-PR keeps the placeholder", () => {
+  it("commits ahead with verify and review on record tick implement; pre-PR keeps the placeholder", () => {
     const out = lines({ ...base, commitsAhead: 2 });
     expect(out[3]).toBe(`implement #84 in ${WT}  ✔`);
     expect(out[4]).toBe(`make-pr from ${WT}  (#<PR n> = PR number, known after make-pr)`);
@@ -46,7 +46,7 @@ describe("renderRungs", () => {
   });
 
   it("no review yet: resolve stays unticked, waiting, and is the next rung", () => {
-    const s = { ...base, commitsAhead: 1, pr: 90, reviewed: false, threads: { open: 0, resolved: 0 } };
+    const s = { ...base, commitsAhead: 1, pr: 90, prReviewed: false, threads: { open: 0, resolved: 0 } };
     expect(lines(s)[5]).toBe(`resolve-review-suggestions #90 in ${WT}  (awaiting review)`);
     expect(next(s)).toBe("resolve-review-suggestions");
   });
@@ -96,8 +96,47 @@ describe("renderRungs", () => {
   });
 });
 
+describe("renderRungs implement evidence", () => {
+  const VERIFY = "npm run verify";
+  const REVIEW = "/code-review and any review skill CLAUDE.md names, then node scripts/worktree.mjs reviewed <head sha>";
+  const ahead = { ...base, commitsAhead: 1 };
+
+  it.each([
+    { gates: { verify: false, review: false }, name: "neither recorded", note: `(not recorded for the head: ${VERIFY}; ${REVIEW})` },
+    { gates: { verify: true, review: false }, name: "no review", note: `(not recorded for the head: ${REVIEW})` },
+    { gates: { verify: false, review: true }, name: "no verify", note: `(not recorded for the head: ${VERIFY})` },
+  ])("commits with $name: un-ticked, next, and the note says what to run", ({ gates, note }) => {
+    expect(lines({ ...ahead, gates })[3]).toBe(`implement #84 in ${WT}  ${note}`);
+    expect(next({ ...ahead, gates })).toBe("implement");
+  });
+
+  it("uncommitted changes: un-ticked whatever is on record, and the note says so", () => {
+    const s = { ...ahead, dirty: true };
+    expect(lines(s)[3]).toBe(`implement #84 in ${WT}  (uncommitted changes: commit them, then verify and review the new head)`);
+    expect(next(s)).toBe("implement");
+  });
+
+  it("a record without a commit ticks nothing", () => {
+    expect(next(base)).toBe("implement");
+  });
+
+  const stale = { ...ahead, gates: { verify: false, review: false }, pr: 90, threads: { open: 0, resolved: 0 } };
+
+  it("local mode: a PR does not stand in for the record", () => {
+    expect(next({ ...stale, review: "local" })).toBe("implement");
+  });
+
+  it("copilot mode: the PR keeps it ticked, later commits belong to the resolve station and the gate", () => {
+    expect(lines(stale)[3]).toBe(`implement #84 in ${WT}  ✔`);
+  });
+
+  it("a merged PR ticks it whatever is on record", () => {
+    expect(lines({ ...stale, review: "local", merged: true, tornDown: true })[3]).toBe(`implement #84 in ${WT}  ✔`);
+  });
+});
+
 describe("renderRungs in local review mode", () => {
-  const local = { ...base, review: "local", commitsAhead: 1, pr: 90, reviewed: false, threads: { open: 0, resolved: 0 } };
+  const local = { ...base, review: "local", commitsAhead: 1, pr: 90, prReviewed: false, threads: { open: 0, resolved: 0 } };
 
   it("never lists resolve-review-suggestions, and next points at finish-work after make-pr", () => {
     const out = renderRungs(local);

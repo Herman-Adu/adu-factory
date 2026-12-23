@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { recordedGates } from "./record.mjs";
 import { checkReinstall, reinstallVerdict } from "./reinstall.mjs";
 
+const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
 const MANIFEST = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "factory", "src", "chain-manifest.mjs");
 
 describe("reinstallVerdict", () => {
@@ -93,6 +95,43 @@ describe("checkReinstall", () => {
   it("passes a pure re-install", async () => {
     expect((await reinstall()).reinstall).toBe(true);
   });
+  // The CLI has no template argument, so git itself is told to read the GitHub URL from the local template.
+  const cli = (...args) =>
+    spawnSync(process.execPath, [ENGINE, "reinstall", ...args], {
+      cwd: repo,
+      encoding: "utf8",
+      env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${template}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/Herman-Adu/adu-factory.git" },
+    });
+  const reviewRecorded = () => recordedGates(repo, [git(repo, "rev-parse", "HEAD")]).review;
+
+  it("the command records a re-install of the whole branch as reviewed", async () => {
+    put(repo, "worktree.config.json", JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] } }));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "config");
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+    await reinstall();
+    expect(cli().status).toBe(0);
+    expect(reviewRecorded()).toBe(true);
+  });
+
+  it("a re-install on top of other commits does not record them as reviewed", async () => {
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+    put(repo, "worktree.config.json", JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] } }));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "unreviewed");
+    await reinstall();
+    expect(cli("HEAD~1").status).toBe(0);
+    expect(reviewRecorded()).toBe(false);
+  });
+
+  it("a verdict stands when the review cannot be recorded", async () => {
+    await reinstall();
+    const res = cli("main"); // no origin/main and no config: nothing to compare the range with
+    expect(res.status).toBe(0);
+    expect(res.stderr).toMatch(/could not record the review/);
+    expect(reviewRecorded()).toBe(false);
+  });
+
   it("refuses an installed file edited together with its hash", async () => {
     const v = await reinstall({ files: { "scripts/worktree.mjs": "// edited\n", "factory.lock.json": lock({ chain: { "scripts/worktree.mjs": createHash("sha256").update("// edited\n").digest("hex") } }) } });
     expect(v.reinstall).toBe(false);
@@ -145,6 +184,13 @@ describe("checkReinstall", () => {
     const v = await reinstall({ url: path.join(dir, "missing") });
     expect(v.reinstall).toBe(false);
     expect(v.reason).toMatch(/could not check/);
+  });
+  it("refuses an untracked file even where git is configured to hide them", async () => {
+    git(repo, "config", "status.showUntrackedFiles", "no");
+    await reinstall();
+    put(repo, "scratch.txt", "x\n");
+    const v = await checkReinstall({ cwd: repo, base: "main", templateUrl: template });
+    expect(v.reason).toMatch(/uncommitted/);
   });
   it("refuses uncommitted changes", async () => {
     expect((await reinstall()).reinstall).toBe(true);

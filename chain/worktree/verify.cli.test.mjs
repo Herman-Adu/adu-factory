@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { recordedGates } from "./record.mjs";
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "verify.mjs");
 
@@ -63,5 +64,66 @@ describe("chain/verify.mjs", () => {
     const res = run();
     expect(res.status).toBe(2);
     expect(res.stderr).toMatch(/schemaVersion/);
+  });
+});
+
+describe("chain/verify.mjs records only what it proved", () => {
+  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
+  const recorded = () => recordedGates(repo, [git("rev-parse", "HEAD")]).verify;
+  const pending = () => fs.writeFileSync(path.join(repo, "pending.txt"), "");
+
+  it("a pass on a clean tree is recorded for the head", () => {
+    makeRepo(["a"], { a: node("") });
+    expect(run().stdout).toContain(`verify: recorded for ${git("rev-parse", "HEAD")}`);
+    expect(recorded()).toBe(true);
+  });
+
+  it("a failing step records nothing", () => {
+    makeRepo(["a"], { a: node("process.exit(3)") });
+    expect(run().status).toBe(3);
+    expect(recorded()).toBe(false);
+  });
+
+  it("a failing re-run drops the pass an earlier run recorded for the same head", () => {
+    makeRepo(["a"], { a: node("process.exit(require('node:fs').existsSync('.git/fail-now') ? 3 : 0)") });
+    expect(run().status).toBe(0);
+    expect(recorded()).toBe(true);
+    fs.writeFileSync(path.join(repo, ".git", "fail-now"), "");
+    expect(run().status).toBe(3);
+    expect(recorded()).toBe(false);
+  });
+
+  it("refuses to run when the earlier record cannot be dropped", () => {
+    makeRepo(["a"], { a: node("console.log('step ran')") });
+    fs.mkdirSync(path.join(repo, ".git", "chain-gates.json")); // unwritable on every platform, root included
+    const res = run();
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/could not drop the earlier record/);
+    expect(res.stdout).not.toContain("step ran");
+  });
+
+  it("a dirty tree passes but records nothing, and says so", () => {
+    makeRepo(["a"], { a: node("") });
+    pending();
+    const res = run();
+    expect(res.status).toBe(0);
+    expect(res.stdout).toMatch(/not recorded: .*uncommitted changes/);
+    expect(recorded()).toBe(false);
+  });
+
+  it("an untracked file counts even where git is configured to hide them", () => {
+    makeRepo(["a"], { a: node("") });
+    git("config", "status.showUntrackedFiles", "no");
+    pending();
+    expect(run().stdout).toMatch(/not recorded: .*uncommitted changes/);
+    expect(recorded()).toBe(false);
+  });
+
+  it("a commit made while the steps ran was not what was verified", () => {
+    makeRepo(["a"], { a: "git -c user.name=t -c user.email=t@t commit -q --allow-empty -m late" });
+    const res = run();
+    expect(res.status).toBe(0);
+    expect(res.stdout).toMatch(/not recorded: HEAD moved/);
+    expect(recorded()).toBe(false);
   });
 });

@@ -32,10 +32,41 @@ that station had already printed its block.
 | Rung | Ticked when |
 |---|---|
 | `start-work` | a worktree exists for the issue's branch |
-| `implement` | the branch is at least one commit ahead of `origin/<base>` |
+| `implement` | the branch is at least one commit ahead of `origin/<base>`, both `verify` and the review are on record for its head (see below), the worktree has no uncommitted changes, and it holds the PR head. In `copilot` mode an open PR ticks it instead. With commits ahead, an un-ticked rung names what is missing and how to record it |
 | `make-pr` | a PR exists for the branch (`(PR #<pr>)`); before that the placeholder `#<PR n>` stands |
 | `resolve-review-suggestions` | a PR exists, a review has landed on it, and zero review threads are unresolved (`(no threads)` or `(<n> resolved)`). Before any review it reads `(awaiting review)`; open threads name the blocker |
 | `finish-work` | the PR is merged and its worktree is gone |
+
+### The gate record
+
+`implement` is ticked on evidence that the gates cleared the worktree's current
+`HEAD`. The record (`scripts/worktree/record.mjs`) is a file in the worktree's own git
+dir, so it is never committed and goes when the worktree does. Each gate holds one sha,
+so a new commit un-ticks the rung until both gates are recorded again (two exceptions
+once a PR is open, below).
+
+| Gate | Recorded by | Not recorded when |
+|---|---|---|
+| verify | `npm run verify` itself, when every step passes | the tree has uncommitted changes, or `HEAD` moved during the run. Each run first drops the previous record, so a failing re-run un-ticks the rung |
+| review | `node scripts/worktree.mjs reviewed <head sha>`, run in the worktree by the agent once `/code-review`, and any repo-specific review skill `CLAUDE.md` names, has covered that commit and every finding is settled | the sha is not `HEAD`, or the tree has uncommitted changes |
+
+A fix commit made after a review is itself unreviewed: review it (the range since the
+reviewed commit is enough), then record the new head. The review half is the agent's word,
+since a review skill leaves nothing a script can check: never record a review that did
+not run. The one exemption is a verified template re-install:
+`node scripts/worktree.mjs reinstall` records it itself, when the range it checked is the
+whole branch.
+
+`node scripts/worktree.mjs cleared`, run in the worktree, prints what is on record for
+`HEAD` and exits `0` only when both are and the tree is clean. It says when the review half
+is the re-install exemption, which `make-pr` reports in the PR.
+
+In `copilot` mode an open PR keeps `implement` ticked: later commits belong to the
+resolve station, GitHub's `verify` check and the Copilot gate. In `local` mode no later review
+comes, so the rung un-ticks again until the new head is recorded, also when someone else
+pushed that head and the worktree lacks it. The exception, with a PR open, is a
+clean merge of the base, which `finish` makes itself: it adds no work of the branch's own
+and the PR's `verify` check runs on it.
 
 With `"review": "local"` in `worktree.config.json` there is no `resolve-review-suggestions` rung at all, so `← next:` goes from `make-pr` to `finish-work` (`docs/agents/copilot-review.md`).
 
