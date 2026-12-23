@@ -37,6 +37,7 @@ function read(dir: string): Map<string, string | null> {
 export function guardRecords(dir: string): () => string[] {
   const before = read(dir);
   return () => {
+    fs.mkdirSync(dir, { recursive: true }); // the whole folder may be gone: its records are put back all the same
     // A file or a link in a round folder's place goes first: through a link, the records below would be another folder's.
     const posing = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => /^round-\d+$/i.test(e.name) && !e.isDirectory()).map((e) => e.name);
     for (const f of posing) setAside(dir, f);

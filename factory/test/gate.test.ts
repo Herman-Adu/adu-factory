@@ -85,6 +85,17 @@ describe("runGate", () => {
     assert.equal(fs.readFileSync(path.join(o.jobDir, "feedback-1.md"), "utf8"), "a person's words");
   });
 
+  it("puts the records back when a check deletes the whole job folder", () => {
+    const work = fixture("src/a.ts");
+    const o = opts(work, "node wipe.mjs");
+    fs.writeFileSync(path.join(o.jobDir, "feedback-1.md"), "a person's words");
+    fs.writeFileSync(path.join(work, "wipe.mjs"), `import fs from "node:fs"; fs.rmSync(${JSON.stringify(o.jobDir)}, { recursive: true });`);
+    const r = runGate(o);
+    assert.equal(r.passed, false);
+    assert.match(r.results.at(-1)?.tail ?? "", /feedback-1\.md/);
+    assert.equal(fs.readFileSync(path.join(o.jobDir, "feedback-1.md"), "utf8"), "a person's words");
+  });
+
   it("fails a broken check and keeps the output tail", () => {
     const r = runGate(opts(fixture("src/a.ts"), `node -e "console.error('boom'); process.exit(3)"`));
     assert.equal(r.passed, false);

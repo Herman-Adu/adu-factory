@@ -1,4 +1,4 @@
-// bin/install and bin/agent run for real, from a committed copy of this checkout into an empty repo. No network:
+// bin/install, bin/agent and bin/gate run for real, from a committed copy of this checkout into an empty repo. No network:
 // the target has no origin, and `gh` is pointed at a closed port, so the doctor's one call to GitHub is a warn.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -11,15 +11,21 @@ const here = path.resolve(import.meta.dirname, "../..");
 /** The variable as this process spells it: `Path` on Windows, and a second spelling would be ignored. */
 const PATH = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
 const FILE = "factory/addenda/approver.addendum.md";
-const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+// No git config but this: a machine's hooks, signing or excludes must not reach the test's repos, nor the install's own git.
+const GIT_ENV = {
+  GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", // git maps it on Windows too; os.devNull it cannot open
+  GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
+};
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...GIT_ENV }, stdio: ["ignore", "pipe", "pipe"] });
 
-describe("project addenda through a real install", () => {
+describe("an installed repo", () => {
   let tmp = "";
   let template = "";
   let target = "";
   let first = "";
   const node = (cwd: string, ...args: string[]) => {
-    const p = spawnSync(process.execPath, args, { cwd, encoding: "utf8", env: { ...process.env, [PATH]: `${path.join(tmp, "bin")}${path.delimiter}${process.env[PATH]}`, HTTPS_PROXY: "http://127.0.0.1:9", GH_TOKEN: "none" } });
+    const p = spawnSync(process.execPath, args, { cwd, encoding: "utf8", env: { ...process.env, ...GIT_ENV, [PATH]: `${path.join(tmp, "bin")}${path.delimiter}${process.env[PATH]}`, HTTPS_PROXY: "http://127.0.0.1:9", GH_TOKEN: "none" } });
     return { code: p.status, out: `${p.stdout}${p.stderr}` };
   };
   const install = () => node(target, path.join(template, "factory/bin/install.ts"), target);
@@ -76,6 +82,19 @@ describe("project addenda through a real install", () => {
     assert.equal(node(wt, "factory/bin/agent.ts", "pin").code, 0);
     assert.equal(check().code, 0);
     assert.equal(node(target, "factory/bin/agent.ts", "check").code, 0, "the main checkout is untouched");
+  });
+
+  it("bin/gate refuses while another gate of the same job runs, and leaves that one's lock alone", () => {
+    assert.equal(node(target, "factory/bin/job.ts", "init", "7", "docs").code, 0);
+    const held = at("factory/jobs/issue-7/gate.lock");
+    fs.writeFileSync(held, JSON.stringify({ pid: process.pid }));
+    const r = node(target, "factory/bin/gate.ts", "7", target);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /another run holds .*gate\.lock/);
+    assert.ok(fs.existsSync(held));
+    fs.rmSync(held);
+    node(target, "factory/bin/gate.ts", "7", target);
+    assert.ok(!fs.existsSync(held), "a gate that ends, however it ends, releases its own lock");
   });
 
   it("refuses an addendum for an agent that does not exist, before it changes anything", () => {

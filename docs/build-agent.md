@@ -37,7 +37,8 @@ against what git and GitHub say before a job moves.
   report or a review, records nothing: the records are put back and what it wrote is kept as
   `tampered-<n>-<name>`. The records are listed in `src/guard.ts`. `job.json` is not one of them, and neither
   are the builder's own reports (`build.md`, `build.prev-<k>.md`). The gate runs the branch's own tests, so it
-  keeps the same guard, before review and before a merge: a check that touches a record fails it as `job records`.
+  keeps the same guard, before review and before a merge: a check that touches a record fails it as `job records`. One gate runs per job at a time
+  (`gate.lock`).
 - `job advance <n> gate --worktree <path>` applies the same rule from the command line; without
   `--worktree` it is refused, because the spine looks at the world itself.
 
