@@ -32,7 +32,7 @@ import { makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { parseConfig } from "./worktree/config.mjs";
-import { beneathBaseMerges, recordedGates, recordGate, snapshot } from "./worktree/record.mjs";
+import { recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
@@ -468,7 +468,7 @@ function rungsText(issue) {
       state.dirty = !clean;
       // With a PR open, a clean merge of the base (`finish` makes one) keeps the record: it adds no work of
       // the branch's own, and the PR's verify check runs on the merged head. Before a PR nothing has.
-      state.gates = recordedGates(tree.path, state.pr === null ? head : beneathBaseMerges(tree.path, head, `origin/${base}`));
+      state.gates = recordedGates(tree.path, state.pr === null ? [head] : throughBaseMerges(tree.path, head, `origin/${base}`));
     } catch (e) {
       console.error(`worktree: could not read which gates are recorded (${failure(e)}); an unread one stays unticked`);
     }
@@ -610,7 +610,7 @@ async function finishCmd(...args) {
 /** What is on record for HEAD of the worktree this runs in; make-pr skips a gate that is. */
 function cleared() {
   const { head, clean } = snapshot(process.cwd());
-  const recorded = recordedGates(process.cwd(), head);
+  const recorded = recordedGates(process.cwd(), [head]);
   for (const [gate, ok] of Object.entries(recorded)) console.log(`${gate}: ${ok ? "recorded" : "missing"}`);
   if (!clean) die("uncommitted changes are not covered by any record; commit them, then check");
   if (!recorded.verify || !recorded.review) throw new Exit(1);

@@ -27,7 +27,7 @@ decided under "Check the gate on the new head".
 `"review": "local"`, no Copilot review is coming and the rung block has no rung
 for this station. Say so and stop, unless a human left an unresolved thread on
 the PR: then resolve that one as below. A fix pushed there voids the gate record, so
-finish with `npm run verify`, `/code-review` on the fix and
+finish with `npm run verify`, `/code-review` and any review skill `CLAUDE.md` names on the fix, then
 `node scripts/worktree.mjs reviewed <head sha>` (`docs/agents/rungs.md`).
 
 **Be automated.** Ask only when no single PR can be identified, the

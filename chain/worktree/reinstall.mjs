@@ -12,6 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { failure } from "./lib.mjs";
+import { snapshot } from "./record.mjs";
 
 export const TEMPLATE_REPO = "Herman-Adu/adu-factory";
 const LOCK = "factory.lock.json";
@@ -109,7 +110,7 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
     if (!/^[0-9a-f]{40}$/.test(lock.sha ?? "")) return { reinstall: false, reason: `${LOCK} has no full pinned SHA` };
 
     // The verdict is for HEAD alone: pending edits would reach the PR unchecked.
-    if (git(cwd, ["status", "--porcelain"]).trim()) return { reinstall: false, reason: "the working tree has uncommitted changes; commit them, then check" };
+    if (!snapshot(cwd).clean) return { reinstall: false, reason: "the working tree has uncommitted changes; commit them, then check" };
 
     const changed = git(cwd, ["-c", "core.quotepath=false", "diff", "--raw", "--no-renames", `${base}...HEAD`])
       .split("\n").filter(Boolean)

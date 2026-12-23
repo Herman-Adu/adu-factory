@@ -69,7 +69,7 @@ describe("chain/verify.mjs", () => {
 
 describe("chain/verify.mjs records only what it proved", () => {
   const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
-  const recorded = () => recordedGates(repo, git("rev-parse", "HEAD")).verify;
+  const recorded = () => recordedGates(repo, [git("rev-parse", "HEAD")]).verify;
   const pending = () => fs.writeFileSync(path.join(repo, "pending.txt"), "");
 
   it("a pass on a clean tree is recorded for the head", () => {

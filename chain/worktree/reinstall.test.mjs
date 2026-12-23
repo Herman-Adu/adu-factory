@@ -102,7 +102,7 @@ describe("checkReinstall", () => {
       encoding: "utf8",
       env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${template}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/Herman-Adu/adu-factory.git" },
     });
-  const reviewRecorded = () => recordedGates(repo, git(repo, "rev-parse", "HEAD")).review;
+  const reviewRecorded = () => recordedGates(repo, [git(repo, "rev-parse", "HEAD")]).review;
 
   it("the command records a re-install of the whole branch as reviewed", async () => {
     put(repo, "worktree.config.json", JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] } }));

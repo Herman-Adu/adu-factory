@@ -85,16 +85,31 @@ describe("the implement rung follows the record for the head", () => {
   });
 
   describe("a merge of the base into a recorded branch", () => {
-    const mergeBase = () => {
-      commit("a.txt");
+    const record = () => {
       recordGate(wt, "verify", head());
       recordGate(wt, "review", head());
-      fs.writeFileSync(path.join(repo, "main.txt"), "");
+    };
+    const baseMoves = (file) => {
+      fs.writeFileSync(path.join(repo, file), "");
       git(repo, "add", "-A");
       git(repo, "commit", "-q", "-m", "main moves");
       git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
       git(wt, "merge", "-q", "--no-ff", "-m", "Merge main", "main");
     };
+    const mergeBase = () => {
+      commit("a.txt");
+      record();
+      baseMoves("main.txt");
+    };
+
+    it("counts a record made on the merge itself, and on one under a later merge", () => {
+      mergeBase();
+      record();
+      openPr();
+      expect(implementLine()).toMatch(/ {2}✔$/);
+      baseMoves("main-again.txt");
+      expect(implementLine()).toMatch(/ {2}✔$/);
+    });
 
     it("keeps the tick with a PR open: finish makes that merge itself, and GitHub verifies it", () => {
       mergeBase();

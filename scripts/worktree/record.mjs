@@ -1,5 +1,6 @@
-// Which gates cleared which commit: the evidence behind the `implement` tick. A gate counts only
-// while its sha is HEAD, so any later commit invalidates it with nothing to clean up.
+// Which gates cleared which commit: the evidence behind the `implement` tick. Each holds one
+// sha, so a later commit invalidates it with nothing to clean up; the caller says which commits
+// count (HEAD, and with a PR open those under a clean merge of the base).
 //
 // The record lives in the worktree's own git dir: never in the tree, so it cannot be committed or
 // dirty it, and `git worktree remove` takes it away. The verify half is written by the runner that
@@ -40,25 +41,27 @@ export function recordGate(cwd, gate, sha) {
 }
 
 /**
- * `head`, or the commit under it once clean merges of the base are peeled off: the last one that
- * holds the branch's own work. `finish` makes such a merge when the branch is behind.
+ * The commits whose record still speaks for `head`: itself, then each one under a clean merge of the
+ * base, down to the last that holds the branch's own work. `finish` makes such a merge when the branch is behind.
  * @param {string} cwd
  * @param {string} head
  * @param {string} baseRef  e.g. origin/main
+ * @returns {string[]}
  */
-export function beneathBaseMerges(cwd, head, baseRef) {
+export function throughBaseMerges(cwd, head, baseRef) {
   const run = (args) => git(cwd, args);
   const isCleanMerge = makeCleanMerge({ run, fetchHead: () => {} });
   const onBase = (sha) => run(["merge-base", sha, baseRef]) === sha;
-  for (let commit = head; ; ) {
-    const [, ...parents] = run(["rev-list", "--parents", "-n", "1", commit]).split(" ");
-    if (parents.length !== 2 || !onBase(parents[1]) || !isCleanMerge(commit, parents)) return commit;
-    commit = parents[0];
+  const commits = [head];
+  for (;;) {
+    const [commit, ...parents] = run(["rev-list", "--parents", "-n", "1", commits.at(-1)]).split(" ");
+    if (parents.length !== 2 || !onBase(parents[1]) || !isCleanMerge(commit, parents)) return commits;
+    commits.push(parents[0]);
   }
 }
 
-/** Which gates are on record for `head`. */
-export function recordedGates(cwd, head) {
+/** Which gates are on record for any of `commits`. */
+export function recordedGates(cwd, commits) {
   const { verify, review } = read(cwd);
-  return { verify: verify?.sha === head, review: review?.sha === head };
+  return { verify: commits.includes(verify?.sha), review: commits.includes(review?.sha) };
 }

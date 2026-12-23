@@ -8,7 +8,7 @@
  * @property {string|null} worktree    Absolute path of the issue's worktree (where it was, once torn down), null if none.
  * @property {string} root             Canonical repo root.
  * @property {number} commitsAhead     Commits on the branch ahead of origin/<base>.
- * @property {{ verify: boolean, review: boolean }} gates  Which gates are on record for the worktree's HEAD (record.mjs).
+ * @property {{ verify: boolean, review: boolean }} gates  Which gates are on record for the branch as it stands (record.mjs).
  * @property {boolean} [dirty]      The worktree has uncommitted changes, which no record covers.
  * @property {number|null} pr          PR number for the branch, null before make-pr.
  * @property {{ open: number, resolved: number }|null} threads  Review threads, null when no PR.

@@ -42,7 +42,8 @@ that station had already printed its block.
 `implement` is ticked on evidence that the gates cleared the worktree's current
 `HEAD`. The record (`scripts/worktree/record.mjs`) is a file in the worktree's own git
 dir, so it is never committed and goes when the worktree does. Each gate holds one sha,
-so any new commit un-ticks the rung until both gates are recorded again.
+so a new commit un-ticks the rung until both gates are recorded again (two exceptions
+once a PR is open, below).
 
 | Gate | Recorded by | Not recorded when |
 |---|---|---|
