@@ -16,7 +16,8 @@ const RECORD = new RegExp(`^(${[
   "round-\\d+/((review|earlier)-[^/]*\\.md|gate\\.md|decision\\.md|diff\\.patch)",
 ].join("|")})$`, "i");
 
-/** Records an agent is pointed at because they are there: a new one is a forgery. The rest are named in `job.json` or overwritten. */
+/** Records an agent is pointed at because they are there: a new one is a forgery. The rest are named in `job.json` or
+ * overwritten, so a new one matters only when it is not a file: the spine could not write over it. */
 const FOUND_BY_NAME = /^(feedback-\d+\.md|round-\d+-gate\.md|round-\d+\/review-[^/]*\.md)$/i;
 
 /** Each record's text, or null for something that is not a file, which is never the spine's. */
@@ -43,7 +44,7 @@ export function guardRecords(dir: string): () => string[] {
     const touched = [
       ...posing,
       ...[...before.keys()].filter((f) => after.get(f) !== before.get(f)),
-      ...[...after.keys()].filter((f) => !before.has(f) && FOUND_BY_NAME.test(f)),
+      ...[...after.keys()].filter((f) => !before.has(f) && (FOUND_BY_NAME.test(f) || after.get(f) === null)),
     ];
     // All aside first: on Windows two spellings can be one file, and a restored record must not be moved again.
     for (const f of touched) setAside(dir, f);

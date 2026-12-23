@@ -521,6 +521,21 @@ describe("runBuild", () => {
     for (const n of records) assert.equal(fs.readFileSync(file(n), "utf8"), "real", n);
     assert.ok(fs.readdirSync(jobDir).includes("feedback-1.md"), "under its own name");
   });
+  it("refuses a folder or a link where the spine will write a record, since that write would fail", () => {
+    for (const make of [(f: string) => fs.mkdirSync(f), (f: string) => fs.symlinkSync(`${f}-nowhere`, f, "junction")]) {
+      const { root, jobDir } = setup();
+      const s = stub(jobDir, REPORT);
+      const run = s.deps.runClaude;
+      s.deps.runClaude = (...a) => {
+        fs.mkdirSync(path.join(jobDir, "round-1"));
+        make(path.join(jobDir, "round-1/decision.md"));
+        return run(...a);
+      };
+      const r = runBuild(root, 7, config, checks, s.deps, now);
+      assert.ok(!r.ok && r.reason.includes("round-1/decision.md"), JSON.stringify(r));
+      assert.equal(fs.lstatSync(path.join(jobDir, "round-1/decision.md"), { throwIfNoEntry: false }), undefined);
+    }
+  });
   it("puts every record back when a round folder became a link to another folder", () => {
     for (const target of ["round-2", "old"]) {
       const { root, jobDir } = setup();
