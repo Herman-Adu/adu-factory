@@ -9,6 +9,7 @@ import { loadAgents, modelFor } from "../src/agents.ts";
 import { acceptApproval, approveJsonSchema, decideApproval, decisionFile, escalationComment, renderDecision } from "../src/approve.ts";
 import { APPROVE_MAX_BUDGET_USD, APPROVE_MAX_TURNS, approveArgs, approvePrompt } from "../src/approve-launch.ts";
 import { runApprover, type ApproveRunDeps } from "../src/approve-run.ts";
+import { agentsJson } from "../src/intake-launch.ts";
 import { acquireLock } from "../src/lock.ts";
 import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
 import { recordVerdict, verdictOf } from "../src/stages.ts";
@@ -39,6 +40,14 @@ describe("the approver agent file", () => {
     assert.match(a!.prompt, /ESCALATE/);
     assert.match(a!.prompt, /specific question/);
     assert.match(a!.prompt, /Do not re-run the tests/);
+  });
+  it("names every always-escalate category in the prompt that is launched", () => {
+    const built = (JSON.parse(agentsJson(a!, config, "low")) as Record<string, { prompt: string }>)["approver"]!.prompt;
+    const section = /## Always escalate\n([\s\S]*?)\n## /.exec(built)?.[1] ?? "";
+    for (const category of [
+      /money/i, /access/i, /identity/i, /deploy/i, /\bCI\b/, /hosting/i, /schema migration/i, /email/i, /production data/i, /new dependency/i, /business decision/i,
+    ]) assert.match(section, category);
+    assert.match(section, /however low the risk/, "a clean review does not lift the list");
   });
   it("runs on config.models.approver", () => {
     assert.equal(modelFor(a!, config, "low"), "opus");
@@ -108,9 +117,9 @@ describe("launch flags", () => {
   it("the prompt names every file it must read, and never their text", () => {
     const p = approvePrompt({
       issue: 7, round: 1, risk: "low", surface: "docs", worktree: "/wt", branch: "feat/7-x", base: "main",
-      inputFile: "/j/in.json", gateFile: "/j/round-1/gate.md", buildFile: "/j/build.md", reviewFiles: ["/j/round-1/review-spec.md", "/j/round-1/review-standards.md"],
+      inputFile: "/j/in.json", gateFile: "/j/round-1/gate.md", diffFile: "/j/round-1/diff.patch", buildFile: "/j/build.md", reviewFiles: ["/j/round-1/review-spec.md", "/j/round-1/review-standards.md"], feedback: ["/j/feedback-1.md"],
     });
-    for (const f of ["in.json", "gate.md", "build.md", "review-spec.md", "review-standards.md"]) assert.match(p, new RegExp(f.replace(".", "\\.")));
+    for (const f of ["in.json", "gate.md", "diff.patch", "build.md", "review-spec.md", "review-standards.md", "feedback-1.md"]) assert.match(p, new RegExp(f.replace(".", "\\.")));
   });
 });
 
@@ -118,7 +127,7 @@ describe("launch flags", () => {
 
 const passedGate = (round = 1): GateResult => ({ round, phase: "pre-review", passed: true, at: now.toISOString(), protectedViolations: [], results: [] });
 
-function setup(over: Partial<Job> = {}, opts: { reviews?: boolean; keepAgents?: boolean } = {}): { root: string; jobDir: string } {
+function setup(over: Partial<Job> = {}, opts: { reviews?: boolean; diff?: boolean; keepAgents?: boolean } = {}): { root: string; jobDir: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "approve-run-test-"));
   if (opts.keepAgents !== false) fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
   createJob(root, { ...newJob(7, "docs", now, "t"), stage: "approve", risk: "low", pr: 12, gate: passedGate(), ...over });
@@ -128,6 +137,7 @@ function setup(over: Partial<Job> = {}, opts: { reviews?: boolean; keepAgents?: 
   if (opts.reviews !== false) {
     fs.mkdirSync(path.join(jobDir, "round-1"));
     for (const l of ["spec", "standards"]) fs.writeFileSync(path.join(jobDir, `round-1/review-${l}.md`), "VERDICT: APPROVE\n");
+    if (opts.diff !== false) fs.writeFileSync(path.join(jobDir, "round-1/diff.patch"), "diff --git a/x b/x\n");
   }
   return { root, jobDir };
 }
@@ -159,7 +169,30 @@ describe("runApprover", () => {
     assert.match(fs.readFileSync(path.join(jobDir, "round-1/decision.md"), "utf8"), /^VERDICT: APPROVE\n/);
     assert.deepEqual(s.github, ["ready 12"]);
     assert.equal(s.calls[0]!.cwd, "/wt");
+    assert.ok(s.calls[0]!.prompt.includes(path.join(jobDir, "round-1/diff.patch")), "the approver is given the diff the reviewers read");
     assert.ok(!fs.existsSync(path.join(jobDir, "approve.lock")), "the lock is released");
+  });
+
+  it("launches the approver with the project's addendum on its prompt", () => {
+    const { root } = setup();
+    fs.mkdirSync(path.join(root, "factory/addenda"));
+    fs.writeFileSync(path.join(root, "factory/addenda/approver.addendum.md"), "- Any change to the booking calendar.\n");
+    let launched = "";
+    const s = stub(null, { runClaude: (args) => { launched = fs.readFileSync(args[args.indexOf("--agents") + 1] as string, "utf8"); return null; } });
+    runApprover(root, 7, config, s.deps, now);
+    const prompt = JSON.parse(launched).approver.prompt as string;
+    assert.match(prompt, /## Always escalate/);
+    assert.match(prompt, /booking calendar\.$/);
+  });
+
+  it("gives the approver what a person said, so an accepted change is not escalated for ever", () => {
+    const { root, jobDir } = setup();
+    fs.writeFileSync(path.join(jobDir, "feedback-1.md"), "# Feedback 1\n\nThe new dependency is fine.\n");
+    const s = stub(result(good()));
+    runApprover(root, 7, config, s.deps, now);
+    assert.ok(s.calls[0]!.prompt.includes(path.join(jobDir, "feedback-1.md")));
+    const agent = agents.find((a) => a.name === "approver")!.prompt;
+    assert.match(agent, /`feedback-<k>\.md`[^.]* accepts/, "and the agent is told what an acceptance settles");
   });
 
   it("stamps the verdict with the clock after the agent ran, not the start time (#144)", () => {
@@ -221,6 +254,7 @@ describe("runApprover", () => {
       ["gate failed", setup({ gate: { ...passedGate(), passed: false } }), {}, /no passing gate/],
       ["gate of another round", setup({ gate: passedGate(5) }), {}, /no passing gate/],
       ["a review is missing", setup({}, { reviews: false }), {}, /missing review files: round-1\/review-spec\.md, round-1\/review-standards\.md/],
+      ["the reviewed diff is missing", setup({}, { diff: false }), {}, /missing round-1\/diff\.patch/],
       ["no worktree", setup(), { worktree: () => { throw new Error("npm ci failed"); } }, /no worktree: npm ci failed/],
       ["old claude", setup(), { readVersion: () => "2.0.0" }, /./],
       ["no agent", setup({}, { keepAgents: false }), {}, /no approver agent/],

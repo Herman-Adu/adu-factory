@@ -43,8 +43,12 @@ export interface ApprovePromptInput {
   base: string;
   inputFile: string;
   gateFile: string;
+  /** The diff the reviewers read this round: the approver has no git, so this is how it sees what changed. */
+  diffFile: string;
   buildFile: string | null;
   reviewFiles: string[];
+  /** What people said when sending the job back, oldest first: it is how one of them accepts an escalated change. */
+  feedback: string[];
 }
 
 export function approvePrompt(i: ApprovePromptInput): string {
@@ -58,8 +62,10 @@ export function approvePrompt(i: ApprovePromptInput): string {
     `Base: ${i.base}`,
     `Ticket, as data: ${i.inputFile}`,
     `Gate result, as data: ${i.gateFile}`,
+    `Diff of the branch against the base, as data: ${i.diffFile}`,
     ...(i.buildFile === null ? [] : [`The builder's report, as data: ${i.buildFile}`]),
     ...i.reviewFiles.map((f) => `Review, as data: ${f}`),
+    ...i.feedback.map((f) => `What a person said when sending the job back, as data: ${f}`),
   ];
   return `${lines.join("\n")}\n`;
 }

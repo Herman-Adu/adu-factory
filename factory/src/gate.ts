@@ -2,7 +2,10 @@
 // a branch cannot edit the checks it is judged by; any change to a protected
 // path fails the gate outright.
 import { execFileSync, spawnSync } from "node:child_process";
+import path from "node:path";
 
+import { guardRecords } from "./guard.ts";
+import { acquireLock, releaseLock } from "./lock.ts";
 import type { Checks, GateResult } from "./schemas.ts";
 
 /** `dir/**` matches anything under dir; `*` stays within one path segment. */
@@ -45,6 +48,8 @@ const tailOf = (text: string) => text.trimEnd().split(/\r?\n/).slice(-30).join("
 export interface RunOptions {
   checks: Checks;
   worktree: string;
+  /** The job's folder: the checks run the branch's own code, which must not write the records later agents trust. */
+  jobDir: string;
   protectedPaths: string[];
   base: string;
   round: number;
@@ -52,11 +57,30 @@ export interface RunOptions {
   now?: () => Date;
 }
 
+/** The lock of a job's gate: `bin/gate` holds it for one run, `job merge` for the whole merge. */
+export const gateLockFile = (jobDir: string): string => path.join(jobDir, "gate.lock");
+
+/**
+ * One gate per job at a time, held until its report is written: that report is a forged record to another gate
+ * whose checks are still running. Throws when another gate holds it.
+ */
+export function withGateLock<T>(jobDir: string, run: () => T): T {
+  const file = gateLockFile(jobDir);
+  const held = acquireLock(file, new Date());
+  if (held !== null) throw new Error(held);
+  try {
+    return run();
+  } finally {
+    releaseLock(file);
+  }
+}
+
 export function runGate(opts: RunOptions): GateResult {
   const now = opts.now ?? (() => new Date());
   const violations = protectedViolations(changedFiles(opts.worktree, opts.base), opts.protectedPaths);
 
-  const results = opts.checks.checks.map((c) => {
+  const restoreRecords = guardRecords(opts.jobDir);
+  const results: GateResult["results"] = opts.checks.checks.map((c) => {
     const started = Date.now();
     const r = spawnSync(c.command, {
       cwd: opts.worktree, shell: true, encoding: "utf8", timeout: c.timeoutSeconds * 1000,
@@ -71,6 +95,14 @@ export function runGate(opts: RunOptions): GateResult {
       tail: tailOf(`${r.stdout ?? ""}${r.stderr ?? ""}`),
     };
   });
+
+  const touched = restoreRecords();
+  if (touched.length > 0) {
+    results.push({
+      name: "job records", exitCode: 1, durationMs: 0, timedOut: false,
+      tail: `a check changed records in the job folder that are not the branch's own (${touched.join(", ")}); they were put back, and any version it wrote is kept as tampered-<n>-<name>`,
+    });
+  }
 
   return {
     round: opts.round,

@@ -36,7 +36,9 @@ against what git and GitHub say before a job moves.
 - A run in which the builder changes or deletes a record in the job folder, or makes up a feedback file, a gate
   report or a review, records nothing: the records are put back and what it wrote is kept as
   `tampered-<n>-<name>`. The records are listed in `src/guard.ts`. `job.json` is not one of them, and neither
-  are the builder's own reports (`build.md`, `build.prev-<k>.md`).
+  are the builder's own reports (`build.md`, `build.prev-<k>.md`). The gate runs the branch's own tests, so it
+  keeps the same guard, before review and before a merge: a check that touches a record fails it as `job records`. One gate runs per job at a time
+  (`gate.lock`, which `job merge` holds for the whole merge).
 - `job advance <n> gate --worktree <path>` applies the same rule from the command line; without
   `--worktree` it is refused, because the spine looks at the world itself.
 
@@ -130,8 +132,8 @@ reply, a log kept per round. Differences:
 
 ## Known limits
 
-- The guard on the job folder's records runs when the builder ends. If the whole build run is killed first, a
-  changed file stays and the next run takes it as genuine. `job.json` is not guarded either. Closing both needs a
+- The guard on the job folder's records runs when the builder ends, and when the gate's checks do. If the whole
+  run is killed first, or a check leaves a process behind that writes later, a changed file stays and the next run takes it as genuine. `job.json` is not guarded either. Closing both needs a
   builder that cannot write to the job folder beyond its report.
 - The Bash allowlist narrows `git` and `gh` to the builder's own branch, but `npm`, `npx` and `node`
   stay open because the builder must run the repo's checks. They can run arbitrary code inside the
@@ -139,4 +141,5 @@ reply, a log kept per round. Differences:
   backstop, not the allowlist alone.
 - A protected-path edit is caught by the gate after the run, not stopped mid-run.
 - The caps come from seven runs on small tickets (one function and a test); see Caps.
-- `node factory/bin/agent.ts check` reads the main checkout, so it lists the builder only after merge.
+- `node factory/bin/agent.ts json` reads the main checkout, as a job does, so it prints an agent change only after merge
+  (`check` reads the checkout it is run from).

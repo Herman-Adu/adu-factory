@@ -61,7 +61,7 @@ import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
 import { loadAgents } from "../src/agents.ts";
 import { IllegalMove, recordVerdict, reopen, transition, type Facts } from "../src/stages.ts";
-import { JobExists, createJob, jobExists, jobId, listJobs, loadChecks, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
+import { JobExists, createJob, jobDir, jobExists, jobId, listJobs, loadChecks, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 import { stubVerdict } from "../src/stubs.ts";
 
 class Usage extends Error {}
@@ -321,7 +321,7 @@ async function main(argv: string[]): Promise<number> {
         worktree: (issue) => makeWorktree(root, issue),
         sync: syncBranch,
         // The checks come from the main checkout, never from the branch they judge.
-        gate: (wt, round) => runGate({ checks, worktree: wt, protectedPaths: config.protectedPaths, base: loadWorktreeConfig(root).base, round, phase: "pre-merge" }),
+        gate: (wt, round) => runGate({ checks, worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: loadWorktreeConfig(root).base, round, phase: "pre-merge" }),
         push: pushBranch,
         prMergedAt: (pr) => gh.prMergedAt(repo, pr, root),
         clock: () => new Date(),

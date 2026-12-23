@@ -58,7 +58,10 @@ export interface Agent {
   prompt: string;
 }
 
-const lf = (text: string) => text.replace(/\r\n/g, "\n");
+export const lf = (text: string): string => text.replace(/\r\n/g, "\n");
+
+/** sha256 of a text file as the lock records it: line endings normalised, so Windows and CI agree. */
+export const hashText = (text: string): string => crypto.createHash("sha256").update(lf(text)).digest("hex");
 
 export function parseAgent(file: string, source: string): Agent {
   const fail = (why: string): never => {
@@ -159,22 +162,24 @@ export function hashAgentsDir(dir: string): Record<string, string> {
   for (const f of fs.readdirSync(dir).sort()) {
     const full = path.join(dir, f);
     if (!fs.statSync(full).isFile()) continue;
-    out[f] = crypto.createHash("sha256").update(lf(fs.readFileSync(full, "utf8"))).digest("hex");
+    out[f] = hashText(fs.readFileSync(full, "utf8"));
   }
   return out;
 }
 
-/** What differs between the files on disk and the hashes the lock recorded. */
-export function agentDrift(dir: string, locked: Record<string, string>): string[] {
-  const now = hashAgentsDir(dir);
+/** What differs between the hashes of the files on disk and those the lock recorded. `changed` says what an edited file means. */
+export function hashDrift(now: Record<string, string>, locked: Record<string, string>, changed: string): string[] {
   const out: string[] = [];
   for (const [f, h] of Object.entries(locked)) {
-    if (!(f in now)) out.push(`${f}: recorded in the lock but missing on disk`);
-    else if (now[f] !== h) out.push(`${f}: changed since install (edit it upstream in the template, then re-install)`);
+    if (!Object.hasOwn(now, f)) out.push(`${f}: recorded in the lock but missing on disk`);
+    else if (now[f] !== h) out.push(`${f}: ${changed}`);
   }
-  for (const f of Object.keys(now)) if (!(f in locked)) out.push(`${f}: on disk but not in the lock`);
+  for (const f of Object.keys(now)) if (!Object.hasOwn(locked, f)) out.push(`${f}: on disk but not in the lock`);
   return out;
 }
+
+export const agentDrift = (dir: string, locked: Record<string, string>): string[] =>
+  hashDrift(hashAgentsDir(dir), locked, "changed since install (edit it upstream in the template, then re-install)");
 
 /**
  * Copies the template's agents into a project. The target directory is removed

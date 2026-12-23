@@ -8,18 +8,19 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  checkChainEdited, checkCiContract, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkRequiredChecks,
+  checkAddenda, checkChainEdited, checkCiContract, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkRequiredChecks,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
 import { ensureGitignore, ensureLabels, setupTarget } from "../src/setup.ts";
-import { diagnose } from "../src/doctor-run.ts";
+import { diagnose, realProbe } from "../src/doctor-run.ts";
 
 const sha = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 const fixture = (n: string) => fs.readFileSync(path.join(import.meta.dirname, "fixtures", n), "utf8");
 const currentCi = fs.readFileSync(path.join(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8");
 
 function probe(files: Record<string, string>, gh: (p: string) => unknown = () => { throw new Error("no network in this test"); }, ignored = true): Probe {
-  return { repo: "o/r", read: (rel) => files[rel] ?? null, gh, ignored: () => ignored };
+  const list = (dir: string) => Object.keys(files).filter((f) => path.posix.dirname(f) === dir).map((f) => path.posix.basename(f));
+  return { repo: "o/r", read: (rel) => files[rel] ?? null, list, gh, ignored: () => ignored };
 }
 const lock = (extra: object = {}) => JSON.stringify({ schemaVersion: 1, template: "T/t", sha: "a".repeat(40), installedAt: "x", ...extra });
 
@@ -113,6 +114,43 @@ describe("labels, ignore, ruleset, merge method", () => {
   });
 });
 
+describe("addenda", () => {
+  const file = "factory/addenda/approver.addendum.md";
+  const at = (text: string | null, addenda?: Record<string, string>) => checkAddenda(probe({
+    "factory.lock.json": lock({ agents: { "README.md": sha("r"), "approver.agent.md": sha("a") }, ...(addenda ? { addenda } : {}) }), ...(text === null ? {} : { [file]: text }),
+  }));
+  it("is ok when they match the lock (CRLF read as LF), and when there are none, also in an older lock", () => {
+    assert.equal(at("x\r\ny\r\n", { "approver.addendum.md": sha("x\ny\n") }).level, "ok");
+    assert.equal(at(null, {}).level, "ok");
+    assert.equal(at(null).level, "ok");
+  });
+  it("fails on one edited, deleted or added without a pin, and says how to pin it", () => {
+    for (const [f, why] of [
+      [at("edited", { "approver.addendum.md": sha("x") }), /approver\.addendum\.md: changed/],
+      [at(null, { "approver.addendum.md": sha("x") }), /approver\.addendum\.md: recorded in the lock but missing/],
+      [at("x"), /approver\.addendum\.md: on disk but not in the lock/],
+    ] as const) {
+      assert.equal(f.level, "fail");
+      assert.match(f.message, why);
+      assert.match(f.fix ?? "", /agent\.ts pin/);
+    }
+  });
+  it("fails on one no run could use, even when it is pinned", () => {
+    const f = checkAddenda(probe({ "factory.lock.json": lock({ agents: { "approver.agent.md": sha("a") }, addenda: { "aprover.addendum.md": sha("x") } }), "factory/addenda/aprover.addendum.md": "x" }));
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /no agent named "aprover"/);
+  });
+  it("fails without a lock", () => assert.equal(checkAddenda(probe({})).level, "fail"));
+  it("the real probe sees a drifted addendum on disk", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-addenda-"));
+    fs.mkdirSync(path.join(dir, "factory/addenda"), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), "edited");
+    fs.writeFileSync(path.join(dir, "factory.lock.json"), lock({ agents: { "approver.agent.md": sha("a") }, addenda: { "approver.addendum.md": sha("x") } }));
+    assert.match(checkAddenda(realProbe(dir)).message, /changed since it was pinned/);
+    assert.deepEqual(realProbe(dir).list("factory/none"), []);
+  });
+});
+
 describe("runDoctor", () => {
   const config = { queueLabel: "q", waitingLabels: ["w"], mergeMethod: "squash" as const };
   it("lists every first-cut check, and reads only through the probe", () => {
@@ -125,7 +163,7 @@ describe("runDoctor", () => {
       return { ahead_by: 0 };
     };
     const findings = runDoctor(probe({ "factory.lock.json": lock(), ".gitignore": "factory/jobs/\n", ".github/workflows/ci.yml": currentCi }, gh), config, ["verify"]);
-    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "ci-contract", "package-json", "gitignore", "labels", "merge-method", "required-checks"]);
+    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "ci-contract", "package-json", "gitignore", "labels", "merge-method", "required-checks"]);
     assert.equal(worst(findings), "fail");
     assert.ok(calls.every((c) => c.startsWith("repos/")));
   });

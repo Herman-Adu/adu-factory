@@ -18,8 +18,8 @@ import path from "node:path";
 import { attempt } from "./attempt.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
-import { gateReport } from "./gate.ts";
-import { acquireLock } from "./lock.ts";
+import { gateLockFile, gateReport } from "./gate.ts";
+import { acquireLock, releaseLock } from "./lock.ts";
 import type { ChecksResult } from "./merge-checks.ts";
 import type { Config, GateResult, Job, Stage } from "./schemas.ts";
 import { recordGate, refusal, transition, verdictOf } from "./stages.ts";
@@ -101,6 +101,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
   if (held !== null) return { ok: false, reason: held };
   const repoLock = path.join(root, "factory/jobs/merge.lock");
   let repoHeld = false;
+  let gateLock: string | null = null;
   try {
     // Nothing is read or moved until this job has the repo's merge turn: its refusals and state are judged after the wait.
     let waited = 0;
@@ -111,6 +112,10 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
       deps.sleep(MERGE_LOCK_POLL_MS);
       waited += MERGE_LOCK_POLL_MS;
     }
+    // Held to the end: a `bin/gate` run beside this merge would write its report under this one's guard, and its job over this one's.
+    const gating = acquireLock(gateLockFile(jobDir), now);
+    if (gating !== null) return { ok: false, reason: gating };
+    gateLock = gateLockFile(jobDir);
     let job = readJob(root, jobId(issue));
     const refused = mergeRefusal(job, config);
     if (refused !== null) return { ok: false, reason: refused };
@@ -177,6 +182,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     problems.push(...after.problems);
     return { ok: true, stage: job.stage, outcome: "merged", reason: null, closed: after.closed, problems };
   } finally {
+    if (gateLock !== null) releaseLock(gateLock);
     if (repoHeld) fs.rmSync(repoLock, { force: true });
     fs.rmSync(lockFile, { force: true });
   }

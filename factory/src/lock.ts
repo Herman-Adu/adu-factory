@@ -19,6 +19,11 @@ function ownerOf(file: string): number | null {
   }
 }
 
+/** Lets go of a lock this process holds. One that someone else has taken since (ours was deleted) is left alone. */
+export function releaseLock(file: string): void {
+  if (ownerOf(file) === process.pid) fs.rmSync(file, { force: true });
+}
+
 /** Takes the lock. Null on success, or why not. `alive` is injectable for tests. */
 export function acquireLock(file: string, now: Date, alive: (pid: number) => boolean = isAlive): string | null {
   try {

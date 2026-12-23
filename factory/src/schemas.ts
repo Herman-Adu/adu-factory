@@ -123,13 +123,15 @@ export const ConfigSchema = z.object({
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
-/** factory.lock.json: written by bin/install. `agents` is the sha256 of each file in factory/agents. */
+/** factory.lock.json: written by bin/install (`bin/agent pin` rewrites `addenda` alone). `agents` is the sha256 of each file in factory/agents, `addenda` of each in factory/addenda. */
 export const FactoryLockSchema = z.object({
   schemaVersion: z.literal(1),
   template: z.string(),
   sha: z.string(),
   installedAt: z.string(),
   agents: z.record(z.string(), z.string()).optional(),
+  /** Absent in a lock from before addenda existed: read as none. */
+  addenda: z.record(z.string(), z.string()).optional(),
   /** The work chain's owned files, path to sha256: what a later install may safely remove. */
   chain: z.record(z.string(), z.string()).optional(),
 });

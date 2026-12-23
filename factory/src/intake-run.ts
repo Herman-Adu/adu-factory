@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { loadAgents } from "./agents.ts";
+import { loadProjectAgents } from "./addenda.ts";
 import type { Clock } from "./clock.ts";
 import { postIntakeComment, type Posted } from "./intake-comment.ts";
 import { agentsJson, intakeArgs, intakePrompt, lastResult } from "./intake-launch.ts";
@@ -37,7 +37,7 @@ export function runIntake(
   root: string, issue: IssueFacts, parentBody: string | null, config: Config, deps: IntakeRunDeps, now: Date,
 ): IntakeRunResult {
   const n = issue.number;
-  const agent = loadAgents(path.join(root, "factory/agents")).find((a) => a.name === "intake");
+  const agent = loadProjectAgents(root).find((a) => a.name === "intake");
   if (!agent) return { ok: false, reason: "no intake agent in factory/agents" };
 
   // One intake run per job at a time, from launch to the committed verdict. Exclusive create, so two

@@ -2,8 +2,8 @@
 // returns a finding (ok, warn or fail, with the one-line fix). Nothing here writes, and nothing here
 // calls the network: `gh` and the filesystem reach a check only through `Probe`, so a test hands it
 // a fake. `bin/doctor.ts` builds the real probe.
-import crypto from "node:crypto";
-
+import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
+import { hashText } from "./agents.ts";
 import { FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
 import { toRequiredContexts } from "./github.ts";
 
@@ -21,6 +21,8 @@ export interface Finding {
 export interface Probe {
   /** Text of a file under the target, or null when it is absent. */
   read: (rel: string) => string | null;
+  /** Names in a directory under the target; none when it is absent. */
+  list: (rel: string) => string[];
   /** `gh api <path>`; throws when the call fails. */
   gh: (path: string) => unknown;
   /** True when git ignores the path (`git check-ignore`). */
@@ -34,9 +36,6 @@ type Lock = FactoryLock;
 const ok = (check: string, message: string): Finding => ({ check, level: "ok", message });
 const warn = (check: string, message: string, fix: string): Finding => ({ check, level: "warn", message, fix });
 const fail = (check: string, message: string, fix: string): Finding => ({ check, level: "fail", message, fix });
-
-/** The same normalisation the lock's hashes were taken with: CRLF read as LF. */
-const sha256 = (text: string) => crypto.createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
 
 function parseJson(text: string | null): unknown {
   if (text === null) return undefined;
@@ -81,11 +80,25 @@ export function checkChainEdited(probe: Probe, lock: Lock | null = readLock(prob
   const edited: string[] = [];
   for (const [rel, hash] of Object.entries(files)) {
     const text = probe.read(rel);
-    if (text === null || sha256(text) !== hash) edited.push(rel);
+    if (text === null || hashText(text) !== hash) edited.push(rel);
   }
   if (edited.length === 0) return ok(name, `${Object.keys(files).length} chain and agent file(s) match the lock`);
   const shown = edited.slice(0, 5).join(", ") + (edited.length > 5 ? `, and ${edited.length - 5} more` : "");
   return fail(name, `edited or missing against the lock: ${shown}`, "these are template-owned: revert them, or change the template and re-install");
+}
+
+/** The project's own addenda: each one usable, and exactly as it was pinned in the lock. */
+export function checkAddenda(probe: Probe, lock: Lock | null = readLock(probe)): Finding {
+  const name = "addenda";
+  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
+  const agents = Object.keys(lock.agents ?? {}).filter((f) => f.endsWith(".agent.md")).map((f) => f.slice(0, -".agent.md".length));
+  const files = addendumFiles(probe.list(ADDENDA_DIR), (f) => probe.read(`${ADDENDA_DIR}/${f}`));
+  const unusable = addendaProblems(files, agents);
+  if (unusable.length > 0) return fail(name, `${ADDENDA_DIR}: ${unusable.join("; ")}`, "fix or delete the file, then run `node factory/bin/agent.ts pin`");
+  const drift = addendaDrift(files, lock.addenda);
+  if (drift.length > 0) return fail(name, `${ADDENDA_DIR}: ${drift.join("; ")}`, "revert it, or if the change is meant run `node factory/bin/agent.ts pin` and commit the lock with it");
+  const count = files.size;
+  return ok(name, count === 0 ? `no project addenda in ${ADDENDA_DIR}` : `${count} project addend${count === 1 ? "um matches" : "a match"} the lock`);
 }
 
 /**
@@ -172,7 +185,7 @@ export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Find
 /** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash. */
 export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod">, required: string[] = CHAIN_REQUIRED_CHECKS): Finding[] {
   const lock = readLock(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkCiContract(probe.read(".github/workflows/ci.yml")), ...checkPackage(probe), checkIgnore(probe)];
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), checkCiContract(probe.read(".github/workflows/ci.yml")), ...checkPackage(probe), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding) => {
     if (probe.repo === null) return out.push(warn(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {

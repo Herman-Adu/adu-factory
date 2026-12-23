@@ -1,5 +1,5 @@
-// Keeps the job folder's records out of the builder's hands. The builder can write to the folder (its report and
-// the PR body go there), but later agents trust what the spine wrote in it. `job.json` is not covered: it may
+// Keeps the job folder's records out of the builder's hands, while it runs and while the gate runs the code it wrote.
+// The builder can write to the folder (its report and the PR body go there), but later agents trust what the spine wrote in it. `job.json` is not covered: it may
 // change legitimately while a builder runs, and build-run.ts re-reads it.
 import fs from "node:fs";
 import path from "node:path";
@@ -31,12 +31,13 @@ function read(dir: string): Map<string, string | null> {
 }
 
 /**
- * Remembers the records as they are now. The returned check, called once the builder has ended, puts back every one
+ * Remembers the records as they are now. The returned check, called once the builder, or the gate's checks, have ended, puts back every one
  * it changed or deleted, takes away a forged one, keeps what it wrote as `tampered-<n>-<name>`, and returns the names.
  */
 export function guardRecords(dir: string): () => string[] {
   const before = read(dir);
   return () => {
+    fs.mkdirSync(dir, { recursive: true }); // the whole folder may be gone: its records are put back all the same
     // A file or a link in a round folder's place goes first: through a link, the records below would be another folder's.
     const posing = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => /^round-\d+$/i.test(e.name) && !e.isDirectory()).map((e) => e.name);
     for (const f of posing) setAside(dir, f);

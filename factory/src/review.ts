@@ -149,6 +149,8 @@ export function decideReview(review: Review, earlier: EarlierFinding[]): { verdi
 /** `reviewer-ui` is the `ui` lens: the file is `review-ui.md`. */
 export const lensOf = (agent: string): string => agent.replace(/^reviewer-/, "");
 
+/** The branch diff of a round, beside its reviews: written by the review run, read by the reviewers and the approver. */
+export const DIFF_FILE = "diff.patch";
 /** Where a round's reviews live, relative to the job folder. */
 export const reviewDir = (round: number): string => `round-${round}`;
 export const reviewFile = (round: number, agent: string): string => `${reviewDir(round)}/review-${lensOf(agent)}.md`;

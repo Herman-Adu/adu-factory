@@ -7,7 +7,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { loadAgents, type Agent } from "./agents.ts";
+import { loadProjectAgents } from "./addenda.ts";
+import type { Agent } from "./agents.ts";
 import { BUILD_FILE } from "./build.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
@@ -16,7 +17,7 @@ import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
 import { agentsJson, lastResult } from "./intake-launch.ts";
 import { launchAgent } from "./launch.ts";
 import { acquireLock } from "./lock.ts";
-import { acceptReview, decideReview, earlierFile, earlierFindings, lensOf, nextAfterReview, renderEarlier, renderReview, reviewDir, reviewFile, type EarlierFinding } from "./review.ts";
+import { DIFF_FILE, acceptReview, decideReview, earlierFile, earlierFindings, lensOf, nextAfterReview, renderEarlier, renderReview, reviewDir, reviewFile, type EarlierFinding } from "./review.ts";
 import { reviewArgs, reviewPrompt } from "./review-launch.ts";
 import { route } from "./route.ts";
 import type { Config, Job, Risk, Stage, Verdict } from "./schemas.ts";
@@ -68,7 +69,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
 
     // Every routed reviewer must exist before any money is spent: a missing one is a refusal, never a skip.
     const routed = route(launched.surface, risk, config).reviewers;
-    const known = loadAgents(path.join(root, "factory/agents"));
+    const known = loadProjectAgents(root);
     const agents = new Map<string, Agent>();
     const missing: string[] = [];
     for (const name of routed) {
@@ -97,7 +98,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
 
     const roundDir = path.join(jobDir, reviewDir(launched.round));
     fs.mkdirSync(roundDir, { recursive: true });
-    const diffFile = path.join(roundDir, "diff.patch");
+    const diffFile = path.join(roundDir, DIFF_FILE);
     fs.writeFileSync(diffFile, diff);
     const buildFile = path.join(jobDir, BUILD_FILE);
     const shared = {
