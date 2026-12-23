@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { Agent } from "./agents.ts";
+import { gateFile } from "./gate.ts";
 import type { Checks, Config } from "./schemas.ts";
 
 /** The runaway guards, set from measured live runs: see docs/build-agent.md. */
@@ -112,8 +113,7 @@ export function buildPrompt(i: BuildPromptInput): string {
 /** Files in the job folder an earlier round left for this one, oldest first: the gate output, then the reviews. */
 export function feedbackFiles(jobDir: string, round: number): string[] {
   if (round < 2 || !fs.existsSync(jobDir)) return [];
-  const prefix = `round-${round - 1}-`;
-  const files = fs.readdirSync(jobDir).filter((f) => f.startsWith(prefix) && f.endsWith(".md")).sort();
+  const files = fs.readdirSync(jobDir).filter((f) => f === gateFile(round - 1));
   const prev = fs.readdirSync(jobDir).filter((f) => /^build\.prev-\d+\.md$/.test(f)).sort((a, b) => num(a) - num(b)).slice(-1);
   // The reviews of that round are in its own folder; the diff beside them is not feedback.
   const reviewDir = path.join(jobDir, `round-${round - 1}`);

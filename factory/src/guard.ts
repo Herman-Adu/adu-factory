@@ -4,9 +4,17 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const FEEDBACK = /^feedback-\d+\.md$/;
-/** The ticket, what a person said, every raw agent result, each gate report, and everything in a round's folder. */
-const RECORD = /^(intake-input\.json|feedback-\d+\.md|[^/]+-raw(-\d+)?\.json|round-\d+-gate\.md|round-\d+\/[^/]+)$/;
+/** Every file the spine writes in a job folder for a later agent to go by, or for the audit. */
+const RECORD = new RegExp(`^(${[
+  "intake-input\\.json",
+  "feedback-\\d+\\.md",
+  "(intake|build|approve|review-[^/]+)-raw(-\\d+)?\\.json",
+  "round-\\d+-gate\\.md",
+  "round-\\d+/((review|earlier)-[^/]+\\.md|gate\\.md|decision\\.md|diff\\.patch)",
+].join("|")})$`);
+
+/** Records an agent is pointed at because they are there: a new one is a forgery. The rest are named in `job.json` or overwritten. */
+const FOUND_BY_NAME = /^(feedback-\d+\.md|round-\d+-gate\.md|round-\d+\/review-[^/]+\.md)$/;
 
 /** Each record's text, or null for something that is not a file, which is never the spine's. */
 function read(dir: string): Map<string, string | null> {
@@ -20,9 +28,7 @@ function read(dir: string): Map<string, string | null> {
 
 /**
  * Remembers the records as they are now. The returned check, called once the builder has ended, puts back every one
- * it changed or deleted, takes away any feedback it added, keeps what it wrote as `tampered-<n>-<name>`, and returns
- * the names. Any other new file is left alone: agents are only pointed at records the spine wrote, and at every
- * `feedback-<k>.md`.
+ * it changed or deleted, takes away a forged one, keeps what it wrote as `tampered-<n>-<name>`, and returns the names.
  */
 export function guardRecords(dir: string): () => string[] {
   const before = read(dir);
@@ -30,14 +36,14 @@ export function guardRecords(dir: string): () => string[] {
     const after = read(dir);
     const touched = [
       ...[...before.keys()].filter((f) => after.get(f) !== before.get(f)),
-      ...[...after.keys()].filter((f) => !before.has(f) && FEEDBACK.test(f)),
+      ...[...after.keys()].filter((f) => !before.has(f) && FOUND_BY_NAME.test(f)),
     ];
     for (const f of touched) {
       setAside(dir, f);
       const original = before.get(f);
       if (typeof original !== "string") continue;
       const folder = path.dirname(f);
-      if (fs.statSync(path.join(dir, folder), { throwIfNoEntry: false })?.isDirectory() === false) setAside(dir, folder);
+      if (fs.lstatSync(path.join(dir, folder), { throwIfNoEntry: false })?.isDirectory() === false) setAside(dir, folder);
       fs.mkdirSync(path.join(dir, folder), { recursive: true });
       fs.writeFileSync(path.join(dir, f), original);
     }
