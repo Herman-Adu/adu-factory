@@ -502,6 +502,25 @@ describe("runBuild", () => {
       assert.equal(fs.existsSync(path.join(jobDir, n)), false, n);
     }
   });
+  it("puts a record back when the builder only changed the case of its name", () => {
+    const { root, jobDir } = setup();
+    const file = (n: string) => path.join(jobDir, n);
+    fs.mkdirSync(file("round-1"));
+    const records = ["feedback-1.md", "feedback-2.md", "round-1/review-spec.md"];
+    for (const n of records) fs.writeFileSync(file(n), "real");
+    const s = stub(jobDir, REPORT);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (...a) => {
+      fs.renameSync(file("feedback-1.md"), file("Feedback-1.md"));
+      fs.rmSync(file("feedback-2.md"));
+      fs.writeFileSync(file("Feedback-2.md"), "forged");
+      fs.renameSync(file("round-1"), file("Round-1"));
+      return run(...a);
+    };
+    assert.equal(runBuild(root, 7, config, checks, s.deps, now).ok, false);
+    for (const n of records) assert.equal(fs.readFileSync(file(n), "utf8"), "real", n);
+    assert.ok(fs.readdirSync(jobDir).includes("feedback-1.md"), "under its own name");
+  });
   it("puts a round folder back when the builder replaced it with a link to nowhere", () => {
     const { root, jobDir } = setup();
     fs.mkdirSync(path.join(jobDir, "round-1"));

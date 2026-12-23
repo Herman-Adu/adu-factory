@@ -41,8 +41,9 @@ export function guardRecords(dir: string): () => string[] {
       ...[...before.keys()].filter((f) => after.get(f) !== before.get(f)),
       ...[...after.keys()].filter((f) => !before.has(f) && FOUND_BY_NAME.test(f)),
     ];
+    // All aside first: on Windows two spellings can be one file, and a restored record must not be moved again.
+    for (const f of touched) setAside(dir, f);
     for (const f of touched) {
-      setAside(dir, f);
       const original = before.get(f);
       if (typeof original !== "string") continue;
       const folder = path.dirname(f);
