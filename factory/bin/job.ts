@@ -321,7 +321,7 @@ async function main(argv: string[]): Promise<number> {
         worktree: (issue) => makeWorktree(root, issue),
         sync: syncBranch,
         // The checks come from the main checkout, never from the branch they judge.
-        gate: (wt, round) => runGate({ checks, worktree: wt, protectedPaths: config.protectedPaths, base: loadWorktreeConfig(root).base, round, phase: "pre-merge" }),
+        gate: (wt, round) => runGate({ checks, worktree: wt, jobDir: path.join(root, "factory/jobs", jobId(n)), protectedPaths: config.protectedPaths, base: loadWorktreeConfig(root).base, round, phase: "pre-merge" }),
         push: pushBranch,
         prMergedAt: (pr) => gh.prMergedAt(repo, pr, root),
         clock: () => new Date(),

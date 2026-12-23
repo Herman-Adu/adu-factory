@@ -168,7 +168,7 @@ try {
     for (const d of addendaDrift(readAddenda(target), previousAddenda)) console.log(`install: re-pinned ${ADDENDA_DIR}: ${d}`);
     console.log(Object.keys(addenda).length > 0
       ? `install: kept ${ADDENDA_DIR} (the project's own, ${Object.keys(addenda).length} file(s), hashed in the lock)`
-      : `install: no ${ADDENDA_DIR}: to say what a person must always see in this project, see factory/agents/README.md, "Project addenda"`);
+      : `install: no ${ADDENDA_DIR}: to name changes this project never wants merged without a person, see factory/agents/README.md, "Project addenda"`);
 
     const chain = installChain(template, target, previousChain, remote);
     console.log(`install: wrote the work chain (${Object.keys(chain.files).length} file(s), hashed in the lock)`);

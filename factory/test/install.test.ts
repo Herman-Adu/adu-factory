@@ -8,15 +8,18 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
 const here = path.resolve(import.meta.dirname, "../..");
+/** The variable as this process spells it: `Path` on Windows, and a second spelling would be ignored. */
+const PATH = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
 const FILE = "factory/addenda/approver.addendum.md";
-const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 describe("project addenda through a real install", () => {
   let tmp = "";
   let template = "";
   let target = "";
+  let first = "";
   const node = (cwd: string, ...args: string[]) => {
-    const p = spawnSync(process.execPath, args, { cwd, encoding: "utf8", env: { ...process.env, HTTPS_PROXY: "http://127.0.0.1:9", GH_TOKEN: "none" } });
+    const p = spawnSync(process.execPath, args, { cwd, encoding: "utf8", env: { ...process.env, [PATH]: `${path.join(tmp, "bin")}${path.delimiter}${process.env[PATH]}`, HTTPS_PROXY: "http://127.0.0.1:9", GH_TOKEN: "none" } });
     return { code: p.status, out: `${p.stdout}${p.stderr}` };
   };
   const install = () => node(target, path.join(template, "factory/bin/install.ts"), target);
@@ -33,34 +36,39 @@ describe("project addenda through a real install", () => {
       fs.mkdirSync(path.dirname(path.join(template, f)), { recursive: true });
       fs.copyFileSync(path.join(here, f), path.join(template, f));
     }
-    fs.appendFileSync(path.join(template, ".gitignore"), "\nnode_modules\n");
     git(template, "init", "-q");
     git(template, "add", "-A");
-    git(template, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "template");
+    git(template, "commit", "-qm", "template");
     fs.mkdirSync(path.join(target, path.dirname(FILE)), { recursive: true });
     git(target, "init", "-q");
-    for (const root of [template, target]) fs.cpSync(path.join(here, "node_modules/zod"), path.join(root, "node_modules/zod"), { recursive: true });
+    // Node looks up the tree for a package, so one copy beside the repos serves them all and is in none of them.
+    fs.cpSync(path.join(here, "node_modules/zod"), path.join(tmp, "node_modules/zod"), { recursive: true });
+    // A `claude` new enough for install, whatever this machine has.
+    fs.mkdirSync(path.join(tmp, "bin"));
+    fs.writeFileSync(path.join(tmp, "bin/claude.cmd"), "@echo 2.1.400 (Claude Code)\r\n");
+    fs.writeFileSync(path.join(tmp, "bin/claude"), "#!/bin/sh\necho '2.1.400 (Claude Code)'\n", { mode: 0o755 });
+    fs.writeFileSync(at(FILE), "- The booking calendar.\n");
+    first = install().out;
   });
   after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   it("hashes the addendum in the lock and leaves its text alone; a re-install says when it pins a changed one", () => {
-    fs.writeFileSync(at(FILE), "- The booking calendar.\n");
-    assert.match(install().out, /ok {3}addenda: 1 project addendum matches the lock/);
-    const first = lock().addenda;
-    assert.deepEqual(Object.keys(first), ["approver.addendum.md"]);
+    assert.match(first, /claude 2\.1\.400/);
+    assert.match(first, /ok {3}addenda: 1 project addendum matches the lock/);
+    const pinned = lock().addenda;
+    assert.deepEqual(Object.keys(pinned), ["approver.addendum.md"]);
     assert.equal(fs.readFileSync(at(FILE), "utf8"), "- The booking calendar.\n");
 
     fs.writeFileSync(at(FILE), "- The opening hours.\n");
     assert.match(install().out, /approver\.addendum\.md: changed since it was pinned/);
-    assert.notDeepEqual(lock().addenda, first);
+    assert.notDeepEqual(lock().addenda, pinned);
   });
 
   it("agent.ts check fails on an unpinned edit in the checkout it is run from, and passes once it is pinned", () => {
     git(target, "add", "-A");
-    git(target, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "installed");
+    git(target, "commit", "-qm", "installed");
     const wt = path.join(tmp, "wt");
     git(target, "worktree", "add", "-q", wt);
-    fs.cpSync(path.join(here, "node_modules/zod"), path.join(wt, "node_modules/zod"), { recursive: true });
     fs.writeFileSync(path.join(wt, FILE), "- The price list.\n");
     const check = () => node(wt, "factory/bin/agent.ts", "check");
     assert.match(check().out, /approver\.addendum\.md: changed since it was pinned/);

@@ -19,10 +19,12 @@ if (!/^[0-9]+$/.test(issueArg ?? "") || !worktree || (phase !== "pre-review" && 
 } else {
   try {
     const root = mainRoot();
+    const jobDir = path.join(root, "factory/jobs", jobId(Number(issueArg)));
     const job = readJob(root, jobId(Number(issueArg)));
     const result = runGate({
       checks: loadChecks(root),
       worktree,
+      jobDir,
       protectedPaths: loadConfig(root).protectedPaths,
       base: loadWorktreeConfig(root).base,
       round: job.round,
@@ -30,7 +32,7 @@ if (!/^[0-9]+$/.test(issueArg ?? "") || !worktree || (phase !== "pre-review" && 
     });
     writeJob(root, recordGate(job, result, new Date()));
     // job.gate is cleared when the job goes back to build, so the next round reads the failure from here.
-    fs.writeFileSync(path.join(root, "factory/jobs", jobId(job.issue), gateFile(job.round)), gateReport(result));
+    fs.writeFileSync(path.join(jobDir, gateFile(job.round)), gateReport(result));
     for (const r of result.results) console.log(`${r.exitCode === 0 ? "pass" : "FAIL"}  ${r.name}${r.timedOut ? " (timed out)" : ""}`);
     for (const v of result.protectedViolations) console.log(`FAIL  protected path touched: ${v}`);
     console.log(result.passed ? "gate: passed" : "gate: failed");

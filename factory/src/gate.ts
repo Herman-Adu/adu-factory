@@ -3,6 +3,7 @@
 // path fails the gate outright.
 import { execFileSync, spawnSync } from "node:child_process";
 
+import { guardRecords } from "./guard.ts";
 import type { Checks, GateResult } from "./schemas.ts";
 
 /** `dir/**` matches anything under dir; `*` stays within one path segment. */
@@ -45,6 +46,8 @@ const tailOf = (text: string) => text.trimEnd().split(/\r?\n/).slice(-30).join("
 export interface RunOptions {
   checks: Checks;
   worktree: string;
+  /** The job's folder: the checks run the branch's own code, which must not write the records later agents trust. */
+  jobDir: string;
   protectedPaths: string[];
   base: string;
   round: number;
@@ -56,7 +59,8 @@ export function runGate(opts: RunOptions): GateResult {
   const now = opts.now ?? (() => new Date());
   const violations = protectedViolations(changedFiles(opts.worktree, opts.base), opts.protectedPaths);
 
-  const results = opts.checks.checks.map((c) => {
+  const restoreRecords = guardRecords(opts.jobDir);
+  const results: GateResult["results"] = opts.checks.checks.map((c) => {
     const started = Date.now();
     const r = spawnSync(c.command, {
       cwd: opts.worktree, shell: true, encoding: "utf8", timeout: c.timeoutSeconds * 1000,
@@ -71,6 +75,14 @@ export function runGate(opts: RunOptions): GateResult {
       tail: tailOf(`${r.stdout ?? ""}${r.stderr ?? ""}`),
     };
   });
+
+  const touched = restoreRecords();
+  if (touched.length > 0) {
+    results.push({
+      name: "job records", exitCode: 1, durationMs: 0, timedOut: false,
+      tail: `a check changed records in the job folder that are not the branch's own (${touched.join(", ")}); they were put back, and any version it wrote is kept as tampered-<n>-<name>`,
+    });
+  }
 
   return {
     round: opts.round,
