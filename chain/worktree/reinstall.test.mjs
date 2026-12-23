@@ -185,6 +185,13 @@ describe("checkReinstall", () => {
     expect(v.reinstall).toBe(false);
     expect(v.reason).toMatch(/could not check/);
   });
+  it("refuses an untracked file even where git is configured to hide them", async () => {
+    git(repo, "config", "status.showUntrackedFiles", "no");
+    await reinstall();
+    put(repo, "scratch.txt", "x\n");
+    const v = await checkReinstall({ cwd: repo, base: "main", templateUrl: template });
+    expect(v.reason).toMatch(/uncommitted/);
+  });
   it("refuses uncommitted changes", async () => {
     expect((await reinstall()).reinstall).toBe(true);
     put(repo, "scratch.txt", "x\n");
