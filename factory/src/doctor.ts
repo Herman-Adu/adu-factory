@@ -4,6 +4,7 @@
 // a fake. `bin/doctor.ts` builds the real probe.
 import crypto from "node:crypto";
 
+import { ADDENDA_DIR, addendaDrift, addendumProblem, hashAddendum, isAddendum } from "./addenda.ts";
 import { FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
 import { toRequiredContexts } from "./github.ts";
 
@@ -21,6 +22,8 @@ export interface Finding {
 export interface Probe {
   /** Text of a file under the target, or null when it is absent. */
   read: (rel: string) => string | null;
+  /** Names in a directory under the target; none when it is absent. */
+  list: (rel: string) => string[];
   /** `gh api <path>`; throws when the call fails. */
   gh: (path: string) => unknown;
   /** True when git ignores the path (`git check-ignore`). */
@@ -86,6 +89,26 @@ export function checkChainEdited(probe: Probe, lock: Lock | null = readLock(prob
   if (edited.length === 0) return ok(name, `${Object.keys(files).length} chain and agent file(s) match the lock`);
   const shown = edited.slice(0, 5).join(", ") + (edited.length > 5 ? `, and ${edited.length - 5} more` : "");
   return fail(name, `edited or missing against the lock: ${shown}`, "these are template-owned: revert them, or change the template and re-install");
+}
+
+/** The project's own addenda: each one usable, and exactly as it was pinned in the lock. */
+export function checkAddenda(probe: Probe, lock: Lock | null = readLock(probe)): Finding {
+  const name = "addenda";
+  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
+  const agents = Object.keys(lock.agents ?? {}).filter((f) => f.endsWith(".agent.md")).map((f) => f.slice(0, -".agent.md".length));
+  const now: Record<string, string> = {};
+  const unusable: string[] = [];
+  for (const f of probe.list(ADDENDA_DIR).filter(isAddendum)) {
+    const text = probe.read(`${ADDENDA_DIR}/${f}`);
+    const problem = text === null ? `${f}: cannot be read` : addendumProblem(f, text, agents);
+    if (problem !== null) unusable.push(problem);
+    now[f] = hashAddendum(text ?? "");
+  }
+  if (unusable.length > 0) return fail(name, `${ADDENDA_DIR}: ${unusable.join("; ")}`, "fix or delete the file, then run `node factory/bin/agent.ts pin`");
+  const drift = addendaDrift(now, lock.addenda ?? {});
+  if (drift.length > 0) return fail(name, `${ADDENDA_DIR}: ${drift.join("; ")}`, "revert it, or if the change is meant run `node factory/bin/agent.ts pin` and commit the lock with it");
+  const count = Object.keys(now).length;
+  return ok(name, count === 0 ? `no project addenda in ${ADDENDA_DIR}` : `${count} project addend${count === 1 ? "um matches" : "a match"} the lock`);
 }
 
 /**
@@ -172,7 +195,7 @@ export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Find
 /** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash. */
 export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod">, required: string[] = CHAIN_REQUIRED_CHECKS): Finding[] {
   const lock = readLock(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkCiContract(probe.read(".github/workflows/ci.yml")), ...checkPackage(probe), checkIgnore(probe)];
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), checkCiContract(probe.read(".github/workflows/ci.yml")), ...checkPackage(probe), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding) => {
     if (probe.repo === null) return out.push(warn(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {

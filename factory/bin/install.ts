@@ -5,6 +5,7 @@
 // Never overwritten if present: factory/config.json, checks.json, worktree.json,
 // .github/workflows/conventions.yml (a project often has its own; the template's is
 // written only when there is none), worktree.config.json, CLAUDE.md, docs/agents/* (they are the project's own).
+// Never written: factory/addenda, what the project adds to an agent's prompt; each file is hashed in the lock.
 // Writes factory.lock.json with the template's commit. The copy is all-or-nothing: if it
 // fails partway, every path it touched is restored and the old lock stays.
 //
@@ -14,7 +15,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { assertRegularPath, installAgents, lstatOrNull } from "../src/agents.ts";
+import { ADDENDA_DIR, addendaDrift, assertAddenda, hashAddenda } from "../src/addenda.ts";
+import { assertRegularPath, installAgents, loadAgents, lstatOrNull } from "../src/agents.ts";
 import { installChain, repoOfRemote } from "../src/chain.ts";
 import { exitCodeOf, formatFindings, reason } from "../src/doctor.ts";
 import { diagnose, ghGet, realProbe } from "../src/doctor-run.ts";
@@ -98,11 +100,22 @@ for (const rel of [...refreshed, ...keepIfPresent, "factory/agents", LOCK]) {
   }
 }
 
+// A project addendum these agents cannot take (its agent was dropped or renamed) would stop every run, so
+// refuse it here, before anything is touched.
+try {
+  assertAddenda(target, loadAgents(path.join(template, "factory/agents")).map((a) => a.name));
+} catch (e) {
+  fail((e as Error).message);
+}
+
 // The previous lock says which files an earlier install shipped, so a skill the template
 // dropped is removed rather than left behind.
 let previousChain: Record<string, string> | undefined;
+let previousAddenda: Record<string, string> = {};
 try {
-  previousChain = FactoryLockSchema.parse(JSON.parse(fs.readFileSync(path.join(target, LOCK), "utf8"))).chain;
+  const previous = FactoryLockSchema.parse(JSON.parse(fs.readFileSync(path.join(target, LOCK), "utf8")));
+  previousChain = previous.chain;
+  previousAddenda = previous.addenda ?? {};
 } catch (e) {
   // No lock, or one from before the chain existed, is normal. A lock that is there but
   // unreadable means orphaned files cannot be found, so say so instead of hiding it.
@@ -149,6 +162,14 @@ try {
     const agents = installAgents(path.join(template, "factory/agents"), path.join(target, "factory/agents"));
     console.log(`install: wrote factory/agents (${Object.keys(agents).length} file(s), hashed in the lock)`);
 
+    // The project's own addenda are only hashed. Pinning one that changed is said out loud, so an edit
+    // nobody meant is not accepted in silence.
+    const addenda = hashAddenda(target);
+    for (const d of addendaDrift(addenda, previousAddenda)) console.log(`install: re-pinned ${ADDENDA_DIR}: ${d}`);
+    console.log(Object.keys(addenda).length > 0
+      ? `install: kept ${ADDENDA_DIR} (the project's own, ${Object.keys(addenda).length} file(s), hashed in the lock)`
+      : `install: no ${ADDENDA_DIR}: to say what a person must always see in this project, see factory/agents/README.md, "Project addenda"`);
+
     const chain = installChain(template, target, previousChain, remote);
     console.log(`install: wrote the work chain (${Object.keys(chain.files).length} file(s), hashed in the lock)`);
     for (const rel of chain.starters.written) console.log(`install: wrote ${rel} (starter, edit it for this project)`);
@@ -157,7 +178,7 @@ try {
     for (const w of chain.warnings) console.warn(`install: warning: ${w}`);
     if (chain.settings !== "unchanged") console.log(`install: ${chain.settings} the Stop hook in .claude/settings.json`);
 
-    const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, chain: chain.files };
+    const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, addenda, chain: chain.files };
     fs.writeFileSync(path.join(target, LOCK), `${JSON.stringify(lock, null, 2)}\n`);
     console.log(`install: pinned ${sha.slice(0, 12)} in factory.lock.json`);
   });

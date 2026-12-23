@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { loadAgents } from "./agents.ts";
+import { loadProjectAgents } from "./addenda.ts";
 import { BUILD_FILE, parseBuildMd, type BuildFacts } from "./build.ts";
 import { buildArgs, buildPrompt, feedbackFiles, type WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
@@ -54,7 +54,7 @@ function archivePrevious(jobDir: string): void {
 }
 
 export function runBuild(root: string, issue: number, config: Config, checks: Checks, deps: BuildRunDeps, now: Date): BuildRunResult {
-  const agent = loadAgents(path.join(root, "factory/agents")).find((a) => a.name === "builder");
+  const agent = loadProjectAgents(root).find((a) => a.name === "builder");
   if (!agent) return { ok: false, reason: "no builder agent in factory/agents" };
   const jobDir = path.join(root, "factory/jobs", jobId(issue));
   if (!fs.existsSync(jobDir)) return { ok: false, reason: `no job folder ${jobDir}` };

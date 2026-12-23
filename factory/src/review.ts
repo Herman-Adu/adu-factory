@@ -150,6 +150,8 @@ export function decideReview(review: Review, earlier: EarlierFinding[]): { verdi
 export const lensOf = (agent: string): string => agent.replace(/^reviewer-/, "");
 
 /** Where a round's reviews live, relative to the job folder. */
+/** The branch diff of a round, beside its reviews: written by the review run, read by the reviewers and the approver. */
+export const DIFF_FILE = "diff.patch";
 export const reviewDir = (round: number): string => `round-${round}`;
 export const reviewFile = (round: number, agent: string): string => `${reviewDir(round)}/review-${lensOf(agent)}.md`;
 /** The list handed to the reviewer. Not named `review-`: the builder reads those, and gets the outcome instead. */

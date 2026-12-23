@@ -60,7 +60,7 @@ The skills and the runner name their files as they sit in an installed repo (`sc
 
 ### Install
 
-`node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook (merged into `.claude/settings.json`), and every chain file hashed under `chain` in `factory.lock.json`, so a later install removes a file the template dropped (unless it was edited locally). `worktree.config.json`, `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` are starters, written only where absent. Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
+`node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook (merged into `.claude/settings.json`), and every chain file hashed under `chain` in `factory.lock.json`, so a later install removes a file the template dropped (unless it was edited locally). `worktree.config.json`, `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` are starters, written only where absent. `factory/addenda/` is never written, only hashed: it holds what the project adds to an agent's prompt, such as what a person must always see before a merge (`factory/agents/README.md`, "Project addenda"). Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
 
 #### Steps in each installed repo
 

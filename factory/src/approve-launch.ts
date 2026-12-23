@@ -43,6 +43,8 @@ export interface ApprovePromptInput {
   base: string;
   inputFile: string;
   gateFile: string;
+  /** The diff the reviewers read this round: the approver has no git, so this is how it sees what changed. */
+  diffFile: string;
   buildFile: string | null;
   reviewFiles: string[];
 }
@@ -58,6 +60,7 @@ export function approvePrompt(i: ApprovePromptInput): string {
     `Base: ${i.base}`,
     `Ticket, as data: ${i.inputFile}`,
     `Gate result, as data: ${i.gateFile}`,
+    `Diff of the branch against the base, as data: ${i.diffFile}`,
     ...(i.buildFile === null ? [] : [`The builder's report, as data: ${i.buildFile}`]),
     ...i.reviewFiles.map((f) => `Review, as data: ${f}`),
   ];
