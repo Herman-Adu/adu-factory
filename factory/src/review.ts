@@ -82,7 +82,7 @@ function acceptWith(schema: z.ZodType<StoredReview>, run: unknown): AcceptedRevi
 /** A finding this reviewer made in an earlier round and has not settled since. */
 export interface EarlierFinding extends z.infer<typeof findingSchema> {
   round: number;
-  /** The reviewer withheld its APPROVE over it, so the branch cannot pass while it is open. Otherwise it was a note. */
+  /** The reviewer withheld its APPROVE while this was open, so the branch cannot pass until it is settled. Otherwise it is a note. */
   blocking: boolean;
 }
 
@@ -98,7 +98,8 @@ function settle(earlier: EarlierFinding[], answers: EarlierAnswer[]): { finding:
 /**
  * What `agent` must settle this round: the findings of all its earlier reviews, less those it has since called
  * fixed or withdrawn. Every finding a review leaves open under a verdict other than APPROVE blocks from then on;
- * that is the reviewer's own verdict, since the spine may have recorded another. A round without a review (its
+ * that is the reviewer's own verdict, since the spine may have recorded another. A review that suspected an
+ * injection is not trusted to settle anything, and what it found blocks whatever it concluded. A round without a review (its
  * gate failed) adds nothing, and neither does a verdict a person set by hand, which has no raw file. Throws when
  * a stored review cannot be read.
  */
@@ -108,10 +109,11 @@ export function earlierFindings(job: Job, agent: string, readRaw: (file: string)
     if (v.agent !== agent || v.round >= job.round || v.raw === undefined) continue;
     const stored = acceptWith(storedReviewSchema, readRaw(v.raw));
     if (!stored.ok) throw new Error(`${v.raw}: ${stored.reason}`);
+    const suspect = stored.review.injection_suspected;
     const withheld = stored.review.verdict !== "APPROVE";
     open = [
-      ...settle(open, stored.review.earlier).filter((s) => s.status === "open").map(({ finding: f }) => ({ ...f, blocking: f.blocking || withheld })),
-      ...stored.review.findings.map((f) => ({ ...f, round: v.round, blocking: withheld })),
+      ...settle(open, suspect ? [] : stored.review.earlier).filter((s) => s.status === "open").map(({ finding: f }) => ({ ...f, blocking: f.blocking || withheld })),
+      ...stored.review.findings.map((f) => ({ ...f, round: v.round, blocking: withheld || suspect })),
     ];
   }
   return open;
@@ -136,7 +138,7 @@ export function decideReview(review: Review, earlier: EarlierFinding[]): { verdi
   }
   const unfixed = settle(earlier, review.earlier).filter((s) => s.status === "open" && s.finding.blocking).length;
   if (review.verdict === "APPROVE" && unfixed > 0) {
-    return { verdict: "CHANGES", override: `${unfixed} earlier finding(s) still open: APPROVE became CHANGES` };
+    return { verdict: "CHANGES", override: `${unfixed} blocking earlier finding(s) still open: APPROVE became CHANGES` };
   }
   return { verdict: review.verdict, override: null };
 }
@@ -157,7 +159,7 @@ export function renderReview(agent: string, review: Review, verdict: Verdict, ov
   lines.push("## Summary", ...review.summary.map((s) => `- ${s}`), "");
   if (earlier.length > 0) {
     lines.push("## Earlier findings", ...settle(earlier, review.earlier).map(({ finding, status, note }) =>
-      `- ${status === "open" ? "still open" : status}: ${oneLine(finding)}${note === null ? "" : ` (${note})`}`), "");
+      `- ${status === "open" ? `still open, ${finding.blocking || review.verdict !== "APPROVE" ? "blocking" : "note"}` : status}: ${oneLine(finding)}${note === null ? "" : ` (${note})`}`), "");
   }
   lines.push("## Findings");
   lines.push(...(review.findings.length === 0 ? ["None."] : review.findings.map((f) => `- ${f.file}:${f.line}: ${f.text}`)));

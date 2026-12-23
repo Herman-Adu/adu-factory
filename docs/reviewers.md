@@ -40,10 +40,10 @@ nothing to act on.
 
 ## From round 2: a reviewer settles its own earlier findings
 
-Before anything is launched, the run reads each reviewer's own earlier reviews from the job folder (the raw
-file each verdict names in `job.json`). Its prompt then names two more files: its review from the last round
-it spoke in, and `round-<n>/earlier-<lens>.md`, a numbered list of its findings that are not settled yet.
-Like the ticket and the diff, they are handed over as paths and treated as data.
+Before anything is launched, the run reads each reviewer's own earlier reviews from the job folder (the
+raw file each verdict names in `job.json`). From round 2 its prompt names two more files: its review from
+the last round it spoke in, and `round-<n>/earlier-<lens>.md`, a numbered list of its findings that are
+not settled yet. Like the ticket and the diff, they are handed over as paths and treated as data.
 
 - **Every finding is answered**, by number, as `fixed`, `open` or `withdrawn` (it was wrong or no longer
   applies), with a note. The schema asks for exactly that many answers and `acceptReview` refuses a review
@@ -51,13 +51,17 @@ Like the ticket and the diff, they are handed over as paths and treated as data.
 - **An open finding stays on the list** in every later round until it is settled. A round whose gate failed
   has no reviews and loses nothing.
 - **An open finding blocks** when the reviewer withheld its APPROVE over it: it gave CHANGES, REJECT or
-  ESCALATE with the finding new or still open. If it later approves with that finding still open, the spine
-  records CHANGES. A person who overrules a REJECT and resumes the job does not settle its findings: the
-  reviewer fixes the record by calling them `withdrawn`. A finding that only ever came with an APPROVE is a
-  note: it is reported as still open but does not block. What counts is the verdict the reviewer gave, not
-  one the spine recorded instead.
-- `review-<lens>.md` gains `## Earlier findings`, one line each (`fixed`, `still open` or `withdrawn`), so the
-  next builder and the approver see what is left.
+  ESCALATE with the finding new or still open. If it later approves with that finding still open, the
+  spine records CHANGES. A finding that only ever came with an APPROVE is a note: it is reported as still
+  open but does not block. What counts is the verdict the reviewer gave, not one the spine recorded
+  instead.
+- **A suspected injection settles nothing.** The answers in such a review are ignored, and what it found
+  blocks, whatever its verdict said.
+- **A person can overrule a finding.** What they write with `job feedback` (`feedback-<k>.md`) is named in
+  every reviewer's prompt, and a reviewer may answer `withdrawn` because of it. Resuming the job without
+  saying so settles nothing.
+- `review-<lens>.md` gains `## Earlier findings`, one line each (`fixed`, `withdrawn`, `still open,
+  blocking` or `still open, note`), so the next builder and the approver see what is left.
 
 An earlier review that cannot be read is a refusal before any spend. A verdict a person set with `job verdict`
 has no raw file, so it adds no findings.
@@ -93,8 +97,8 @@ Launched with `--max-turns 30` and `--max-budget-usd 2` (`REVIEW_MAX_TURNS`, `RE
 `factory/src/review-launch.ts`), and a 15 minute timeout. A cap hit ends the run with `error_max_turns`
 or `error_max_budget_usd`, which `acceptReview` rejects.
 
-**Not measured yet.** No live reviewer run has happened, so there is no cost per review to report, and
-none is guessed here. These caps are a ceiling chosen to stop a runaway, as the builder's are. Run the
+**Not measured yet.** Reviewers have run live in the end-to-end proof (`docs/e2e-proof.md`), but their turns
+and cost per reviewer and tier were not collected here, so none is reported and none is guessed. These caps are a ceiling chosen to stop a runaway, as the builder's are. Run the
 on-demand suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this
 section and re-set the caps to about twice the largest run observed:
 
@@ -108,11 +112,12 @@ It spends money, so `npm test` and CI never run it. It prints each reviewer's ve
 ## Against the v2 baseline
 
 Matched: one reviewer per lens, read-only; each reads the diff and the criteria; one verdict from the same
-four words; a short summary and findings with file and line; reviewers run in parallel and the job waits for
-all; REJECT and ESCALATE go to a person; a lens for UX and one for UI; model chosen by risk; ticket text is
-data; from round 2 a reviewer re-reads its own last review. Ours adds: every earlier finding must be answered
-and an open one blocks (above), the spine checks the answer against a schema and records cost per reviewer, a reviewer that
-fails stays missing rather than being skipped, and a missing reviewer agent is a refusal before any spend.
+four words; a short summary and findings with file and line; reviewers run in parallel and the job waits
+for all; REJECT and ESCALATE go to a person; a lens for UX and one for UI; model chosen by risk; ticket
+text is data; from round 2 a reviewer re-reads its own last review. Ours adds: every earlier finding must
+be answered and an open one blocks (above), the spine checks the answer against a schema and records cost
+per reviewer, a reviewer that fails stays missing rather than being skipped, and a missing reviewer agent
+is a refusal before any spend.
 
 ## Known limits
 

@@ -13,6 +13,11 @@ import { jobDir, jobId, listJobs, readJob, writeJob } from "./store.ts";
 export const REJECTION_FILE = "rejection.md";
 const FEEDBACK = /^feedback-(\d+)\.md$/;
 
+/** What people said when sending this job back, oldest first. */
+export const personFeedback = (dir: string): string[] =>
+  fs.readdirSync(dir).flatMap((f) => { const k = FEEDBACK.exec(f)?.[1]; return k === undefined ? [] : [{ f, k: Number(k) }]; })
+    .sort((a, b) => a.k - b.k).map(({ f }) => path.join(dir, f));
+
 /** A note a person left on a job: who, when, and their words. */
 const note = (title: string, by: string, now: Date, text: string) => `# ${title}\n\nBy: ${by}\nAt: ${now.toISOString()}\n\n${text.trim()}\n`;
 

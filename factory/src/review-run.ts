@@ -11,6 +11,7 @@ import { loadAgents, type Agent } from "./agents.ts";
 import { BUILD_FILE } from "./build.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
+import { personFeedback } from "./human.ts";
 import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
 import { agentsJson, lastResult } from "./intake-launch.ts";
 import { launchAgent } from "./launch.ts";
@@ -102,6 +103,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
     const shared = {
       issue, round: launched.round, risk, surface: launched.surface, worktree: wt.path, branch: wt.branch, base: wt.base,
       inputFile, diffFile, buildFile: fs.existsSync(buildFile) ? buildFile : null,
+      feedback: personFeedback(jobDir),
     };
 
     // The version gate is checked once for the whole round: it decides whether any reviewer may start.

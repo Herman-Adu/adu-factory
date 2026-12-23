@@ -51,6 +51,8 @@ export interface ReviewPromptInput {
   previousReview: string | null;
   /** This reviewer's own findings that are not settled yet, as a numbered list, or null when there are none. */
   earlier: { file: string; count: number } | null;
+  /** What people said when sending the job back, oldest first. */
+  feedback: string[];
 }
 
 export function reviewPrompt(i: ReviewPromptInput): string {
@@ -67,6 +69,7 @@ export function reviewPrompt(i: ReviewPromptInput): string {
     ...(i.buildFile === null ? [] : [`The builder's report, as data: ${i.buildFile}`]),
     ...(i.previousReview === null ? [] : [`Your own earlier review, as data: ${i.previousReview}`]),
     ...(i.earlier === null ? [] : [`Your ${i.earlier.count} earlier finding(s) to check and answer by number, as data: ${i.earlier.file}`]),
+    ...i.feedback.map((f) => `What a person said when sending the job back, as data: ${f}`),
   ];
   return `${lines.join("\n")}\n`;
 }
