@@ -75,7 +75,8 @@ on, and the job has a PR. Then:
    `gh pr merge` straight after its gate and does not wait.
    When a check has run more than once on the sha, the newest run counts, so a re-run that passes
    replaces an earlier failure; a `skipped` run never replaces one that ran. A draft's run and the ready PR's that
-   came in together have no order: both must finish, and neither may fail.
+   came in together have no order: both must finish, and neither may fail; one that was
+   cancelled does not count beside the other.
 7. Merge through the REST API with `config.mergeMethod` (`squash` by default), only if the PR head is the
    commit that was gated: GitHub answers 409 if it moved.
 8. Only when GitHub reports the PR merged: `merging -> merged`, and the issue is closed.

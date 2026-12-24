@@ -122,14 +122,17 @@ describe("checksVerdict: a run from before the PR became ready", () => {
     }
   });
 
-  it("of a push is not final: another workflow may report the check for the ready PR", () => {
+  it("of a push is not final, whatever its workflow's file says", () => {
     const pushed = run("verify", "success", { started: -300 });
-    const runs = [pushed, run("conventions", "success")];
-    const push = { ...flow(pushed, -302, { event: "push" }), file: "on: push" };
-    const forPr = (status) => ({ ...silent(2, { workflow: 2, status }), file: "types: [ready_for_review]\njobs:\n  build:\n  verify:\n    needs: build" });
-    expect(verdict(runs, { workflowRuns: [push] }).state).toBe("wait");
-    expect(verdict(runs, { workflowRuns: [push, forPr("in_progress")], now: LATER }).state).toBe("wait");
-    expect(verdict(runs, { workflowRuns: [push, { ...forPr("in_progress"), file: "jobs:\n  e2e:" }], now: LATER }).state).toBe("ok");
+    const workflowRuns = [{ ...flow(pushed, -302, { event: "push" }), file: "on: push" }];
+    expect(verdict([pushed, run("conventions", "success")], { workflowRuns }).state).toBe("wait");
+    expect(verdict([pushed, run("conventions", "success")], { workflowRuns, now: LATER }).state).toBe("ok");
+  });
+
+  it("another workflow that hangs does not hold up a check, also when its file has the check's name", () => {
+    const now = run("verify", "success");
+    const preview = { ...silent(3, { workflow: 9, status: "waiting" }), file: "run: npm run verify" };
+    expect(verdict([now, run("conventions", "success")], { workflowRuns: [flow(now, 2), preview] }).state).toBe("ok");
   });
 
   it("an older run of the workflow that hangs does not hold up the ready PR's", () => {
@@ -176,6 +179,14 @@ describe("checksVerdict: a draft's run and the ready PR's, whose events came in 
   it("a run of a later event replaces an earlier failure: a corrected title", () => {
     const [bad, good] = [run("conventions", "failure"), run("conventions", "success", { started: 45 })];
     expect(verdict([run("verify", "success"), bad, good], { workflowRuns: [flow(bad, 2), flow(good, 40)] }).state).toBe("ok");
+  });
+
+  it("away from the transition the newest decides, however close the two are", () => {
+    for (const [readyAt, first] of [[0, 3], [READY, 3600]]) {
+      const [bad, good] = [run("conventions", "failure", { started: first }), run("conventions", "success", { started: first + 6 })];
+      const verify = run("verify", "success");
+      expect(verdict([verify, bad, good], { readyAt, workflowRuns: [flow(bad, first), flow(good, first + 6, {})] }).state).toBe("ok");
+    }
   });
 });
 

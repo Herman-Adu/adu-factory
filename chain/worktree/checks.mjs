@@ -52,26 +52,24 @@ function startedByReady(run, rows, { readyAt, workflowRuns }) {
   return rows.some((r) => forPr.some((w) => w !== own && w.workflow_id === own?.workflow_id && w.check_suite_id === r.check_suite?.id));
 }
 
-/**
- * Is a workflow that may report this check running for the PR, without having reported it yet? Then what the check said
- * before is about to be replaced. It may when it has reported the check before, or its file has the name in it.
- */
-function isRunningAgain(name, rows, { workflowRuns }) {
+/** Is the check's own workflow running for the PR again, without having reported it yet? Then what it said is about to be replaced. */
+function isRunningAgain(rows, { workflowRuns }) {
   const workflows = rows.map((r) => workflowRunOf(r, workflowRuns)?.workflow_id);
   return workflowRuns.some(
     (w) =>
-      w.status !== "completed" && PR_EVENTS.includes(w.event) && (workflows.includes(w.workflow_id) || w.file?.includes(name)) &&
+      w.status !== "completed" && PR_EVENTS.includes(w.event) && workflows.includes(w.workflow_id) &&
       rows.every((r) => r.check_suite?.id !== w.check_suite_id && !(cameIn(r, workflowRuns) > Date.parse(w.created_at) + TOGETHER_MS)),
   );
 }
 
 /**
- * The run that decides among those since the PR became ready: the newest. Runs whose events came in together have no
- * order (one may be the draft's), so of those an unfinished one goes first, then a failed one, and one that was
- * cancelled, which is what a concurrency group does to the other, only when there is nothing else.
+ * The run that decides among those since the PR became ready: the newest. Just after the transition, runs whose events
+ * came in together have no order (one may be the draft's), so of those an unfinished one goes first, then a failed
+ * one, and one that was cancelled, which is what a concurrency group does to the other, only when nothing else is there.
  */
-function decidingRun(runs, workflowRuns) {
+function decidingRun(runs, { readyAt, workflowRuns }) {
   const last = newest(runs);
+  if (!readyAt || cameIn(last, workflowRuns) - readyAt > LATE_RUN_MS) return last;
   const rank = (r) => (r.status !== "completed" ? 0 : r.conclusion === "cancelled" ? 3 : ["success", "neutral"].includes(r.conclusion) ? 2 : 1);
   const together = runs.filter((r) => r === last || Math.abs(cameIn(r, workflowRuns) - cameIn(last, workflowRuns)) <= TOGETHER_MS);
   return together.toSorted((a, b) => rank(a) - rank(b) || b.id - a.id)[0];
@@ -95,12 +93,12 @@ function judgeSatisfied(name, ended, rows, head) {
 /** A check by its runs: those since the PR became ready decide, and a skipped one never hides one that ran. */
 function judgeRuns(name, rows, isNamed, head) {
   const { readyAt, workflowRuns, now } = head;
-  if (isRunningAgain(name, rows, head)) return { state: "wait", reason: `no ${name} run yet from the workflow that is running for the ready PR` };
+  if (isRunningAgain(rows, head)) return { state: "wait", reason: `no ${name} run yet from the workflow that is running for the ready PR` };
   const judge = (run) => (run.conclusion === "neutral" && !isNamed ? judgeSatisfied(name, [run], rows, head) : judgeRun(name, run));
 
   const ran = rows.filter((r) => !isSkipped(r));
   const current = ran.filter((r) => !(cameIn(r, workflowRuns) < (readyAt ?? 0)));
-  if (current.length > 0) return judge(decidingRun(current, workflowRuns));
+  if (current.length > 0) return judge(decidingRun(current, head));
 
   const skipped = rows.filter(isSkipped);
   const earlier = newest(ran);
@@ -183,9 +181,9 @@ function readyTime(gh, repo, pr, fromDraft) {
 }
 
 /**
- * The text of the workflow at `path`, at the head. It tells whether the workflow starts when a PR becomes ready, and
- * which checks it may report; a mention in a comment counts too, which only costs a wait. Null when it cannot be read:
- * GitHub's own workflows have no file in the repo.
+ * The text of the workflow at `path`, at the head. It tells whether the workflow starts when a PR becomes ready; a
+ * mention in a comment counts too, which costs a wait of LATE_RUN_MS. Null when it cannot be read: GitHub's own
+ * workflows have no file in the repo.
  */
 function workflowFile(gh, repo, sha, path) {
   try {
