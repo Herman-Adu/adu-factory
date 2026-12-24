@@ -2,7 +2,7 @@
 // returns a finding (ok, warn or fail, with the one-line fix). Nothing here writes, and nothing here
 // calls the network: `gh` and the filesystem reach a check only through `Probe`, so a test hands it
 // a fake. `bin/doctor.ts` builds the real probe.
-import { MANAGER_TOOLS, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
+import { MANAGER_TOOLS, ownWords, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { hashText } from "./agents.ts";
 import { installsAndVerifies } from "./ci-commands.ts";
@@ -119,11 +119,11 @@ function judgeChecks(probe: Probe, pm: PackageManager): Finding {
   const name = "package-manager";
   const text = probe.read("factory/checks.json");
   const parsed = ChecksSchema.safeParse(parseJson(text));
-  if (text !== null && !parsed.success) return fail(name, "factory/checks.json is not a valid list of checks, so no job can run", "fix it; the template's factory/checks.json shows the shape");
+  if (text !== null && !parsed.success) return fail(name, "factory/checks.json is not a valid list of checks, so no job can be built or gated", "fix it; the template's factory/checks.json shows the shape");
   // Corepack counts as foreign: the builder's allowed commands start with the package manager itself.
   const denied = (command: string) => command.split(/[&|;()]+/).some((part) => {
-    const tool = part.trim().split(/\s+/).find((w) => !/^\w+=/.test(w)) ?? "";
-    return tool === "corepack" || (MANAGER_TOOLS.includes(tool) && !pm.tools.includes(tool));
+    const [tool = ""] = ownWords(part.trim().split(/\s+/));
+    return /^(\w+=\S*\s+)*corepack\s/.test(part.trim()) || (MANAGER_TOOLS.includes(tool) && !pm.tools.includes(tool));
   });
   const foreign = (parsed.success ? parsed.data.checks : []).filter((c) => denied(c.command));
   if (foreign.length > 0) {

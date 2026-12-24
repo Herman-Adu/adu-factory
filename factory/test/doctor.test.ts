@@ -60,6 +60,9 @@ describe("ci contract", () => {
     ["npm in every form it always took", npm, "- run: (npm ci)", "- run: npm run verify>out.log"],
     ["npm in a flow mapping, and a longer script name", npm, "- {run: npm ci}", "- run: npm run verify:ci"],
     ["pnpm behind flags with values", pnpm, "- run: pnpm -C . --reporter append-only install", "- run: pnpm -w run verify > out.log"],
+    ["pnpm behind a wrapper", pnpm, "- run: if [ -f x ]; then pnpm install; fi", "- run: xvfb-run -a pnpm run verify"],
+    ["pnpm in a flow mapping, behind a quoted variable", pnpm, "- { name: Install, run: pnpm install }", '- run: NODE_OPTIONS="--a --b" pnpm -r --workspace-concurrency 1 run verify'],
+    ["yarn 1 folded over lines", yarn1, "- run: >-", "    yarn install", "    --frozen-lockfile", "- run: yarn verify"],
     ["yarn 1 behind a flag with a value", yarn1, "- run: yarn --frozen-lockfile --cache-folder .c", "- run: yarn verify"],
     ["yarn 4 behind a variable and Corepack", yarn4, "- run: CI=1 corepack yarn", "- run: (corepack yarn verify)"],
     ["yarn 2 told to be immutable", yarn2, "- run: yarn install --immutable", "- run: yarn verify"],
@@ -82,6 +85,7 @@ describe("ci contract", () => {
     ["a Yarn 1 install that may", yarn1, /`yarn install --frozen-lockfile` then `yarn run verify`/, "- run: yarn install", "- run: yarn verify"],
     ["no install: a step's name and `cache: yarn` are not one", yarn4, /`yarn install --immutable` then `yarn run verify`/, "- name: Set up yarn", "  run: corepack enable", "- run: yarn verify"],
     ["a Yarn 2 install that may: it is not the default there", yarn2, /does not run/, "- run: yarn install", "- run: yarn verify"],
+    ["yarn only enabled", yarn4, /does not run/, "- run: corepack enable yarn", "- run: npm install -g yarn", "- run: yarn verify"],
     ["a global install", pnpm, /does not run/, "- run: pnpm install -g turbo", "- run: pnpm verify"],
     ["an install that only writes the lockfile", pnpm, /does not run/, "- run: pnpm install --lockfile-only", "- run: pnpm verify"],
     ["steps only named so", pnpm, /does not run/, "- name: pnpm install", "  run: make", "- name: pnpm verify", "  run: make"],
@@ -103,9 +107,9 @@ describe("package manager", () => {
     assert.equal(check({}).level, "ok");
   });
   it("fails a check the builder would be denied, and names it", () => {
-    const f = check({ "pnpm-lock.yaml": "", "factory/checks.json": checks("pnpm test", "pnpm build && npm run typecheck", "CI=1 npm test", "corepack pnpm test") });
+    const f = check({ "pnpm-lock.yaml": "", "factory/checks.json": checks("pnpm test", "pnpm build && npm run typecheck", "CI=1 npm.cmd test", "corepack pnpm test") });
     assert.equal(f.level, "fail");
-    assert.match(f.message, /uses pnpm, so the builder cannot run: c1 \(pnpm build && npm run typecheck\), c2 \(CI=1 npm test\), c3 \(corepack pnpm test\)$/);
+    assert.match(f.message, /uses pnpm, so the builder cannot run: c1 \(pnpm build && npm run typecheck\), c2 \(CI=1 npm\.cmd test\), c3 \(corepack pnpm test\)$/);
   });
   it("fails a checks.json it cannot read, which would stop every job", () => {
     assert.match(check({ "factory/checks.json": "{" }).message, /not a valid list of checks/);
