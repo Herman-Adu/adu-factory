@@ -53,9 +53,10 @@ describe("install over what a repo already has", () => {
       "CLAUDE.md": "ours\n",
       "package.json": JSON.stringify({ scripts: { verify: "npm run lint", lint: "eslint .", test: "node --test" }, dependencies: {} }),
       "apps/cms/package.json": JSON.stringify({ dependencies: { "@strapi/strapi": "5" } }),
-      [STATION]: "Run `scripts/create.sh`, then scripts/missing.sh and scripts/verify.mjs.\n",
+      [STATION]: "Run `./scripts/create.sh`, then scripts/missing.sh and scripts/verify.mjs.\n",
       ".claude/skills/start-work/old-notes.md": "x\n",
-      ".claude/commands/make-pr.md": "x\n",
+      ".claude/commands/make-pr.md": "sh \"$ROOT/scripts/pr.sh\" and docs/scripts/other.sh\n",
+      "scripts/pr.sh": "x\n",
       "scripts/create.sh": "x\n",
       "scripts/other.sh": "x\n",
       "scripts/worktree/dev.sh": "x\n",
@@ -79,7 +80,7 @@ describe("install over what a repo already has", () => {
       for (const f of [TDD, STATION, old, "CLAUDE.md"]) assert.ok(!added.includes(f), f);
       assert.deepEqual(section(o, "replaced: differs"), [old]);
       assert.match(section(o, "kept, the project's own").join("\n"), /^CLAUDE\.md \(may be stale/);
-      assert.deepEqual(section(o, "left behind"), [".claude/commands/make-pr.md", ".claude/skills/start-work/old-notes.md", "scripts/create.sh", "scripts/worktree/dev.sh"]);
+      assert.deepEqual(section(o, "left behind"), [".claude/commands/make-pr.md", ".claude/skills/start-work/old-notes.md", "scripts/create.sh", "scripts/pr.sh", "scripts/worktree/dev.sh"]);
       assert.deepEqual(section(o, "package.json scripts whose name"), ['"verify" is now "npm run lint", and the chain needs "node scripts/verify.mjs"']);
       assert.match(o, /proposed worktree\.config\.json[^]*"steps": \[\s+"lint",\s+"test"\s+\]/);
       assert.match(o, /proposed factory\/config\.json[^]*"strapi-schema"/);
@@ -128,15 +129,19 @@ describe("install over what a repo already has", () => {
     for (const f of [GATE, "factory/bin/install.ts", "factory/dashboard/page.html"]) assert.match(lock.factory[f] ?? "", /^[0-9a-f]{64}$/, f);
 
     const own = "factory/agents/reviewer-ours.agent.md";
+    // Our text, but under a name that was never ours.
+    const copy = "factory/agents/reviewer-payments.agent.md";
+    fs.copyFileSync(path.join(target, "factory/agents/reviewer-security.agent.md"), path.join(target, copy));
     const edited = ["scripts/worktree.mjs", GATE, "factory/agents/approver.agent.md"];
     for (const f of edited) fs.appendFileSync(path.join(target, f), "// ours\n");
     fs.writeFileSync(path.join(target, own), "ours\n");
     const out = refused(target, [], /never shipped/);
     for (const f of edited) assert.ok(out.includes(`  ${f}\n`), f);
     assert.ok(out.includes(`  ${own}\n    the template no longer has it, so it would be removed`));
+    assert.ok(out.includes(`  ${copy}\n`), "a copy of our own agent");
     assert.match(h.node(target, ["factory/bin/doctor.ts"]).out, /FAIL chain-edited: [^\n]*factory\/src\/gate\.ts/);
 
-    assert.match(h.install(target, [...edited, own].flatMap((f) => ["--accept", f])).out, /pinned/);
+    assert.match(h.install(target, [...edited, own, copy].flatMap((f) => ["--accept", f])).out, /pinned/);
     for (const f of [GATE, "factory/agents/approver.agent.md"]) assert.equal(fs.readFileSync(path.join(target, f), "utf8"), text(f));
     assert.ok(!fs.existsSync(path.join(target, own)));
     assert.match(h.node(target, ["factory/bin/doctor.ts"]).out, /ok {3}chain-edited/);
@@ -178,10 +183,33 @@ describe("install over what a repo already has", () => {
   it("CI job names that are not the ones `finish` waits for stop it; the config, or a person's word, settles it", () => {
     const ci = "on: pull_request\njobs:\n  build:\n    name: Verify\n    steps: []\n";
     const target = h.repo("ci", { ".github/workflows/ci.yml": ci });
-    refused(target, [], /no workflow here reports: verify\. The jobs here report: Verify, conventions\./);
+    refused(target, [], /no workflow here reports on a pull request: verify\. The jobs that do report: conventions, Verify\./);
     assert.equal(h.install(target, ["--dry-run", "--accept-check", "verify"]).code, 0);
     fs.writeFileSync(path.join(target, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, requiredChecks: ["Verify"], verify: { steps: ["test"] } }));
     assert.equal(h.install(target, ["--dry-run"]).code, 0);
+
+    // One that never runs on a pull request reports nothing there.
+    const deploy = h.repo("ci-push", { ".github/workflows/deploy.yml": "on:\n  push:\n    branches: [main]\njobs:\n  verify:\n    steps: []\n" });
+    refused(deploy, [], /on a pull request: verify\./);
+    // The project's own conventions.yml is kept, so its job is what counts.
+    refused(h.repo("ci-own", { ".github/workflows/conventions.yml": "on: pull_request\njobs:\n  lint:\n    steps: []\n" }), [], /on a pull request: conventions\. The jobs that do report: lint\./);
+  });
+
+  it("names every link on a path it writes, and the dry run still lists the rest", (ctx) => {
+    const target = h.repo("links", { ".agents/tdd/SKILL.md": "ours\n", ".agents/src/x.ts": "ours\n", ".claude/skills/x/SKILL.md": "x\n", "factory/x": "x\n" });
+    try {
+      fs.symlinkSync(path.join(target, ".agents/tdd"), path.join(target, ".claude/skills/tdd"), "junction");
+      fs.symlinkSync(path.join(target, ".agents/src"), path.join(target, "factory/src"), "junction");
+    } catch {
+      return ctx.skip("cannot create a symlink here");
+    }
+    const r = h.install(target, ["--dry-run"]);
+    assert.equal(r.code, 1);
+    for (const link of ["tdd", "src"]) assert.equal(r.out.match(new RegExp(`[\\\\/]${link} is a symlink`, "g"))?.length, 1, r.out);
+    assert.ok(section(r.out, "added").includes("scripts/worktree.mjs"));
+    assert.ok(!section(r.out, "added").includes(TDD));
+    assert.equal(h.install(target).code, 1);
+    assert.equal(fs.readFileSync(path.join(target, ".agents/tdd/SKILL.md"), "utf8"), "ours\n");
   });
 });
 

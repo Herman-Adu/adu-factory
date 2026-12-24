@@ -66,12 +66,15 @@ export function chainFiles(root) {
   return files;
 }
 
+/** The directories of the factory's own code. */
+export const FACTORY_DIRS = ["factory/src", "factory/bin", "factory/dashboard"];
+
 /**
  * The factory's own code, which lands where it lies here. Agents are apart: install replaces that directory whole.
  * @param {string} root the template checkout
  * @returns {string[]}
  */
-export const factoryFiles = (root) => ["factory/src", "factory/bin", "factory/dashboard"].flatMap((dir) => walk(root, dir));
+export const factoryFiles = (root) => FACTORY_DIRS.flatMap((dir) => walk(root, dir));
 
 /** The Stop hook that refuses a station turn without the rung block. */
 export const STOP_HOOK_COMMAND = 'node "$CLAUDE_PROJECT_DIR/scripts/rungs-stop-hook.mjs"';

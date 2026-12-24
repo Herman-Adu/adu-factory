@@ -7,6 +7,7 @@ export interface ChainFile {
   kind: "owned" | "starter" | "config";
 }
 export function chainFiles(root: string): ChainFile[];
+export const FACTORY_DIRS: string[];
 export function factoryFiles(root: string): string[];
 export function withStopHook(settings: Record<string, any>): Record<string, any>;
 export function settingsText(settings: Record<string, any>): string;

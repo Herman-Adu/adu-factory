@@ -160,11 +160,18 @@ function reportsAs(job: string, check: string): boolean {
   return new RegExp(`^${literal.join(".*")}( \\(.*| / .*)?$`).test(check);
 }
 
-/** Which of these check names no job of these workflows reports, and the names the jobs do report. */
-export function unreportedChecks(workflows: string[], required: string[]): { missing: string[]; reported: string[] } {
-  const reported = [...new Set(workflows.flatMap((w) => jobsOf(withoutComments(w))).map((j) => j.check))];
-  return { missing: required.filter((name) => !reported.some((job) => reportsAs(job, name))), reported };
+/** May a pull request start this workflow? A push may, to the PR's own branch, unless the push is limited to some branches or tags. One whose `on:` cannot be found may. */
+function runsOnPullRequests(workflow: string): boolean {
+  const on = /^["']?on["']?:.*(?:\n(?:[ \t]+|- ).*|\n[ \t]*(?=\n))*/m.exec(workflow)?.[0];
+  return on === undefined || /\bpull_request/.test(on) || (/\bpush\b/.test(on) && !/\b(branches|tags):/.test(on));
 }
+
+/** The names under which the jobs of these workflows report on a pull request. */
+export const jobNamesOnPullRequests = (workflows: string[]): string[] =>
+  [...new Set(workflows.map(withoutComments).filter(runsOnPullRequests).flatMap(jobsOf).map((j) => j.check))];
+
+/** Does one of these jobs report this check? */
+export const reportedBy = (jobs: string[], check: string): boolean => jobs.some((job) => reportsAs(job, check));
 
 /**
  * The CI workflow is the repo's own file, so it is judged from its text, not by byte equality: the
@@ -209,10 +216,21 @@ export function checkPackage(probe: Probe, pm: PackageManager | null): Finding[]
 }
 
 /** A flag that sends the package manager to another package.json, or lets a script be missing. */
-const ELSEWHERE = /^(-w|-C|-F|-r|--(workspaces?|workspace-root|prefix|dir|cwd|filter|recursive|if-present)(=.*)?)$/;
+const ELSEWHERE = /^(-w|-ws|-C|-F|-r|--(workspaces?|workspace-root|prefix|dir|cwd|filter|recursive|if-present)(=.*)?)$/;
 
-/** The root's package.json scripts a command of checks.json is sure to need. One it cannot tell, such as `pnpm tsc` or a call in another folder, is left out. */
-function scriptsNeeded(command: string, pm: PackageManager): string[] {
+/** What pnpm and yarn do themselves, so that `pnpm audit` is not read as short for `pnpm run audit`. */
+const OWN_COMMANDS = new Set((
+  "access add approve-builds audit autoclean bin cache cat-file cat-index check ci completion config constraints create dedupe deploy dlx doctor env exec explain "
+  + "fetch find-hash generate-lock-entry get global help i import info init install install-test it la licenses link list ll ln login logout ls node npm outdated owner pack "
+  + "patch patch-commit patch-remove plugin policies prune publish rb rebuild remove restart rm root search self-update server set setup stage start stop store tag team un "
+  + "uninstall unlink unplug up update upgrade upgrade-interactive version versions view why workspace workspaces").split(" "));
+
+/**
+ * The root's package.json scripts a command of checks.json needs. One it cannot tell, such as a call in another folder or
+ * a selector of several scripts, is left out.
+ * @param installed may this name be an installed command instead? Asked for the forms that start one: `pnpm x`, `yarn x` and `yarn run x`
+ */
+function scriptsNeeded(command: string, pm: PackageManager, installed: (name: string) => boolean): string[] {
   const parts = command.replace(/["']/g, "").split(/[&|;()]+/).map((part) => ownWords(part.trim().split(/\s+/)));
   if (parts.some(([tool]) => tool === "cd" || tool === "pushd")) return [];
   return parts.flatMap(([tool, ...rest]) => {
@@ -221,7 +239,10 @@ function scriptsNeeded(command: string, pm: PackageManager): string[] {
     if (tool !== pm.name || args.some((a) => ELSEWHERE.test(a))) return [];
     const [verb, script] = args.filter((a) => !a.startsWith("-"));
     if (verb === "test") return ["test"];
-    return (verb === "run" || verb === "run-script") && script !== undefined ? [script] : [];
+    const run = verb === "run" || verb === "run-script";
+    const name = run ? script : pm.name !== "npm" && !OWN_COMMANDS.has(verb ?? "") ? verb : undefined;
+    if (name === undefined || !/^[\w:.-]+$/.test(name)) return [];
+    return (run && pm.name !== "yarn") || !installed(name) ? [name] : [];
   });
 }
 
@@ -231,11 +252,13 @@ export function checkScripts(probe: Probe, pm: PackageManager | null, steps: str
   const pkg = parseJson(probe.read("package.json")) as { scripts?: Record<string, string> } | undefined;
   if (pkg === undefined) return [];
   const checks = ChecksSchema.safeParse(parseJson(probe.read("factory/checks.json")));
-  // `yarn run` starts an installed command too.
-  const missing = (script: string) => pkg.scripts?.[script] === undefined && !(pm?.name === "yarn" && probe.read(`node_modules/.bin/${script}`) !== null);
+  // With nothing installed there is no telling, so any name may be a command.
+  const commands = probe.list("node_modules/.bin");
+  const installed = (command: string) => commands.length === 0 || commands.includes(command);
+  const missing = (script: string) => pkg.scripts?.[script] === undefined;
   const problems = [
-    ...steps.filter((s) => pkg.scripts?.[s] === undefined).map((s) => `\`${s}\` in worktree.config.json verify.steps`),
-    ...(checks.success && pm !== null ? checks.data.checks : []).flatMap((c) => scriptsNeeded(c.command, pm as PackageManager).filter(missing).map((s) => `\`${s}\` in factory/checks.json (${c.name}: ${c.command})`)),
+    ...steps.filter(missing).map((s) => `\`${s}\` in worktree.config.json verify.steps`),
+    ...(checks.success && pm !== null ? checks.data.checks : []).flatMap((c) => scriptsNeeded(c.command, pm as PackageManager, installed).filter(missing).map((s) => `\`${s}\` in factory/checks.json (${c.name}: ${c.command})`)),
   ];
   return [problems.length === 0
     ? ok(name, "every check names a package.json script that exists")

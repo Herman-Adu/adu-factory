@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { hashText, lf, lstatOrNull } from "./agents.ts";
-import { STATIONS, chainFiles, factoryFiles, shippedBefore } from "./chain-manifest.mjs";
+import { FACTORY_DIRS, STATIONS, chainFiles, factoryFiles, shippedBefore } from "./chain-manifest.mjs";
 import type { FactoryLock } from "./schemas.ts";
 
 const AGENTS = "factory/agents";
@@ -45,9 +45,11 @@ export function ownedFiles(template: string): OwnedFile[] {
   ];
 }
 
-/** The git object ids of texts that were once shipped; null when that history could not be read. */
+/** What was once shipped: git object ids, null when that history could not be read. */
 export interface Histories {
   template: () => Set<string> | null;
+  /** The texts the template had at this very path. */
+  at: (rel: string) => string[];
   upstream: () => Set<string> | null;
 }
 
@@ -60,7 +62,7 @@ function objectsIn(repo: string, ...refs: string[]): Set<string> {
 }
 
 /** The real histories, each read at most once and only when a file needs it. The upstream is cloned to a temporary directory. */
-export function realHistories(template: string): Histories {
+export function realHistories(template: string, at: Histories["at"]): Histories {
   const once = (read: () => Set<string>) => {
     let result: Set<string> | null | undefined;
     return () => {
@@ -75,6 +77,7 @@ export function realHistories(template: string): Histories {
     };
   };
   return {
+    at,
     template: once(() => objectsIn(template, "HEAD")),
     upstream: once(() => {
       const { source } = JSON.parse(fs.readFileSync(path.join(template, "chain/vendor/skills/vendor.lock.json"), "utf8")) as { source: string };
@@ -130,11 +133,9 @@ export function planOwned({ target, files, retired, lock, histories, accept }: {
   const last: Record<string, string> = { ...shippedBefore(lock ?? {}) };
   for (const [f, hash] of Object.entries(lock?.agents ?? {})) last[`${AGENTS}/${f}`] = hash;
 
-  const judge = (rel: string, bytes: Buffer, vendored: boolean, shippedOnce: string[]) => {
+  const judge = (rel: string, bytes: Buffer, shippedOnce: string[], vendored: boolean, inHistory: (text: string) => boolean) => {
     const text = lf(bytes.toString("utf8"));
-    const ids = [blobId(bytes), blobId(Buffer.from(text))];
-    const holds = (history: Set<string> | null) => ids.some((id) => history?.has(id));
-    if (last[rel] === hashText(text) || holds(histories.template()) || (vendored && holds(histories.upstream()))) return void shippedOnce.push(rel);
+    if (last[rel] === hashText(text) || inHistory(text)) return void shippedOnce.push(rel);
     if (accept.includes(rel) || accept.includes(skillFolder(rel) ?? rel)) return void plan.accepted.push(rel);
     plan.stopped.push(rel);
     if (vendored && histories.upstream() === null) plan.unchecked.push(rel);
@@ -148,12 +149,19 @@ export function planOwned({ target, files, retired, lock, histories, accept }: {
     }
     const bytes = fs.readFileSync(at);
     if (lf(bytes.toString("utf8")) === f.text) plan.unchanged.push(f.to);
-    else judge(f.to, bytes, f.vendored, plan.replaced);
+    else {
+      judge(f.to, bytes, plan.replaced, f.vendored, (text) => {
+        const ids = [blobId(bytes), blobId(Buffer.from(text))];
+        const holds = (history: Set<string> | null) => ids.some((id) => history?.has(id));
+        return holds(histories.template()) || (f.vendored && holds(histories.upstream()));
+      });
+    }
   }
-  // factory/agents is replaced as a whole, so a file only the project has there would go too.
+  // factory/agents is replaced as a whole, so a file only the project has there would go too. Nothing takes the place of
+  // these, so the text must be one the template had under that name: a copy of ours under a new name is the project's own.
   const shipped = new Set(files.map((f) => f.to));
   const goes = [...retired.filter((rel) => lstatOrNull(path.join(target, rel)) !== null), ...filesUnder(target, AGENTS).filter((rel) => !shipped.has(rel))];
-  for (const rel of goes) judge(rel, fs.readFileSync(path.join(target, rel)), false, plan.removed);
+  for (const rel of goes) judge(rel, fs.readFileSync(path.join(target, rel)), plan.removed, false, (text) => histories.at(rel).some((old) => lf(old) === text));
   return plan;
 }
 
@@ -163,6 +171,10 @@ export function unusableAccepts(accept: string[], files: OwnedFile[], plan: Owne
   return accept.filter((a) => !names.has(a));
 }
 
+/** The repo's scripts a text names: from the root, with `./` or a variable for the root before it or not. */
+const scriptsNamed = (text: string) =>
+  [...text.matchAll(/(?<![\w./-])(?:\.\/|"?\$\{?\w+\}?"?\/)?(scripts\/[\w./-]*\w)/g)].map((m) => path.posix.normalize(m[1] as string));
+
 /**
  * Files that belonged to stations or engine code this install replaces, and that nothing here uses: what else lies in
  * the folders the template fills, a slash command with a shipped skill's name, and the scripts an old station names.
@@ -171,14 +183,16 @@ export function unusableAccepts(accept: string[], files: OwnedFile[], plan: Owne
  */
 export function leftBehind(target: string, files: OwnedFile[], going: string[]): string[] {
   const ours = new Set([...files.map((f) => f.to), ...going]);
-  const skills = new Set(files.map((f) => skillFolder(f.to)).filter((s) => s !== null));
-  const found = ["scripts/worktree", "factory/src", "factory/bin", "factory/dashboard", ...skills].flatMap((dir) => filesUnder(target, dir));
-  for (const skill of skills) found.push(`.claude/commands/${path.posix.basename(skill)}.md`);
-  for (const f of files) {
-    if (!STATIONS.some((s) => f.to.startsWith(`${SKILLS}/${s}/`)) || !fs.existsSync(path.join(target, f.to))) continue;
-    const text = lf(fs.readFileSync(path.join(target, f.to), "utf8"));
-    if (text !== f.text) found.push(...[...text.matchAll(/(?<![\w./-])scripts\/[\w./-]*\w/g)].map((m) => path.posix.normalize(m[0])));
-  }
   const isFile = (rel: string) => fs.statSync(path.join(target, rel), { throwIfNoEntry: false })?.isFile() === true;
+  const skills = new Set(files.map((f) => skillFolder(f.to)).filter((s) => s !== null));
+  const found = ["scripts/worktree", ...FACTORY_DIRS, ...skills].flatMap((dir) => filesUnder(target, dir));
+  const command = (skill: string) => `.claude/commands/${path.posix.basename(skill)}.md`;
+  found.push(...[...skills].map(command));
+  const shippedText = new Map(files.map((f) => [f.to, f.text]));
+  for (const rel of [...files.map((f) => f.to).filter((to) => STATIONS.some((s) => to.startsWith(`${SKILLS}/${s}/`))), ...STATIONS.map(command)]) {
+    if (!isFile(rel)) continue;
+    const text = lf(fs.readFileSync(path.join(target, rel), "utf8"));
+    if (text !== shippedText.get(rel)) found.push(...scriptsNamed(text));
+  }
   return [...new Set(found)].filter((rel) => !ours.has(rel) && rel.split("/")[0] !== ".." && isFile(rel)).sort();
 }

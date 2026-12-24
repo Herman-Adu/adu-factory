@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { parseConfig, readConfig, type ChainConfig } from "../../chain/worktree/config.mjs";
 import { branchFromIssue, isValidBranch as chainIsValidBranch } from "../../chain/worktree/lib.mjs";
 import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
-import { type PreviousInstall, installChain } from "../src/chain.ts";
+import type { PreviousInstall } from "../src/chain.ts";
+import { installChain } from "./install-chain.ts";
 import { BRANCH, TITLE, TYPES, checkConventions } from "../src/conventions.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");

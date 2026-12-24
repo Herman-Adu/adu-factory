@@ -23,7 +23,7 @@ const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest
 const SETTINGS = ".claude/settings.json";
 
 /** The first component of `rel` under `root` that is a symlink (or junction), or null. A missing component is fine. */
-function symlinkIn(root: string, rel: string): string | null {
+export function symlinkIn(root: string, rel: string): string | null {
   let cur = root;
   for (const part of rel.split("/")) {
     cur = path.join(cur, part);
@@ -33,6 +33,9 @@ function symlinkIn(root: string, rel: string): string | null {
   }
   return null;
 }
+
+/** What install says of a link on a path it writes. */
+export const linkProblem = (link: string) => `${link} is a symlink; the install writes real files inside the target only. Replace it with a real file or directory and re-run`;
 
 export interface ChainInstall {
   /** Owned files written, path to sha256 (goes in the lock). */
@@ -123,13 +126,8 @@ export function templateHistory(template: string, from: string): string[] {
 export interface ChainPlan extends ChainInstall {
   /** Every file to write, path to text. */
   writes: Map<string, string>;
-}
-
-/** Decides and does it. */
-export function installChain(...args: Parameters<typeof planChain>): ChainInstall {
-  const plan = planChain(...args);
-  applyChain(args[1], plan);
-  return plan;
+  /** What must be put right first: with any, the plan is only for showing. */
+  problems: string[];
 }
 
 export function applyChain(target: string, { writes, removed }: ChainPlan): void {
@@ -142,7 +140,7 @@ export function applyChain(target: string, { writes, removed }: ChainPlan): void
 }
 
 /**
- * Writes nothing: whatever is wrong with the target throws here, before it is touched.
+ * Writes nothing: whatever is wrong with the target is in `problems`, before it is touched.
  * @param lock what the last install's lock recorded, if there is one
  * @param repo `owner/name` of the target, for `{{repo}}` in starters; null uses the last install's name, else a placeholder
  * @param history the texts the template has shipped for a starter; asked only when the lock has no hash for it
@@ -156,16 +154,22 @@ export function planChain(template: string, target: string, lock: PreviousInstal
   // The destination side too: a linked `.claude/skills` or `scripts/` would carry the writes
   // (and a later cleanup) out of the target, onto files the lock never described.
   // A starter that is itself a link, such as an AGENTS.md to CLAUDE.md, is the project's own and never written.
+  const problems = new Set<string>();
+  const behindLink = new Set<string>();
   const linked = new Set(list.filter((f) => f.kind === "starter" && symlinkIn(target, f.to) === path.join(target, f.to)).map((f) => f.to));
   for (const rel of [...list.map((f) => f.to), SETTINGS]) {
     const link = linked.has(rel) ? null : symlinkIn(target, rel);
-    if (link) throw new Error(`${link} is a symlink; the install writes real files inside the target only. Replace it with a real file or directory and re-run`);
+    if (link) {
+      problems.add(linkProblem(link));
+      behindLink.add(rel);
+    }
   }
 
-  const result: ChainPlan = { writes: new Map(), files: {}, starterLock: {}, repo: starterRepo(repo, previous.repo), starters: { written: [], updated: [], current: [], kept: [], deleted: [], stale: [] }, config: "kept", removed: [], warnings: [], settings: "unchanged" };
+  const result: ChainPlan = { problems: [], writes: new Map(), files: {}, starterLock: {}, repo: starterRepo(repo, previous.repo), starters: { written: [], updated: [], current: [], kept: [], deleted: [], stale: [] }, config: "kept", removed: [], warnings: [], settings: "unchanged" };
   const write = (rel: string, text: string) => void result.writes.set(rel, text);
 
   for (const f of list) {
+    if (behindLink.has(f.to)) continue;
     const bytes = fs.readFileSync(path.join(template, f.from));
     if (f.kind === "owned") {
       const text = render(bytes);
@@ -222,28 +226,33 @@ export function planChain(template: string, target: string, lock: PreviousInstal
     }
   }
 
-  const settingsPath = path.join(target, SETTINGS);
+  const settings = behindLink.has(SETTINGS) ? null : planSettings(path.join(target, SETTINGS));
+  if (typeof settings === "string") problems.add(settings);
+  else if (settings !== null) {
+    result.settings = settings.outcome;
+    if (settings.outcome !== "unchanged") write(SETTINGS, settings.text);
+  }
+  result.problems = [...problems];
+  return result;
+}
+
+/** The settings with the Stop hook in them, or why it cannot be merged in. */
+function planSettings(settingsPath: string): { outcome: ChainInstall["settings"]; text: string } | string {
   const existing = fs.existsSync(settingsPath);
   let current: Record<string, unknown> = {};
   if (existing) {
     try {
       current = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
     } catch {
-      throw new Error(".claude/settings.json is not valid JSON, so the Stop hook cannot be merged into it; fix it and re-run");
+      return ".claude/settings.json is not valid JSON, so the Stop hook cannot be merged into it; fix it and re-run";
     }
   }
   const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
   const hooks = isObject(current) ? current["hooks"] : undefined;
   if (!isObject(current) || (hooks !== undefined && (!isObject(hooks) || (hooks["Stop"] !== undefined && !Array.isArray(hooks["Stop"]))))) {
-    throw new Error(".claude/settings.json is not shaped so the Stop hook can be merged into it (an object whose hooks.Stop is a list); fix it and re-run");
+    return ".claude/settings.json is not shaped so the Stop hook can be merged into it (an object whose hooks.Stop is a list); fix it and re-run";
   }
-  const merged = settingsText(withStopHook(current));
-  if (!existing) {
-    write(SETTINGS, merged);
-    result.settings = "written";
-  } else if (merged !== fs.readFileSync(settingsPath, "utf8").replace(/\r\n/g, "\n")) {
-    write(SETTINGS, merged);
-    result.settings = "merged";
-  }
-  return result;
+  const text = settingsText(withStopHook(current));
+  if (!existing) return { outcome: "written", text };
+  return { outcome: text === fs.readFileSync(settingsPath, "utf8").replace(/\r\n/g, "\n") ? "unchanged" : "merged", text };
 }
