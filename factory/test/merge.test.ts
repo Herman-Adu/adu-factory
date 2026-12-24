@@ -437,6 +437,7 @@ describe("runMerge with the real reader and wait", () => {
           if (route.includes("/rules/")) return [];
           if (route.includes("/events")) return [{ event: "ready_for_review", created_at: "2026-12-16T00:00:00Z" }];
           if (route.includes("/status")) return [{ statuses: [] }];
+          if (route.includes("/actions/runs")) return [{ workflow_runs: [] }];
           log.push(`read ${/commits\/(\w+)\//.exec(route)?.[1]}`);
           return [{ check_runs: script[Math.min(reads++, script.length - 1)] }];
         },

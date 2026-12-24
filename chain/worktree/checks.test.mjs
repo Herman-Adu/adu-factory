@@ -75,50 +75,61 @@ describe("checksVerdict: the named checks", () => {
 
 describe("checksVerdict: a run from before the PR became ready", () => {
   const before = { started: -90 };
-  const later = { now: READY + 121_000 };
+  const LATER = READY + 121_000;
+  /** Both named checks, each in a workflow of its own: verify's runs on ready_for_review, conventions' does not. */
+  const drafted = (conclusion) => {
+    const [v, c] = [run("verify", conclusion, before), run("conventions", conclusion, before)];
+    return { v, c, workflowRuns: [{ ...flow(v, -92), runsOnReady: true }, { ...flow(c, -92, { workflow: 2 }), runsOnReady: false }] };
+  };
 
-  it("its success stands once the runs that ready started are listed, for a check that did not run again", () => {
-    const c = run("conventions", "success", before);
-    expect(verdict([run("verify", "skipped", before), c]).state).toBe("wait");
-    expect(verdict([run("verify", "skipped", before), c, pending("verify")])).toMatchObject({ state: "wait", reason: "verify is in_progress" });
-    expect(verdict([run("verify", "skipped", before), c, run("verify", "success")]).state).toBe("ok");
+  it("is the last word of a workflow that does not run on ready_for_review", () => {
+    const { v, c, workflowRuns } = drafted("success");
+    expect(verdict([v, c], { workflowRuns })).toMatchObject({ state: "wait", names: ["verify"], reason: "no verify run since the PR became ready" });
+    const again = run("verify", "success");
+    expect(verdict([v, c, again], { workflowRuns: [...workflowRuns, flow(again, 2)] }).state).toBe("ok");
+    const failed = drafted("failure");
+    expect(verdict([failed.v, failed.c], { workflowRuns: failed.workflowRuns })).toMatchObject({ state: "fail", names: ["conventions"] });
   });
 
-  it("with no run started by ready, it stands after two minutes: CI may not run on ready_for_review", () => {
-    const old = [run("verify", "success", before), run("conventions", "success", before)];
-    expect(verdict(old)).toMatchObject({ state: "wait", reason: "no verify run since the PR became ready; no conventions run since the PR became ready" });
-    expect(verdict(old, later).state).toBe("ok");
+  it("of a workflow that does, or of an app, it counts only when a late run would be listed", () => {
+    for (const [conclusion, state] of [["success", "ok"], ["failure", "fail"], ["cancelled", "cancelled"]]) {
+      const { v, workflowRuns } = drafted(conclusion);
+      const runs = [v, run("conventions", "success")];
+      for (const flows of [workflowRuns, []]) {
+        expect(verdict(runs, { workflowRuns: flows }).state).toBe("wait");
+        expect(verdict(runs, { workflowRuns: flows, now: LATER }).state).toBe(state);
+      }
+    }
   });
 
-  it("it does not stand in the first half minute, while the other new runs may not all be listed", () => {
-    const runs = [run("verify", "success", before), run("conventions", "success")];
-    expect(verdict(runs, { now: READY + 30_000 }).state).toBe("wait");
-    expect(verdict(runs).state).toBe("ok");
-  });
-
-  it("nothing it said stands while its own workflow runs again and has not reported it", () => {
+  it("does not count while its own workflow runs again and has not reported it", () => {
     for (const conclusion of ["success", "failure", "cancelled"]) {
-      const old = run("verify", conclusion, before);
-      const runs = [old, run("conventions", "success")];
-      const again = (status) => ({ now: READY + 600_000, workflowRuns: [flow(old, -92), silent(2, { status })] });
+      const { v, workflowRuns } = drafted(conclusion);
+      const again = (status) => ({ now: LATER, workflowRuns: [...workflowRuns, silent(2, { status })] });
+      const runs = [v, run("conventions", "success")];
       expect(verdict(runs, again("in_progress"))).toMatchObject({ state: "wait", reason: "no verify run yet from the workflow that is running for the ready PR" });
-      expect(verdict(runs, again("completed")).state === "wait").toBe(false);
-      expect(verdict(runs, { ...again("in_progress"), draftedAt: READY - 30_000 }).state).toBe("wait");
+      expect(verdict(runs, again("completed")).names).toContain("verify");
     }
   });
 
-  it("from before the PR went back to draft, it does not stand on another check's new run", () => {
-    const runs = [run("verify", "success", { started: -600 }), run("conventions", "success")];
-    expect(verdict(runs, { draftedAt: READY - 300_000 })).toMatchObject({ state: "wait", names: ["verify"] });
-    expect(verdict(runs, { draftedAt: READY - 300_000, ...later }).state).toBe("ok");
+  it("is one by its event, however late the draft's job starts", () => {
+    for (const conclusion of ["success", "failure", "cancelled"]) {
+      const late = run("verify", conclusion, { started: 20 });
+      const runs = [late, run("conventions", "success")];
+      expect(verdict(runs, { workflowRuns: [flow(late, -30)] }).state).toBe("wait");
+      // The push and the ready transition together: the draft's run ends while the ready PR's has yet to report.
+      expect(verdict(runs, { workflowRuns: [flow(late, 5), silent(5, { status: "in_progress" })] }).state).toBe("wait");
+    }
   });
 
-  it("its failure or cancellation is no verdict until a new run has had time to be listed", () => {
-    for (const conclusion of ["cancelled", "failure"]) {
-      const runs = [run("verify", conclusion, before), run("conventions", "success")];
-      expect(verdict(runs).state).toBe("wait");
-      expect(verdict(runs, later).state).toBe(conclusion === "failure" ? "fail" : "cancelled");
-    }
+  it("an older run of the workflow that hangs does not hold up the ready PR's", () => {
+    const now = run("verify", "success");
+    expect(verdict([now, run("conventions", "success")], { workflowRuns: [silent(-90, { status: "waiting" }), flow(now, 2)] }).state).toBe("ok");
+  });
+
+  it("a check that skipped the draft waits for its run on the ready PR", () => {
+    const runs = [run("verify", "skipped", { started: -300 }), run("verify", "success", before), run("conventions", "success")];
+    expect(verdict(runs, { now: LATER }).state).toBe("wait");
   });
 });
 
@@ -289,16 +300,34 @@ describe("checksReader", () => {
     expect(["/rules/", "/events", "/check-runs"].map(times)).toEqual([1, 1, 2]);
   });
 
-  it("reads the workflow runs only when a check has no verdict of the ready PR alone", () => {
-    const gh = world({ "/check-runs": [{ check_runs: [run("Verify", "success"), run("lint", "success")] }] });
-    expect(read(gh)(SHA).state).toBe("ok");
-    expect(gh.asked.filter((r) => r.includes("/actions/runs")).length).toBe(0);
+  /** The workflow file's text, and a success from before the PR became ready. */
+  const drafted = (text) => {
+    const old = run("Verify", "success", { started: -90 });
+    const gh = world({ "/branches/main": { protected: false }, "/check-runs": [{ check_runs: [old] }], "/actions/runs": [{ workflow_runs: [{ ...flow(old, -92), path: ".github/workflows/ci.yml" }] }] });
+    const { get } = gh;
+    gh.get = (route) => {
+      if (!route.includes("/contents/")) return get(route);
+      gh.asked.push(route);
+      if (text === null) throw new Error("HTTP 404");
+      return { content: Buffer.from(text).toString("base64") };
+    };
+    return gh;
+  };
+
+  it("reads from the workflow's file, once, whether it runs on ready_for_review", () => {
+    const gh = drafted("on: pull_request");
+    const reader = read(gh);
+    expect([reader(SHA).state, reader(SHA).state]).toEqual(["ok", "ok"]);
+    expect(gh.asked.filter((r) => r.includes("/contents/"))).toEqual([`repos/{owner}/{repo}/contents/.github/workflows/ci.yml?ref=${SHA}`]);
+    expect(read(drafted("types: [opened, ready_for_review]"))(SHA).state).toBe("wait");
+    expect(read(drafted(null))(SHA).state).toBe("wait");
   });
 
-  it("knows a success from before the PR went back to draft", () => {
-    const events = [event("ready_for_review", -900), event("convert_to_draft", -300), event("ready_for_review", 0)];
-    const runs = [{ check_runs: [run("Verify", "success", { started: -600 }), run("lint", "success")] }];
-    expect(read(world({ "/issues/9/events": events, "/check-runs": runs }))(SHA)).toMatchObject({ state: "wait", names: ["Verify"] });
+  it("reads the workflow runs before the check runs, so one that ends in between is not taken for done without its check", () => {
+    const gh = world();
+    read(gh)(SHA);
+    const nth = (part) => gh.asked.findIndex((r) => r.includes(part));
+    expect(nth("/actions/runs")).toBeLessThan(nth("/check-runs"));
   });
 
   it("nothing named and nothing required is a refusal", () => {

@@ -151,7 +151,7 @@ function jobsOf(workflow: string): Array<{ check: string; condition: string }> {
  */
 function reportsAs(job: string, check: string): boolean {
   const literal = job.split(/\$\{\{.*?\}\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return new RegExp(`^${literal.join(".+")}( \\(.*| / .*)?$`).test(check);
+  return new RegExp(`^${literal.join(".*")}( \\(.*| / .*)?$`).test(check);
 }
 
 /**

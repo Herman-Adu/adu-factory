@@ -66,8 +66,8 @@ on, and the job has a PR. Then:
    in the README, "Required checks"): the names in `worktree.config.json` must succeed, and what else GitHub
    requires, by rulesets or classic protection, must finish without failing. With neither, the merge is
    refused. The checks are read every 3s. A check that fails on the ready PR stops the wait at once, and a
-   cancelled one is re-run once. What a check said before the PR became ready counts only when no new run of it
-   is on its way. A read that fails is tried again, five times in a row at most. The wait is capped at 10 minutes (`CHECKS_TIMEOUT_MS` in `factory/src/merge-checks.ts`: about 17
+   cancelled one is re-run once. What a check said before the PR became ready counts at once when its workflow
+   does not run on `ready_for_review`, and otherwise only when no new run of it turns up within two minutes. A read that fails is tried again, five times in a row at most. The wait is capped at 10 minutes (`CHECKS_TIMEOUT_MS` in `factory/src/merge-checks.ts`: about 17
    times the slowest `CI` run, 34s, of the last 40, measured 2026-12-16) unless `checksTimeoutMinutes` says
    otherwise; a check that never reports, or is still running at the cap, is a timeout. Another job waits for
    its merge turn that long plus 20 minutes.

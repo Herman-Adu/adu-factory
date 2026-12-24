@@ -57,7 +57,7 @@ describe("ci contract", () => {
 
   it("finds the job by the names in the config: its id, its `name`, a matrix or a called workflow", () => {
     const job = (head: string) => currentCi.replace(/^ {2}verify:$/m, head);
-    for (const [head, name] of [["  build:", "build"], ["  build:\n    name: Verify", "Verify"], ['  build:\n    name: "Build and test"', "Build and test"], ["  build:", "build (24)"], ["  build:", "build / unit"], ["  build:\n    name: Build (${{ matrix.app }})", "Build (web)"], ["  build:\n    name: Build ${{ matrix.app }} [x]", "Build web [x]"]] as const) {
+    for (const [head, name] of [["  build:", "build"], ["  build:\n    name: Verify", "Verify"], ['  build:\n    name: "Build and test"', "Build and test"], ["  build:", "build (24)"], ["  build:", "build / unit"], ["  build:\n    name: Build (${{ matrix.app }})", "Build (web)"], ["  build:\n    name: Build ${{ matrix.app }} [x]", "Build web [x]"], ["  build:\n    name: Test${{ matrix.exp && ' (exp)' || '' }}", "Test"]] as const) {
       assert.equal(checkCiContract(job(head), npm, [name]).level, "ok", `${head} as ${name}`);
     }
     assert.match(checkCiContract(job("  build:\n    name: Verify"), npm, ["build"]).message, /^no job named `build`$/);
