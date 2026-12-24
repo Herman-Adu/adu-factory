@@ -298,6 +298,9 @@ if (dryRun) {
   for (const [rel, text] of Object.entries({ ...starters, ...(chain.config === "written" ? { [CONFIG]: chain.writes.get(CONFIG) as string } : {}) })) {
     if (rel !== CONVENTIONS) console.log(`\nproposed ${rel}, from what this repo has. To change it, save your own there before you install:\n${text.trimEnd()}`);
   }
+  if (chainConfig === null && chain.config === "kept") {
+    console.log(`\nproposed in place of the ${CONFIG} the new scripts cannot read; bring over the settings that still apply:\n${worktreeConfigStarter(fs.readFileSync(path.join(template, "chain/templates", CONFIG), "utf8"), pm, scripts).trimEnd()}`);
+  }
   console.log("\nThe install also lists factory/jobs/ in .gitignore and creates the queue and waiting labels on GitHub, where missing.");
 }
 if (blocked.length > 0) fail(`${dryRun ? "the install would stop" : "stopped, nothing was changed"}:\n${blocked.map((b) => `- ${b}`).join("\n")}${dryRun ? "" : "\nSee everything it would do: add --dry-run"}`);

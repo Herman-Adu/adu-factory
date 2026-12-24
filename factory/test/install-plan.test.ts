@@ -172,6 +172,7 @@ describe("install over what a repo already has", () => {
     refused(target, [], /"schemaVersion" must be 1|checks\.json is kept/);
     const out = refused(target, ["--dry-run"], /checks\.json is kept[^]*"schemaVersion" must be 1[^]*start-work\/SKILL\.md/);
     assert.ok(section(out, "added").includes("scripts/worktree.mjs"));
+    assert.match(out, /proposed in place of the worktree\.config\.json[^]*"verify": \{/);
   });
 
   it("CI job names that are not the ones `finish` waits for stop it; the config, or a person's word, settles it", () => {
