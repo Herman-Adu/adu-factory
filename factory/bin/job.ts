@@ -42,6 +42,7 @@ import { runApprover } from "../src/approve-run.ts";
 import { runGate } from "../src/gate.ts";
 import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
+import { runEngine } from "../src/engine.ts";
 import { mergeLine, reconcileJob, runMerge } from "../src/merge.ts";
 import { sleepSync, waitForChecks } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
@@ -69,16 +70,11 @@ class Usage extends Error {}
 /** The finished job's worktree and branches, removed; the problems for a person to finish. */
 const cleanupIssue = (root: string, issue: number): string[] => cleanupJob(issue, gitCleanupDeps(root));
 
-/** The branch and path for an issue, made by the repo's own worktree script, never by hand. */
+/** The branch and path for an issue, made by the chain's worktree engine, never by hand. */
 function makeWorktree(root: string, issue: number): WorktreeInfo {
-  const script = path.join(root, "factory/bin/worktree.ts");
-  const run = (...a: string[]) => {
-    const p = spawnSync(process.execPath, [script, ...a], { cwd: root, encoding: "utf8" });
-    if (p.status !== 0) throw new Error(`worktree ${a[0]} failed: ${(p.stderr || p.stdout).trim()}`);
-    return p.stdout.trim().split(/\r?\n/).at(-1) as string;
-  };
-  const branch = run("name", String(issue));
-  return { path: run("create", branch), branch, base: loadWorktreeConfig(root).base };
+  const last = (...a: string[]) => runEngine(root, ...a).stdout.split(/\r?\n/).at(-1) as string;
+  const branch = last("name", String(issue));
+  return { path: last("create", branch), branch, base: loadWorktreeConfig(root).base };
 }
 
 /** The roles this repo has an agent for, from factory/agents. */

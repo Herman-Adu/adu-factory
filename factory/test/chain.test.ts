@@ -10,10 +10,10 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
 import { type PreviousInstall, installChain } from "../src/chain.ts";
 import { CHAIN_REQUIRED_CHECKS } from "../src/doctor.ts";
-import { BRANCH, TITLE, TYPES, branchFromIssue, checkConventions } from "../src/conventions.ts";
+import { BRANCH, TITLE, TYPES, checkConventions } from "../src/conventions.ts";
 
 // The engine is untyped plain JS on purpose; load it without a declaration file.
-const { branchFromIssue: chainBranchFromIssue, isValidBranch: chainIsValidBranch } = createRequire(import.meta.url)("../../chain/worktree/lib.mjs") as {
+const { branchFromIssue, isValidBranch: chainIsValidBranch } = createRequire(import.meta.url)("../../chain/worktree/lib.mjs") as {
   branchFromIssue: (i: object) => string;
   isValidBranch: (n: string) => boolean;
 };
@@ -383,18 +383,24 @@ describe("repoOfRemote", () => {
 });
 
 describe("what install copies is self-contained", () => {
-  // install copies factory/src and factory/bin into a target and nothing from chain/, so a
-  // relative import that leaves factory/ is unresolved there.
-  it("no file under factory/src, factory/bin or factory/dashboard imports from outside factory/", () => {
+  // install copies factory/ and the chain's owned files into a target, and nothing from chain/ itself,
+  // so an import of anything else is unresolved there.
+  const shipped = new Set(chainFiles(template).filter((f) => f.kind === "owned").map((f) => f.to));
+  const importsOf = (file: string) =>
+    [...read(file).matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']*)["']/g)].map((m) => path.relative(template, path.resolve(path.dirname(file), m[1]!)).replaceAll("\\", "/"));
+
+  it("factory code imports only from factory/ and from what the chain ships to scripts/", () => {
     for (const dir of ["factory/src", "factory/bin", "factory/dashboard"]) {
       for (const name of fs.readdirSync(path.join(template, dir))) {
-        const file = path.join(template, dir, name);
-        for (const m of read(file).matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']*)["']/g)) {
-          const resolved = path.resolve(path.dirname(file), m[1]!);
-          assert.ok(!path.relative(path.join(template, "factory"), resolved).startsWith(".."), `${dir}/${name} imports ${m[1]}`);
+        for (const to of importsOf(path.join(template, dir, name))) {
+          assert.ok(to.startsWith("factory/") || (to.startsWith("scripts/") && shipped.has(to)), `${dir}/${name} imports ${to}`);
         }
       }
     }
+  });
+
+  it("the manifest imports nothing: sync makes scripts/ from it, so it must load while scripts/ is missing or broken", () => {
+    assert.deepEqual(importsOf(path.join(template, "factory/src/chain-manifest.mjs")), []);
   });
 });
 
@@ -435,8 +441,7 @@ describe("the stations and this repo's conventions workflow agree", () => {
 
   it("every branch start-work names passes the conventions check", () => {
     for (const issue of issues) {
-      const name = chainBranchFromIssue(issue);
-      assert.equal(name, branchFromIssue(issue), "the two name derivations differ");
+      const name = branchFromIssue(issue);
       assert.deepEqual(checkConventions("feat: ok", name), [], name);
     }
   });

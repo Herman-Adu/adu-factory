@@ -4,7 +4,7 @@
 // read) always refuses: that is the safe side, and costs at most a manual delete.
 import fs from "node:fs";
 
-import { isAlive } from "./worktree.ts";
+import { isAlive } from "../../scripts/worktree/proc.mjs";
 
 const write = (file: string, now: Date) =>
   fs.writeFileSync(file, `${JSON.stringify({ startedAt: now.toISOString(), pid: process.pid })}\n`, { flag: "wx" });

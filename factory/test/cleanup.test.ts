@@ -1,21 +1,20 @@
 // What a finished job leaves behind: rules with stubbed git, then the real git half against a real repository.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, describe, it } from "node:test";
 
 import { cleanupJob, type CleanupDeps } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
 
-function stub(over: Partial<CleanupDeps> = {}, dirty = false) {
+function stub(over: Partial<CleanupDeps> = {}) {
   const log: string[] = [];
   const deps: CleanupDeps = {
-    findWorktree: () => ({ path: "/wt", branch: "feat/7-x" }),
-    findBranch: () => null,
-    isDirty: () => dirty,
-    removeWorktree: (p) => { log.push(`remove ${p}`); },
+    findBranch: () => "feat/7-x",
+    removeWorktree: (b) => { log.push(`remove ${b}`); },
     deleteLocalBranch: (b) => { log.push(`local ${b}`); },
     deleteRemoteBranch: (b) => { log.push(`remote ${b}`); },
     ...over,
@@ -27,24 +26,19 @@ describe("cleanupJob: the rules", () => {
   it("removes the worktree, then deletes the local and remote branch", () => {
     const s = stub();
     assert.deepEqual(cleanupJob(7, s.deps), []);
-    assert.deepEqual(s.log, ["remove /wt", "local feat/7-x", "remote feat/7-x"]);
+    assert.deepEqual(s.log, ["remove feat/7-x", "local feat/7-x", "remote feat/7-x"]);
   });
 
-  it("keeps a dirty worktree and its branch, and names the path", () => {
-    const s = stub({}, true);
+  it("keeps both branches when the worktree is not removed, and says why", () => {
+    const s = stub({ removeWorktree: () => { throw new Error("/wt has uncommitted or untracked files"); } });
     const problems = cleanupJob(7, s.deps);
     assert.deepEqual(s.log, []);
-    assert.match(problems.join(), /\/wt has uncommitted or untracked files/);
-  });
-
-  it("with no worktree, still deletes the branch it finds", () => {
-    const s = stub({ findWorktree: () => null, findBranch: () => "feat/7-x" });
-    assert.deepEqual(cleanupJob(7, s.deps), []);
-    assert.deepEqual(s.log, ["local feat/7-x", "remote feat/7-x"]);
+    assert.equal(problems.length, 1);
+    assert.match(problems.join(), /branch feat\/7-x.*kept: \/wt has uncommitted or untracked files/);
   });
 
   it("with nothing to clean, does nothing", () => {
-    const s = stub({ findWorktree: () => null });
+    const s = stub({ findBranch: () => null });
     assert.deepEqual(cleanupJob(7, s.deps), []);
     assert.deepEqual(s.log, []);
   });
@@ -54,16 +48,20 @@ describe("cleanupJob: the rules", () => {
     const problems = cleanupJob(7, s.deps);
     assert.match(problems.join(), /local branch feat\/7-x: locked/);
     assert.ok(s.log.includes("remote feat/7-x"));
-    assert.equal(cleanupJob(7, stub({ removeWorktree: () => { throw new Error("busy"); } }).deps).length, 1);
-    assert.equal(cleanupJob(7, stub({ findWorktree: () => { throw new Error("git gone"); } }).deps).length, 1);
+    assert.equal(cleanupJob(7, stub({ findBranch: () => { throw new Error("git gone"); } }).deps).length, 1);
   });
 });
 
-describe("gitCleanupDeps: against a real repository and remote", () => {
+describe("gitCleanupDeps: against a real repository and remote", { timeout: 120_000 }, () => {
+  const engine = path.resolve(import.meta.dirname, "../../scripts/worktree.mjs");
+  const undo: Array<() => void> = [];
+  afterEach(() => { for (const f of undo.splice(0).reverse()) f(); });
+
   const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
   function repo() {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cleanup-test-")));
+    undo.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
     const remote = path.join(dir, "remote.git");
     const root = path.join(dir, "repo");
     git(dir, "init", "--bare", "-b", "main", remote);
@@ -72,14 +70,31 @@ describe("gitCleanupDeps: against a real repository and remote", () => {
     git(root, "config", "user.name", "t");
     git(root, "config", "commit.gpgsign", "false");
     fs.writeFileSync(path.join(root, "a.txt"), "a");
+    fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] } }));
     git(root, "add", ".");
     git(root, "commit", "-m", "init");
     git(root, "push", "origin", "main");
     const wt = path.join(dir, "worktrees", "feat-7-x");
     git(root, "worktree", "add", "-b", "feat/7-x", wt);
     git(wt, "push", "origin", "feat/7-x");
-    return { root, wt, remote };
+    return { dir, root, wt, remote };
   }
+  const freeTcpPort = () => new Promise<number>((resolve) => {
+    const s = net.createServer().listen(0, () => {
+      const { port } = s.address() as net.AddressInfo;
+      s.close(() => resolve(port));
+    });
+  });
+  /** A dev server whose command line names the worktree, as a real one's does. */
+  async function withDevServer({ dir, root, wt }: ReturnType<typeof repo>): Promise<number> {
+    const port = await freeTcpPort();
+    const server = path.join(dir, "server.mjs");
+    fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});`);
+    const config = { schemaVersion: 1, devServer: { command: ["node", server, wt], port }, verify: { steps: ["test"] } };
+    fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify(config));
+    return port;
+  }
+  const answers = (port: number) => fetch(`http://localhost:${port}/`).then((r) => r.ok, () => false);
   const trees = (root: string) => git(root, "worktree", "list", "--porcelain");
   const branches = (root: string) => git(root, "branch", "--list");
   const remotes = (remote: string) => git(remote, "branch", "--list");
@@ -108,6 +123,51 @@ describe("gitCleanupDeps: against a real repository and remote", () => {
     assert.ok(fs.existsSync(path.join(wt, "stray.txt")));
     assert.ok(branches(root).includes("feat/7-x"));
     assert.ok(remotes(remote).includes("feat/7-x"));
+  });
+
+  it("stops the job's dev server first, also when the worktree is then kept as dirty", async () => {
+    const r = repo();
+    const port = await withDevServer(r);
+    undo.push(() => { if (fs.existsSync(path.join(r.wt, ".dev-server.json"))) spawnSync(process.execPath, [engine, "dev", "stop", r.wt], { cwd: r.root }); });
+    assert.equal(spawnSync(process.execPath, [engine, "dev", "start", r.wt], { cwd: r.root, encoding: "utf8" }).status, 0);
+    assert.equal(await answers(port), true);
+
+    fs.writeFileSync(path.join(r.wt, "stray.txt"), "unsaved");
+    assert.match(cleanupJob(7, gitCleanupDeps(r.root)).join(), /stray\.txt/);
+    assert.equal(await answers(port), false, "the job is over, so its server is too");
+    assert.ok(fs.existsSync(path.join(r.wt, "stray.txt")));
+
+    fs.rmSync(path.join(r.wt, "stray.txt"));
+    assert.deepEqual(cleanupJob(7, gitCleanupDeps(r.root)), []);
+    assert.ok(!fs.existsSync(r.wt));
+  });
+
+  it("does not kill a recorded pid that now belongs to another process", async () => {
+    const r = repo();
+    const port = await withDevServer(r);
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    undo.push(() => other.kill());
+    fs.writeFileSync(path.join(r.wt, ".dev-server.json"), JSON.stringify({ pid: other.pid, port }));
+    assert.deepEqual(cleanupJob(7, gitCleanupDeps(r.root)), []);
+    assert.ok(process.kill(other.pid as number, 0), "still running");
+    assert.ok(!fs.existsSync(r.wt));
+  });
+
+  it("refuses to remove the worktree it is run from", () => {
+    const { root, wt } = repo();
+    const cwd = process.cwd();
+    undo.push(() => process.chdir(cwd));
+    process.chdir(wt);
+    assert.match(cleanupJob(7, gitCleanupDeps(root)).join(), /run from inside/);
+    assert.ok(trees(root).includes("feat/7-x"));
+  });
+
+  it("keeps the branches while a worktree git no longer lists is still on disk", () => {
+    const { root, wt } = repo();
+    git(root, "worktree", "remove", wt);
+    fs.mkdirSync(wt);
+    assert.match(cleanupJob(7, gitCleanupDeps(root)).join(), /still on disk/);
+    assert.ok(branches(root).includes("feat/7-x"));
   });
 
   it("does not touch another issue's branch", () => {

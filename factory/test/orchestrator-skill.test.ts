@@ -22,7 +22,8 @@ describe("the factory skill", () => {
     const tools = /^allowed-tools: (.*)$/m.exec(front)?.[1] ?? "";
     assert.deepEqual(
       tools.split(/,\s*/).sort(),
-      ["Bash(node factory/bin/gate.ts:*)", "Bash(node factory/bin/job.ts:*)", "Bash(node factory/bin/worktree.ts:*)", "Read"],
+      ["Bash(node factory/bin/gate.ts:*)", "Bash(node factory/bin/job.ts:*)", "Bash(node scripts/worktree.mjs create:*)", "Bash(node scripts/worktree.mjs name:*)", "Read"],
+      "of the worktree engine only `name` and `create`: its other commands merge a PR, waive a review or remove a worktree",
     );
     assert.doesNotMatch(front, /Write|Edit|NotebookEdit/);
   });
@@ -34,7 +35,7 @@ describe("the factory skill", () => {
       let words = false; // inside a heredoc: the person's words, data on stdin, not a command
       for (const line of f[1]!.split("\n").map((l) => l.trim()).filter((l) => l !== "")) {
         if (words) { words = line !== "WORDS"; continue; }
-        assert.match(line, /^(node factory\/bin\/(job|gate|worktree)\.ts\b|\/factory (run\b|<anything>))/, `not a spine command: ${line}`);
+        assert.match(line, /^(node (factory\/bin\/(job|gate)\.ts|scripts\/worktree\.mjs (name|create))\b|\/factory (run\b|<anything>))/, `not a spine command: ${line}`);
         words = line.endsWith("<<'WORDS'");
       }
       assert.equal(words, false, "a heredoc is never closed, so the lines after it went unchecked");
@@ -68,7 +69,7 @@ describe("the factory skill", () => {
 
   it("runs only the spine's own scripts", () => {
     assert.ok(commands.length >= 8, `found ${commands.length} commands`);
-    for (const c of commands) assert.match(c, /^node factory\/bin\/(job|gate|worktree)\.ts\b/, c);
+    for (const c of commands) assert.match(c, /^node (factory\/bin\/(job|gate)\.ts|scripts\/worktree\.mjs (name|create))\b/, c);
   });
 
   it("changes a job only through job subcommands the spine defines, and never names a write", () => {

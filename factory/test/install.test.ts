@@ -134,6 +134,52 @@ describe("an installed repo", () => {
     assert.ok(!fs.existsSync(held), "a gate that ends, however it ends, releases its own lock");
   });
 
+  describe("a repo from when the factory had its own worktree engine", () => {
+    const OLD = "factory/worktree.json";
+    const CONFIG = "worktree.config.json";
+    const RETIRED = ["factory/bin/worktree.ts", "factory/src/worktree.ts", "factory/src/sweep.ts"];
+    const config = () => JSON.parse(fs.readFileSync(at(CONFIG), "utf8")) as Record<string, unknown>;
+    const refused = (why: RegExp) => {
+      const before = fs.readFileSync(at("factory.lock.json"), "utf8");
+      const r = install();
+      assert.equal(r.code, 1);
+      assert.match(r.out, why);
+      assert.equal(fs.readFileSync(at("factory.lock.json"), "utf8"), before, "nothing was changed");
+    };
+
+    it("gets no factory/worktree.json on a first install", () => assert.ok(!fs.existsSync(at(OLD))));
+
+    it("loses the unedited starter and the retired engine files, and is told which setting no longer applies", () => {
+      fs.writeFileSync(at(OLD), JSON.stringify({ base: "main", copy: [".env.local", ".env"], postSetup: [["npm", "ci", "--prefer-offline"]], devServer: null }, null, 2));
+      for (const f of RETIRED) fs.writeFileSync(at(f), "// old\n");
+      const { out } = install();
+      assert.match(out, /removed factory\/worktree\.json/);
+      assert.match(out, /"copy" is \["\.env\.local","\.env"\], but worktree\.config\.json has \[\]/);
+      for (const f of [OLD, ...RETIRED]) assert.ok(!fs.existsSync(at(f)), f);
+    });
+
+    it("loses one that says the same as worktree.config.json", () => {
+      const { postSetup } = config();
+      fs.writeFileSync(at(OLD), JSON.stringify({ postSetup }));
+      assert.match(install().out, /removed factory\/worktree\.json/);
+      assert.ok(!fs.existsSync(at(OLD)));
+    });
+
+    it("is refused while the two differ, naming each difference, before anything is changed", () => {
+      fs.writeFileSync(at(OLD), JSON.stringify({ base: "develop", copy: [".env"] }));
+      refused(/"base" is "develop"[^]*"copy" is \["\.env"\][^]*"postSetup" is \[\]/);
+      assert.ok(fs.existsSync(at(OLD)));
+      fs.rmSync(at(OLD));
+    });
+
+    it("is refused when worktree.config.json has a key the engine does not know", () => {
+      const kept = fs.readFileSync(at(CONFIG), "utf8");
+      fs.writeFileSync(at(CONFIG), JSON.stringify({ ...config(), devserver: null }));
+      refused(/worktree\.config\.json: unknown key "devserver"/);
+      fs.writeFileSync(at(CONFIG), kept);
+    });
+  });
+
   it("refuses an addendum for an agent that does not exist, before it changes anything", () => {
     const stray = at("factory/addenda/aprover.addendum.md");
     fs.writeFileSync(stray, "x");

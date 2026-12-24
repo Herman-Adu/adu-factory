@@ -9,10 +9,10 @@ Design: `docs/factory/DESIGN.md` in `Herman-Adu/adu-dev`. This repo is the templ
 ```
 factory/
   src/        schemas (Zod, versioned), stage machine, store, frontier, intake, gate, router, stubs
-  bin/        job, gate, worktree, check-conventions, install   (run with `node factory/bin/<name>.ts`)
+  bin/        job, gate, agent, check-conventions, install, doctor, dashboard   (run with `node factory/bin/<name>.ts`)
   dashboard/  the live, read-only job board: server (server-sent events), model, markdown, page.html
   test/       node:test, no framework
-  config.json checks.json worktree.json     per-project; install never overwrites them (config.json is schemaVersion 2)
+  config.json checks.json     per-project; install never overwrites them (config.json is schemaVersion 2)
 chain/
   worktree.mjs  worktree/   the generic work-chain engine (worktree lifecycle, port, gate, checks, rungs, sweep)
   rungs-stop-hook.mjs       Stop hook that refuses a station turn without the rung block
@@ -31,7 +31,7 @@ worktree.config.json        this repo's chain config (schemaVersion 1)
 
 ### `worktree.config.json`
 
-One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` through `chain/worktree/config.mjs` (plain JS, no dependencies, so it can be copied into repos without zod). Unknown versions and malformed fields are refused with the field named.
+One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by the factory, through `chain/worktree/config.mjs` (plain JS, no dependencies, so it can be copied into repos without zod). Unknown versions, unknown keys and malformed fields are refused with the field named. The gate protects this file and the engine in every repo, as it does `factory/**`: a job that changes them fails.
 
 ```json
 {
@@ -89,9 +89,9 @@ The installer cannot do these, and the chain does not work without them. Land th
 2. **Branch ruleset (repo owner, on GitHub).** Turn on Copilot review of draft pull requests (`review_draft_pull_requests: true`). Without it a draft gets no review, and `finish-work` refuses an unreviewed head.
 3. **Repo-owned docs.** A re-install upgrades `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` only where the project has not edited them. For each one it warns "may be stale", run the `git diff` it prints and bring over what applies. Do it in the same PR.
 
-The executor's own `factory/worktree.json` (Zod, `WorktreeConfigSchema`) uses the same names and types for `base`, `copy`, `postSetup` and `devServer` (it requires `health` and `expect` where the chain config defaults them to `/` and `200`), and has no `schemaVersion` or `verify` yet. They are still two files: merging them means changing the executor and the installer, which is future work.
+A re-install also retires `factory/worktree.json`, from when the factory had its own worktree engine. It is removed when it is the unedited starter (a warning names each setting that stops applying: that starter copied `.env.local` and `.env` into every worktree, so list them under `copy` in `worktree.config.json` if jobs need them) or says the same as `worktree.config.json`. Otherwise the install stops before it changes anything and names each difference. A `worktree.config.json` with a key the engine does not know stops it too. The deletions are not in the lock, so `node scripts/worktree.mjs reinstall` cannot verify that one PR and it gets a normal review.
 
-`chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` (#35, code unchanged apart from the tests' import line pointing at `test-kit.mjs`; #36 then made it read `worktree.config.json` through one parser and added the verify runner and station skills), plain `.mjs` with no build step and not covered by `tsc --noEmit`. It is deliberately separate from `factory/src/worktree.ts`: that is the executor's own worktree code, a different job, and the "bin/worktree drift" trigger in DESIGN.md still applies to the pair.
+`chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` (#35, code unchanged apart from the tests' import line pointing at `test-kit.mjs`; #36 then made it read `worktree.config.json` through one parser and added the verify runner and station skills), plain `.mjs` with no build step and not covered by `tsc --noEmit`. The factory runs on the same engine: it makes and removes job worktrees with `scripts/worktree.mjs` (`factory/src/engine.ts`) and imports the config parser and small helpers from `scripts/worktree/`, typed by the `.d.mts` file beside each. So there is one parser, one server start and stop, and one worktree removal.
 
 TypeScript runs directly under Node type stripping; `tsc --noEmit` is one of the factory's own checks. Zod is the only runtime dependency.
 

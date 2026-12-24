@@ -1,5 +1,6 @@
 // House conventions, one definition: branches are <type>/<issue>-<slug>,
-// PR titles are Conventional Commits. Used by bin/worktree and the CI check.
+// PR titles are Conventional Commits. Used by the CI check and job cleanup.
+// The chain names the branches (scripts/worktree/lib.mjs); factory/test/chain.test.ts keeps the two rules equal.
 
 export const TYPES = [
   "feat", "fix", "docs", "chore", "refactor", "perf", "test", "build", "ci", "style", "revert",
@@ -31,16 +32,4 @@ export function checkConventions(title: string, branch: string): string[] {
     failures.push(`Branch "${branch}" does not match <type>/<issue>-<slug>.\n  Example: fix/16-forge-scene-lint`);
   }
   return failures;
-}
-
-/** Issue -> `<type>/<n>-<slug>`. bug -> fix; documentation -> docs; a conventional title prefix wins over feat. */
-export function branchFromIssue(issue: { number: number; title: string; labels?: Array<string | { name: string }> }): string {
-  const names = (issue.labels ?? []).map((l) => (typeof l === "string" ? l : l.name));
-  const prefix = /^(feat|fix|docs|chore|refactor|perf|test|build|ci|style|revert)(\(|:)/.exec(issue.title);
-  const type = names.includes("bug") ? "fix" : names.includes("documentation") ? "docs" : prefix?.[1] ?? "feat";
-  const subject = issue.title.replace(/^[a-z]+(\([^)]*\))?!?:\s*/, "");
-  const slug = subject
-    .normalize("NFKD").toLowerCase().replace(/[^a-z0-9\s-]/g, " ")
-    .split(/[\s-]+/).filter(Boolean).slice(0, 5).join("-");
-  return `${type}/${issue.number}-${slug || "work"}`;
 }

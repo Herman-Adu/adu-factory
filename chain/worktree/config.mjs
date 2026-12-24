@@ -1,5 +1,6 @@
-// worktree.config.json: the one config file the chain reads. Plain JS with no
-// dependencies, because this directory is copied into repos that may not carry zod.
+// worktree.config.json: the one config file the chain and the factory read. Plain JS with no
+// dependencies, because this directory is copied into repos that may not carry zod. The factory's
+// view of its types is config.d.mts.
 
 export const CONFIG_VERSION = 1;
 
@@ -11,6 +12,7 @@ export function parseConfig(raw) {
   if (raw?.schemaVersion !== CONFIG_VERSION) {
     fail(`"schemaVersion" must be ${CONFIG_VERSION}, got ${JSON.stringify(raw?.schemaVersion)}`);
   }
+  refuseUnknown("", raw, ["schemaVersion", "base", "copy", "postSetup", "devServer", "review", "verify"]);
   return {
     schemaVersion: CONFIG_VERSION,
     base: parseBase(raw.base),
@@ -18,8 +20,14 @@ export function parseConfig(raw) {
     postSetup: parseList("postSetup", raw.postSetup, isCommand),
     devServer: parseDevServer(raw.devServer),
     review: parseReview(raw.review),
-    verify: { steps: parseSteps(raw.verify?.steps), env: parseEnv(raw.verify?.env) },
+    verify: parseVerify(raw.verify),
   };
+}
+
+/** A misspelt or retired key must not be dropped in silence: the setting it was meant to make would be missing. */
+function refuseUnknown(prefix, object, known) {
+  const extra = Object.keys(object).filter((k) => !known.includes(k)).map((k) => JSON.stringify(prefix + k));
+  if (extra.length > 0) fail(`unknown key${extra.length > 1 ? "s" : ""} ${extra.join(", ")}; known here: ${known.join(", ")}`);
 }
 
 const isString = (v) => typeof v === "string" && v.length > 0;
@@ -52,7 +60,14 @@ function parseDevServer(s) {
   if (!isCommand(command) || !Number.isInteger(port) || port < 1024 || !isString(health) || !health.startsWith("/") || !Number.isInteger(expect)) {
     fail(`"devServer" needs a command array, an integer port >= 1024, and optional health (a path starting with "/") and expect`);
   }
+  refuseUnknown("devServer.", s, ["command", "port", "health", "expect"]);
   return { command, port, health, expect };
+}
+
+function parseVerify(verify) {
+  const parsed = { steps: parseSteps(verify?.steps), env: parseEnv(verify?.env) };
+  refuseUnknown("verify.", verify, ["steps", "env"]);
+  return parsed;
 }
 
 function parseEnv(env = {}) {

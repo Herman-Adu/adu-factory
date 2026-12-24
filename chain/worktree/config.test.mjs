@@ -58,6 +58,16 @@ describe("parseConfig", () => {
     expect(() => parseConfig(raw)).toThrow(re);
   });
 
+  it.each([
+    [{ devserver: null }, /unknown key "devserver"/],
+    [{ devServer: { command: ["x"], port: 3000, helth: "/" } }, /unknown key "devServer\.helth"/],
+    [{ verify: { steps: ["test"], step: "x" } }, /unknown key "verify\.step"/],
+    [{ a: 1, b: 2 }, /unknown keys "a", "b"/],
+  ])("refuses a key it does not know, by name: %s", ([patch, re]) => {
+    const raw = { schemaVersion: 1, verify: { steps: ["test"] }, ...patch };
+    expect(() => parseConfig(raw)).toThrow(re);
+  });
+
   it("accepts colon-named scripts, which npm uses for namespacing", () => {
     expect(parseConfig({ schemaVersion: 1, verify: { steps: ["skills:check"] } }).verify.steps).toEqual(["skills:check"]);
   });

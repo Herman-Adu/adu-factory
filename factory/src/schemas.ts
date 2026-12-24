@@ -151,19 +151,3 @@ export const FactoryLockSchema = z.object({
   repo: z.string().nullable().optional(),
 });
 export type FactoryLock = z.infer<typeof FactoryLockSchema>;
-
-export const WorktreeConfigSchema = z.object({
-  base: z.string().default("main"),
-  copy: z.array(z.string()).default([]),
-  postSetup: z.array(z.array(z.string()).min(1)).default([]),
-  devServer: z
-    .object({
-      command: z.array(z.string()).min(1),
-      port: z.number().int().min(1024),
-      health: z.string(),
-      expect: z.number().int(),
-    })
-    .nullable()
-    .default(null),
-});
-export type WorktreeConfig = z.infer<typeof WorktreeConfigSchema>;

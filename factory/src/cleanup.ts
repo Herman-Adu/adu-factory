@@ -7,20 +7,11 @@
 // The git calls are injected, so the rules are testable with no repository.
 import { attempt } from "./attempt.ts";
 
-export interface JobTree {
-  path: string;
-  branch: string;
-}
-
 export interface CleanupDeps {
-  /** The job's worktree, found by its issue number, or null when it has none. Never creates one. */
-  findWorktree: (issue: number) => JobTree | null;
-  /** The job's local branch when it has no worktree (found by issue number), or null. */
+  /** The job's branch, found by its issue number: the one a worktree has, else a local one, else null. */
   findBranch: (issue: number) => string | null;
-  /** True when the tree holds uncommitted or untracked files. */
-  isDirty: (worktree: string) => boolean;
-  /** Removes the worktree (not forced). */
-  removeWorktree: (worktree: string) => void;
+  /** Stops the branch's dev server and removes its worktree, if it has one. Throws when the worktree is kept, saying why. */
+  removeWorktree: (branch: string) => void;
   /** Deletes the local branch whatever it holds: its work is on the PR or was rejected. */
   deleteLocalBranch: (branch: string) => void;
   /** Deletes the remote branch. A branch the remote no longer has is not an error. */
@@ -30,26 +21,12 @@ export interface CleanupDeps {
 /** Returns the problems; an empty list means nothing is left behind. Never throws. */
 export function cleanupJob(issue: number, deps: CleanupDeps): string[] {
   const problems: string[] = [];
-  let tree: JobTree | null = null;
-  let branch: string | null = null;
-  if (!attempt(problems, `could not look for #${issue}'s worktree`, () => { tree = deps.findWorktree(issue); })) return problems;
-  if (tree !== null) {
-    const t: JobTree = tree;
-    branch = t.branch;
-    let dirty = false;
-    if (!attempt(problems, `could not tell whether ${t.path} is clean`, () => { dirty = deps.isDirty(t.path); })) return problems;
-    if (dirty) {
-      problems.push(`${t.path} has uncommitted or untracked files, so the worktree and branch ${t.branch} are kept`);
-      return problems;
-    }
-    if (!attempt(problems, `could not remove worktree ${t.path}`, () => deps.removeWorktree(t.path))) return problems;
-  } else {
-    attempt(problems, `could not look for #${issue}'s branch`, () => { branch = deps.findBranch(issue); });
-  }
-
-  const b: string | null = branch;
-  if (b === null) return problems;
-  attempt(problems, `could not delete local branch ${b}`, () => deps.deleteLocalBranch(b));
-  attempt(problems, `could not delete remote branch ${b}`, () => deps.deleteRemoteBranch(b));
+  let found: string | null = null;
+  attempt(problems, `could not look for #${issue}'s worktree and branch`, () => { found = deps.findBranch(issue); });
+  const branch: string | null = found;
+  if (branch === null) return problems;
+  if (!attempt(problems, `the worktree and branch ${branch} are kept`, () => deps.removeWorktree(branch))) return problems;
+  attempt(problems, `could not delete local branch ${branch}`, () => deps.deleteLocalBranch(branch));
+  attempt(problems, `could not delete remote branch ${branch}`, () => deps.deleteRemoteBranch(branch));
   return problems;
 }
