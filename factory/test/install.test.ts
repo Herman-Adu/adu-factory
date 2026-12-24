@@ -32,7 +32,7 @@ describe("an installed repo", () => {
   };
   const install = () => node(target, path.join(template, "factory/bin/install.ts"), target);
   const at = (rel: string) => path.join(target, rel);
-  const lock = () => JSON.parse(fs.readFileSync(at("factory.lock.json"), "utf8")) as { addenda: Record<string, string>; sha: string };
+  const lock = () => JSON.parse(fs.readFileSync(at("factory.lock.json"), "utf8")) as { addenda: Record<string, string>; starters?: Record<string, string>; sha: string };
 
   before(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "install-test-"));
@@ -70,6 +70,35 @@ describe("an installed repo", () => {
     fs.writeFileSync(at(FILE), "- The opening hours.\n");
     assert.match(install().out, /approver\.addendum\.md: changed since it was pinned/);
     assert.notDeepEqual(lock().addenda, pinned);
+  });
+
+  it("a re-install upgrades the station docs nobody edited and names each edited one that is behind", () => {
+    const RUNGS = "docs/agents/rungs.md";
+    const LABELS = "docs/agents/triage-labels.md";
+    const old = { rungs: fs.readFileSync(at(RUNGS), "utf8"), labels: fs.readFileSync(at(LABELS), "utf8") };
+    const oldSha = lock().sha;
+    fs.appendFileSync(at(LABELS), "Our own label.\n");
+    for (const f of ["rungs.md", "triage-labels.md"]) fs.appendFileSync(path.join(template, "chain/docs-agents", f), "A new rule.\n");
+    git(template, "commit", "-qam", "new rules");
+
+    const { out } = install();
+    assert.match(out, /updated docs\/agents\/rungs\.md/);
+    assert.match(fs.readFileSync(at(RUNGS), "utf8"), /A new rule\.\n$/);
+    assert.match(out, /docs\/agents\/triage-labels\.md may be stale/);
+    assert.ok(out.includes(`diff ${oldSha} ${lock().sha} -- chain/docs-agents/triage-labels.md`), "it says how to see what changed");
+    assert.equal(fs.readFileSync(at(LABELS), "utf8"), `${old.labels}Our own label.\n`);
+
+    // A lock from before starters were hashed: the template's own history tells the old text from an edit.
+    const { starters, ...before } = lock();
+    assert.ok(starters?.[RUNGS]);
+    fs.writeFileSync(at("factory.lock.json"), JSON.stringify(before));
+    fs.writeFileSync(at(RUNGS), old.rungs);
+    const again = install().out;
+    assert.match(again, /updated docs\/agents\/rungs\.md/);
+    assert.match(again, /docs\/agents\/triage-labels\.md may be stale.*git diff --no-index/);
+    assert.equal(fs.readFileSync(at(LABELS), "utf8"), `${old.labels}Our own label.\n`);
+    assert.deepEqual(lock().starters, starters);
+    fs.writeFileSync(at(LABELS), old.labels);
   });
 
   it("agent.ts check fails on an unpinned edit in the checkout it is run from, and passes once it is pinned", () => {

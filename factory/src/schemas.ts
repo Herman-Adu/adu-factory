@@ -134,6 +134,8 @@ export const FactoryLockSchema = z.object({
   addenda: z.record(z.string(), z.string()).optional(),
   /** The work chain's owned files, path to sha256: what a later install may safely remove. */
   chain: z.record(z.string(), z.string()).optional(),
+  /** Each starter's template text at this install, path to sha256: a file that still matches was never edited. Absent in an older lock. */
+  starters: z.record(z.string(), z.string()).optional(),
 });
 export type FactoryLock = z.infer<typeof FactoryLockSchema>;
 

@@ -13,8 +13,8 @@
 //   chain/verify.mjs, rungs-stop-hook.mjs, skills-vendor.mjs -> scripts/
 //   chain/skills/<station>/          -> .claude/skills/<station>/
 //   chain/vendor/skills/**           -> .claude/skills/**   (Matt's set, vendor.lock.json, licence)
-//   chain/docs-agents/*              -> docs/agents/*       (starter: never overwritten)
-//   chain/templates/*                -> CLAUDE.md, AGENTS.md, worktree.config.json (starter)
+//   chain/docs-agents/*              -> docs/agents/*       (starter)
+//   chain/templates/*                -> CLAUDE.md, AGENTS.md (starter), worktree.config.json (config)
 import fs from "node:fs";
 import path from "node:path";
 
@@ -40,10 +40,11 @@ function walk(root, rel) {
 
 /**
  * Every file the chain owns. `owned` files are replaced on install and generated
- * by sync; `starter` files are written only where absent. `{{repo}}` in a
+ * by sync; `starter` files are the project's to edit, so install upgrades one only
+ * while it is untouched; `config` files are written only where absent. `{{repo}}` in a
  * starter's text is replaced by the repo's `owner/name`.
  * @param {string} root the template checkout
- * @returns {{ from: string, to: string, kind: "owned" | "starter" }[]}
+ * @returns {{ from: string, to: string, kind: "owned" | "starter" | "config" }[]}
  */
 export function chainFiles(root) {
   const files = [];
@@ -57,7 +58,7 @@ export function chainFiles(root) {
   for (const f of walk(root, "chain/docs-agents")) starter(f, f.replace(/^chain\/docs-agents\//, "docs/agents/"));
   starter("chain/templates/CLAUDE.md", "CLAUDE.md");
   starter("chain/templates/AGENTS.md", "AGENTS.md");
-  starter("chain/templates/worktree.config.json", "worktree.config.json");
+  files.push({ from: "chain/templates/worktree.config.json", to: "worktree.config.json", kind: "config" });
   return files;
 }
 
@@ -82,6 +83,15 @@ export const settingsText = (settings) => `${JSON.stringify(settings, null, 2)}\
 
 /** Bytes as a text file compares across platforms: CRLF read as LF. */
 export const normalise = (buf) => Buffer.from(buf.toString("utf8").replace(/\r\n/g, "\n"));
+
+/** What `{{repo}}` becomes in a target with no GitHub origin. */
+export const REPO_PLACEHOLDER = "<owner>/<repo>";
+
+/** `owner/name` from a git remote URL, or null. */
+export function repoOfRemote(url) {
+  const m = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url.trim());
+  return m ? `${m[1]}/${m[2]}` : null;
+}
 
 /** The text a file gets at its destination. */
 export function render(buf, repo) {

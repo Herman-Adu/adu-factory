@@ -7,8 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { chainFiles } from "../src/chain-manifest.mjs";
-import { installChain, repoOfRemote } from "../src/chain.ts";
+import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
+import { installChain } from "../src/chain.ts";
 import { CHAIN_REQUIRED_CHECKS } from "../src/doctor.ts";
 import { BRANCH, TITLE, TYPES, branchFromIssue, checkConventions } from "../src/conventions.ts";
 
@@ -118,9 +118,96 @@ describe("installChain", () => {
     assert.equal(read(target, "CLAUDE.md"), "mine\n");
     assert.equal(read(target, "worktree.config.json"), "{\"mine\":true}\n");
     assert.equal(read(target, "docs/agents/domain.md"), "mine\n");
-    assert.deepEqual([...r.starters.kept].sort(), ["CLAUDE.md", "docs/agents/domain.md", "worktree.config.json"]);
+    assert.deepEqual(r.starters.kept, ["worktree.config.json"]);
+    assert.deepEqual(r.starters.stale, [
+      { to: "docs/agents/domain.md", from: "chain/docs-agents/domain.md", baseline: "unknown" },
+      { to: "CLAUDE.md", from: "chain/templates/CLAUDE.md", baseline: "unknown" },
+    ]);
     assert.ok(r.starters.written.includes("AGENTS.md"));
     assert.ok(r.starters.written.includes("docs/agents/rungs.md"));
+  });
+
+  describe("a re-install over older starters", () => {
+    const RUNGS = "docs/agents/rungs.md";
+    const put = (rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(target, rel)), { recursive: true });
+      fs.writeFileSync(path.join(target, rel), text);
+    };
+    const shipped = read(template, "chain/docs-agents/rungs.md").replace(/\r\n/g, "\n");
+
+    it("upgrades one the project never touched, CRLF checkout or not, and records the new text", () => {
+      put(RUNGS, "old\r\n");
+      put("CLAUDE.md", "old\n");
+      const r = installChain(template, target, { starters: { [RUNGS]: sha256("old\n"), "CLAUDE.md": sha256("old\n") } }, "o/r");
+      assert.deepEqual(r.starters.updated, [RUNGS, "CLAUDE.md"]);
+      assert.equal(read(target, RUNGS), shipped);
+      assert.equal(r.starterFiles[RUNGS], sha256(shipped));
+    });
+
+    it("fills {{repo}} in an upgraded one", () => {
+      put("docs/agents/issue-tracker.md", "old\n");
+      installChain(template, target, { starters: { "docs/agents/issue-tracker.md": sha256("old\n") } }, "acme/widgets");
+      assert.match(read(target, "docs/agents/issue-tracker.md"), /GitHub issues on `acme\/widgets`/);
+    });
+
+    it("keeps an edited one, and names it as stale because the template's text changed", () => {
+      put(RUNGS, "old\nours\n");
+      const r = installChain(template, target, { starters: { [RUNGS]: sha256("old\n") } }, "o/r");
+      assert.equal(read(target, RUNGS), "old\nours\n");
+      assert.deepEqual(r.starters.stale, [{ to: RUNGS, from: "chain/docs-agents/rungs.md", baseline: "last-install" }]);
+      assert.deepEqual(r.starters.updated, []);
+    });
+
+    it("keeps an edited one without calling it stale while the template's text has not moved", () => {
+      const first = installChain(template, target, undefined, "o/r");
+      put(RUNGS, `${shipped}ours\n`);
+      const r = installChain(template, target, { starters: first.starterFiles }, "o/r");
+      assert.equal(read(target, RUNGS), `${shipped}ours\n`);
+      assert.deepEqual(r.starters.kept, [RUNGS, "worktree.config.json"]);
+      assert.deepEqual(r.starters.stale, []);
+    });
+
+    it("never takes an edit for template text on a later install", () => {
+      put(RUNGS, "old\nours\n");
+      const r = installChain(template, target, { starters: { [RUNGS]: sha256("old\n") } }, "o/r");
+      installChain(template, target, { starters: r.starterFiles }, "o/r");
+      assert.equal(read(target, RUNGS), "old\nours\n");
+    });
+
+    it("with no hash in the lock, upgrades a file that is any text the template once shipped, whichever repo name it was filled with", () => {
+      const history = (from: string) => (from.endsWith("rungs.md") || from.endsWith("triage-labels.md") || from.endsWith("domain.md") ? ["newer {{repo}}\r\n", "oldest {{repo}}\n"] : []);
+      put(RUNGS, "oldest o/r\n");
+      put("docs/agents/triage-labels.md", "newer <owner>/<repo>\n");
+      put("docs/agents/domain.md", "oldest o/r, ours\n");
+      const r = installChain(template, target, undefined, "o/r", history);
+      assert.deepEqual(r.starters.updated, [RUNGS, "docs/agents/triage-labels.md"]);
+      assert.deepEqual(r.starters.stale.map((s) => s.to), ["docs/agents/domain.md"]);
+      assert.equal(read(target, "docs/agents/domain.md"), "oldest o/r, ours\n");
+    });
+
+    it("trusts the lock's hash over history: a project that went back to an older text chose it", () => {
+      put(RUNGS, "oldest\n");
+      const r = installChain(template, target, { starters: { [RUNGS]: sha256("newer\n") } }, "o/r", () => ["oldest\n"]);
+      assert.equal(read(target, RUNGS), "oldest\n");
+      assert.deepEqual(r.starters.stale.map((s) => s.to), [RUNGS]);
+    });
+
+    it("never upgrades worktree.config.json, even an untouched one: it is settings, not a doc", () => {
+      put("worktree.config.json", "{}\n");
+      const r = installChain(template, target, { starters: { "worktree.config.json": sha256("{}\n") } }, "o/r", () => ["{}\n"]);
+      assert.equal(read(target, "worktree.config.json"), "{}\n");
+      assert.ok(!("worktree.config.json" in r.starterFiles));
+      assert.deepEqual(r.removed, []);
+    });
+
+    it("removes a starter the template retired, unless it was edited", () => {
+      put("docs/agents/gone.md", "old\n");
+      put("docs/agents/edited.md", "ours\n");
+      const r = installChain(template, target, { starters: { "docs/agents/gone.md": sha256("old\n"), "docs/agents/edited.md": sha256("old\n") } }, "o/r");
+      assert.deepEqual(r.removed, ["docs/agents/gone.md"]);
+      assert.equal(read(target, "docs/agents/edited.md"), "ours\n");
+      assert.match(r.warnings.join("\n"), /docs\/agents\/edited\.md.*edited locally/);
+    });
   });
 
   it("fills {{repo}} in a starter from the target's remote, else leaves a placeholder", () => {
@@ -163,7 +250,7 @@ describe("installChain", () => {
     const outside = path.join(path.dirname(target), `outside-${path.basename(target)}`);
     fs.writeFileSync(outside, "keep\n");
     try {
-      const r = installChain(template, target, { [`../${path.basename(outside)}`]: sha256("keep\n") }, null);
+      const r = installChain(template, target, { chain: { [`../${path.basename(outside)}`]: sha256("keep\n") } }, null);
       assert.equal(fs.readFileSync(outside, "utf8"), "keep\n");
       assert.match(r.warnings.join("\n"), /outside the target/);
     } finally {
@@ -198,7 +285,7 @@ describe("installChain", () => {
       } catch {
         return ctx.skip("cannot create a symlink here");
       }
-      const r = installChain(template, target, { "scripts/retired/helper.mjs": sha256("keep\n") }, null);
+      const r = installChain(template, target, { chain: { "scripts/retired/helper.mjs": sha256("keep\n") } }, null);
       assert.equal(fs.readFileSync(path.join(outside, "helper.mjs"), "utf8"), "keep\n");
       assert.match(r.warnings.join("\n"), /symlink/);
     } finally {
@@ -210,7 +297,7 @@ describe("installChain", () => {
     fs.mkdirSync(path.join(target, "scripts"), { recursive: true });
     fs.writeFileSync(path.join(target, "scripts/gone.mjs"), "old\n");
     fs.writeFileSync(path.join(target, "scripts/edited.mjs"), "local edit\n");
-    const r = installChain(template, target, { "scripts/gone.mjs": sha256("old\n"), "scripts/edited.mjs": sha256("old\n") }, null);
+    const r = installChain(template, target, { chain: { "scripts/gone.mjs": sha256("old\n"), "scripts/edited.mjs": sha256("old\n") } }, null);
     assert.deepEqual(r.removed, ["scripts/gone.mjs"]);
     assert.ok(!fs.existsSync(path.join(target, "scripts/gone.mjs")));
     assert.ok(fs.existsSync(path.join(target, "scripts/edited.mjs")));

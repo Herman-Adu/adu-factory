@@ -44,6 +44,26 @@ describe("reinstallVerdict", () => {
   it("refuses a range where only the lock and hand-off doc changed", () => {
     expect(reinstallVerdict({ ...base, changed: [lock, { path: "docs/STATE.md", status: "M" }] }).reinstall).toBe(false);
   });
+  describe("a starter, which the project may edit", () => {
+    const doc = "docs/agents/rungs.md";
+    const starter = { ...base, shipped: new Map([[doc, "new\n"]]), starters: new Set([doc]), read: () => "new\n" };
+    const verdict = (over) => reinstallVerdict({ ...starter, previous: new Map([[doc, sha]]), changed: [lock, { path: doc, status: "M" }], ...over });
+
+    it("accepts an upgrade of an untouched one", () => {
+      expect(verdict({}).reinstall).toBe(true);
+    });
+    it("accepts one the install added", () => {
+      expect(verdict({ before: () => null, previous: new Map(), changed: [lock, { path: doc, status: "A" }] }).reinstall).toBe(true);
+    });
+    it("refuses one whose edits were replaced: install would have kept them", () => {
+      const v = verdict({ before: () => "ours\n" });
+      expect(v.reinstall).toBe(false);
+      expect(v.reason).toContain(doc);
+    });
+    it("refuses one the lock had no hash for: nothing shows it was untouched", () => {
+      expect(verdict({ previous: new Map() }).reinstall).toBe(false);
+    });
+  });
   it("refuses a range that does not touch the lock", () => {
     expect(reinstallVerdict({ ...base, changed: [{ path: "docs/STATE.md", status: "M" }] }).reinstall).toBe(false);
   });
@@ -69,6 +89,7 @@ describe("checkReinstall", () => {
     git(template, "init", "-q", "-b", "main");
     put(template, "factory/src/chain-manifest.mjs", fs.readFileSync(MANIFEST, "utf8"));
     for (const f of ["worktree.mjs", "verify.mjs", "rungs-stop-hook.mjs", "skills-vendor.mjs"]) put(template, `chain/${f}`, `// ${f}\n`);
+    for (const f of ["CLAUDE.md", "AGENTS.md", "worktree.config.json"]) put(template, `chain/templates/${f}`, `${f}\n`);
     git(template, "add", "-A");
     git(template, "commit", "-q", "-m", "t");
     sha = git(template, "rev-parse", "HEAD");
@@ -94,6 +115,22 @@ describe("checkReinstall", () => {
 
   it("passes a pure re-install", async () => {
     expect((await reinstall()).reinstall).toBe(true);
+  });
+  it("passes a re-install that upgraded an untouched station doc, filled with the repo's name", async () => {
+    git(repo, "remote", "add", "origin", "https://github.com/acme/widgets.git");
+    put(template, "chain/docs-agents/tracker.md", "new, on {{repo}}\n");
+    git(template, "add", "-A");
+    git(template, "commit", "-q", "-m", "doc");
+    sha = git(template, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "main");
+    put(repo, "docs/agents/tracker.md", "old\n");
+    put(repo, "factory.lock.json", lock({ sha: "0".repeat(40), starters: { "docs/agents/tracker.md": createHash("sha256").update("old\n").digest("hex") } }));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "installed");
+    git(repo, "checkout", "-q", "-B", "feat/1-x");
+    const v = await reinstall({ files: { "docs/agents/tracker.md": "new, on acme/widgets\n" } });
+    expect(v.reason).toContain("every changed file matches");
+    expect(v.reinstall).toBe(true);
   });
   // The CLI has no template argument, so git itself is told to read the GitHub URL from the local template.
   const cli = (...args) =>
