@@ -172,7 +172,7 @@ try {
     const chain = installChain(template, target, previous, remote, (from) => templateHistory(template, from));
     console.log(`install: wrote the work chain (${Object.keys(chain.files).length} file(s), hashed in the lock)`);
     for (const rel of chain.starters.written) console.log(`install: wrote ${rel} (starter, edit it for this project)`);
-    for (const rel of chain.starters.updated) console.log(`install: updated ${rel} (a starter this project had not edited)`);
+    for (const rel of chain.starters.updated) console.log(`install: updated ${rel} (a starter as the template once shipped it, so with no edits of this project)`);
     for (const rel of chain.starters.current) console.log(`install: ${rel} is already the template's text`);
     for (const rel of chain.starters.kept) console.log(`install: kept ${rel} (the project's own)`);
     for (const rel of chain.starters.deleted) console.log(`install: left ${rel} deleted, as the project has it (the template still ships it)`);
@@ -188,7 +188,7 @@ try {
     for (const w of chain.warnings) console.warn(`install: warning: ${w}`);
     if (chain.settings !== "unchanged") console.log(`install: ${chain.settings} the Stop hook in .claude/settings.json`);
 
-    const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, addenda, chain: chain.files, starters: chain.starterHashes, staleStarters: chain.staleStarters, repo: chain.repo };
+    const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, addenda, chain: chain.files, starters: chain.starterLock, repo: chain.repo };
     fs.writeFileSync(path.join(target, LOCK), `${JSON.stringify(lock, null, 2)}\n`);
     console.log(`install: pinned ${sha.slice(0, 12)} in factory.lock.json`);
   });

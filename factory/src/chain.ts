@@ -4,9 +4,9 @@
 // What ships, and where it lands, is factory/src/chain-manifest.mjs, the same list that
 // generates the template's own copy. Owned files are replaced and hashed in the
 // lock. A starter is the project's to edit, so it follows the rule dpkg has for a
-// conffile: the lock holds the hash of the template's text at the last install, a file that
-// still matches it is upgraded, an edited one is kept, and named while it may be behind
-// the template, and a deleted one stays deleted. A config the project already has is never touched.
+// conffile: the lock holds the hash of the template text it was last in line with, a file
+// that still matches it is upgraded, an edited one is kept, and named while it may be
+// behind the template, and a deleted one stays deleted. A config the project already has is never touched.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -14,7 +14,7 @@ import path from "node:path";
 
 import { chainFiles, render, settingsText, starterRepo, withStopHook } from "./chain-manifest.mjs";
 import { assertRegularPath, lstatOrNull } from "./agents.ts";
-import type { FactoryLock } from "./schemas.ts";
+import type { FactoryLock, StarterLock } from "./schemas.ts";
 
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 
@@ -35,10 +35,8 @@ function symlinkIn(root: string, rel: string): string | null {
 export interface ChainInstall {
   /** Owned files written, path to sha256 (goes in the lock). */
   files: Record<string, string>;
-  /** The template text of each starter as of this install, path to sha256, edited or not (goes in the lock). */
-  starterHashes: Record<string, string>;
-  /** The starters that may be behind the template, deleted ones included, named or not (goes in the lock). */
-  staleStarters: NonNullable<FactoryLock["staleStarters"]>;
+  /** What the next install needs to judge each starter by (goes in the lock). */
+  starterLock: Record<string, StarterLock>;
   /** The name `{{repo}}` was filled with, or null for the placeholder (goes in the lock). */
   repo: string | null;
   starters: {
@@ -47,7 +45,7 @@ export interface ChainInstall {
     updated: string[];
     /** Already the template's text. */
     current: string[];
-    /** The project's own, and the template has nothing new for it. */
+    /** The project's own, and the template has nothing new for it, or the project edited it since that was named. */
     kept: string[];
     /** Installed before and deleted by the project, so not brought back. */
     deleted: string[];
@@ -71,52 +69,45 @@ export interface StaleStarter {
 }
 
 /** What the last install's lock says of the chain; empty with no lock. */
-export type PreviousInstall = Partial<Pick<FactoryLock, "sha" | "chain" | "starters" | "staleStarters" | "repo">>;
+export type PreviousInstall = Partial<Pick<FactoryLock, "sha" | "chain" | "starters" | "repo">>;
 
 /** Every file an earlier install shipped, path to sha256: what this one may have to remove. */
-export const shippedBefore = (previous: PreviousInstall): Record<string, string> => ({ ...previous.chain, ...previous.starters });
-
-/** What the lock keeps of a starter that may be behind the template. */
-type StaleRecord = NonNullable<FactoryLock["staleStarters"]>[string];
+export const shippedBefore = (previous: PreviousInstall): Record<string, string> => ({
+  ...previous.chain,
+  // A text nobody has on record matches no file, so such a starter counts as edited.
+  ...Object.fromEntries(Object.entries(previous.starters ?? {}).map(([rel, s]) => [rel, s.text ?? ""])),
+});
 
 /**
- * What to do with one starter: the whole rule, no file access. `record` goes in the lock while the
- * file is, or may be, behind the template, so its starting point outlives edits and deletion.
+ * What to do with one starter, and what the lock keeps of it: the whole rule, no file access.
+ * The recorded text only moves on when the file is the template's text. While it is behind,
+ * edited, deleted or restored, it is judged by the same starting point.
  * @param have the project's text, null if absent
  * @param text the template's text now
- * @param installed the hash of the template's text at the last install, if on record
- * @param lastNamed the record the last install left
- * @param previousSha the template commit of the last install, or null
- * @param everShipped is `have` a text the template once shipped? Asked only when `installed` is unknown
+ * @param last what the last install's lock holds, if anything
+ * @param lastSha the template commit of that install, or null
+ * @param everShipped is `have` a text the template once shipped? Asked only when no starting text is on record
  */
-function starterOutcome({ have, text, installed, lastNamed, previousSha, everShipped }: {
+function starterOutcome({ have, text, last, lastSha, everShipped }: {
   have: string | null;
   text: string;
-  installed: string | undefined;
-  lastNamed: StaleRecord | undefined;
-  previousSha: string | null;
+  last: StarterLock | undefined;
+  lastSha: string | null;
   everShipped: (have: string) => boolean;
-}): { kind: "written" | "updated" | "current" } | { kind: "kept" | "deleted"; record?: StaleRecord | undefined } | { kind: "stale"; record: StaleRecord } {
+}): { kind: "written" | "updated" | "current" | "kept" | "deleted" | "stale"; entry: StarterLock } {
   const now = sha256(text);
-  // The template may have gone back to the text the file started from: then it is no longer behind.
-  const behind = lastNamed?.base === now ? undefined : lastNamed;
-  if (have === null) {
-    if (installed === undefined) return { kind: "written" };
-    const start = lastNamed ? behind : installed === now ? undefined : { since: previousSha, base: installed };
-    return { kind: "deleted", record: start && { ...start, textHash: null } };
-  }
-  if (have === text) return { kind: "current" };
-  const textHash = sha256(have);
-  if (installed === undefined ? everShipped(have) : textHash === installed || textHash === lastNamed?.base) return { kind: "updated" };
-  // From here on it is the project's own text. As it was when last named (or back from being deleted), nobody has merged anything into it.
-  if (lastNamed && (lastNamed.textHash === null || lastNamed.textHash === textHash)) {
-    return behind ? { kind: "stale", record: { ...behind, textHash } } : { kind: "kept" };
-  }
-  // An edit since it was named need not have been the merge, so the older starting point stands. It may
-  // have been, though, so the template going back to the starting text no longer proves the file in line.
-  if (installed === now) return { kind: "kept", record: behind && { ...behind, base: null } };
-  if (behind) return { kind: "stale", record: { ...behind, textHash, base: null } };
-  return { kind: "stale", record: { textHash, since: installed === undefined ? null : previousSha, base: installed ?? null } };
+  const inLine: StarterLock = { text: now };
+  // The commit of the starting text is the lock's own while in line, so it is only spelled out from here on.
+  const start: StarterLock = last ? { ...last, since: last.since === undefined ? lastSha : last.since } : { text: null, since: null };
+  if (have === null) return last ? { kind: "deleted", entry: start } : { kind: "written", entry: inLine };
+  if (have === text) return { kind: "current", entry: inLine };
+  const file = sha256(have);
+  if (start.text === null ? everShipped(have) : file === start.text) return { kind: "updated", entry: inLine };
+  // From here on it is the project's own text. Nothing to say if the template has not moved, or if it
+  // was already named for this template text and the project has edited it since.
+  const { named } = start;
+  if (named ? named.template === now && named.file !== file : start.text === now) return { kind: "kept", entry: start };
+  return { kind: "stale", entry: { ...start, named: { file, template: now } } };
 }
 
 /**
@@ -149,7 +140,7 @@ export function installChain(template: string, target: string, previous: Previou
     if (link) throw new Error(`${link} is a symlink; the install writes real files inside the target only. Replace it with a real directory and re-run`);
   }
 
-  const result: ChainInstall = { files: {}, starterHashes: {}, staleStarters: {}, repo: starterRepo(repo, previous.repo), starters: { written: [], updated: [], current: [], kept: [], deleted: [], stale: [] }, config: "kept", removed: [], warnings: [], settings: "unchanged" };
+  const result: ChainInstall = { files: {}, starterLock: {}, repo: starterRepo(repo, previous.repo), starters: { written: [], updated: [], current: [], kept: [], deleted: [], stale: [] }, config: "kept", removed: [], warnings: [], settings: "unchanged" };
   const write = (rel: string, text: string) => {
     const to = path.join(target, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -173,16 +164,15 @@ export function installChain(template: string, target: string, previous: Previou
       result.config = "written";
       continue;
     }
-    result.starterHashes[f.to] = sha256(text);
-    const outcome = starterOutcome({
-      have, text, installed: previous.starters?.[f.to], lastNamed: previous.staleStarters?.[f.to], previousSha: previous.sha ?? null,
+    const { kind, entry } = starterOutcome({
+      have, text, last: previous.starters?.[f.to], lastSha: previous.sha ?? null,
       // Filled with this repo's name, or with the placeholder if there was no origin yet.
       everShipped: (mine) => history(f.from).some((old) => [result.repo, null].some((name) => render(Buffer.from(old), name) === mine)),
     });
-    if (outcome.kind === "written" || outcome.kind === "updated") write(f.to, text);
-    if ("record" in outcome && outcome.record) result.staleStarters[f.to] = outcome.record;
-    if (outcome.kind === "stale") result.starters.stale.push({ to: f.to, from: f.from, since: outcome.record.since });
-    else result.starters[outcome.kind].push(f.to);
+    result.starterLock[f.to] = entry;
+    if (kind === "written" || kind === "updated") write(f.to, text);
+    if (kind === "stale") result.starters.stale.push({ to: f.to, from: f.from, since: entry.since ?? null });
+    else result.starters[kind].push(f.to);
   }
 
   // A skill or doc the template dropped must not linger. Only a file still exactly as it was

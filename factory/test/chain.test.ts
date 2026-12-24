@@ -8,7 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
-import { installChain } from "../src/chain.ts";
+import { type PreviousInstall, installChain } from "../src/chain.ts";
 import { CHAIN_REQUIRED_CHECKS } from "../src/doctor.ts";
 import { BRANCH, TITLE, TYPES, branchFromIssue, checkConventions } from "../src/conventions.ts";
 
@@ -129,161 +129,150 @@ describe("installChain", () => {
 
   describe("a re-install over older starters", () => {
     const RUNGS = "docs/agents/rungs.md";
-    const put = (rel: string, text: string) => {
-      fs.mkdirSync(path.dirname(path.join(target, rel)), { recursive: true });
-      fs.writeFileSync(path.join(target, rel), text);
+    const FROM = "chain/docs-agents/rungs.md";
+    let mini: string;
+    let lock: PreviousInstall | undefined;
+    let commit = 0;
+    const put = (root: string, rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
     };
-    const shipped = read(template, "chain/docs-agents/rungs.md").replace(/\r\n/g, "\n");
+    beforeEach(() => {
+      mini = fs.mkdtempSync(path.join(os.tmpdir(), "chain-template-"));
+      lock = undefined;
+      commit = 0;
+      for (const f of ["worktree.mjs", "verify.mjs", "rungs-stop-hook.mjs", "skills-vendor.mjs"]) put(mini, `chain/${f}`, "x\n");
+      for (const f of ["CLAUDE.md", "AGENTS.md", "worktree.config.json"]) put(mini, `chain/templates/${f}`, `${f} 1\n`);
+    });
+    afterEach(() => fs.rmSync(mini, { recursive: true, force: true }));
 
-    it("upgrades one the project never touched, CRLF checkout or not, and records the new text", () => {
-      put(RUNGS, "old\r\n");
-      put("CLAUDE.md", "old\n");
-      const r = installChain(template, target, { starters: { [RUNGS]: sha256("old\n"), "CLAUDE.md": sha256("old\n") } }, "o/r");
-      assert.deepEqual(r.starters.updated, [RUNGS, "CLAUDE.md"]);
-      assert.equal(read(target, RUNGS), shipped);
-      assert.equal(r.starterHashes[RUNGS], sha256(shipped));
+    const project = (text: string) => put(target, RUNGS, text);
+    const doc = () => (fs.existsSync(path.join(target, RUNGS)) ? read(target, RUNGS) : null);
+    const remove = () => fs.rmSync(path.join(target, RUNGS));
+    /** Install the template with this text for rungs.md, as commit "1", "2", ... and carry the lock over. */
+    const install = (text: string, repo: string | null = "o/r", history?: (from: string) => string[]) => {
+      put(mini, FROM, text);
+      const r = installChain(mini, target, lock, repo, history);
+      lock = { sha: String(++commit), chain: r.files, starters: r.starterLock, repo: r.repo };
+      const outcome = (["written", "updated", "current", "kept", "deleted"] as const).find((k) => r.starters[k].includes(RUNGS));
+      const stale = r.starters.stale.find((x) => x.to === RUNGS);
+      return stale ? `stale since ${stale.since}` : outcome;
+    };
+
+    it("upgrades one the project never touched, CRLF checkout or not", () => {
+      assert.equal(install("a\n"), "written");
+      assert.equal(install("a\n"), "current");
+      project("a\r\n");
+      assert.equal(install("b\n"), "updated");
+      assert.equal(doc(), "b\n");
     });
 
-    it("fills {{repo}} in an upgraded one", () => {
-      put("docs/agents/issue-tracker.md", "old\n");
-      installChain(template, target, { starters: { "docs/agents/issue-tracker.md": sha256("old\n") } }, "acme/widgets");
-      assert.match(read(target, "docs/agents/issue-tracker.md"), /GitHub issues on `acme\/widgets`/);
+    it("upgrades CLAUDE.md and AGENTS.md the same way, but never worktree.config.json: it is settings, not a doc", () => {
+      install("a\n");
+      for (const f of ["CLAUDE.md", "AGENTS.md", "worktree.config.json"]) put(mini, `chain/templates/${f}`, `${f} 2\n`);
+      install("a\n");
+      assert.equal(read(target, "CLAUDE.md"), "CLAUDE.md 2\n");
+      assert.equal(read(target, "AGENTS.md"), "AGENTS.md 2\n");
+      assert.equal(read(target, "worktree.config.json"), "worktree.config.json 1\n");
     });
 
-    it("keeps an edited one, and names it as stale because the template's text changed", () => {
-      put(RUNGS, "old\nours\n");
-      const r = installChain(template, target, { sha: "aaa", starters: { [RUNGS]: sha256("old\n") } }, "o/r");
-      assert.equal(read(target, RUNGS), "old\nours\n");
-      assert.deepEqual(r.starters.stale, [{ to: RUNGS, from: "chain/docs-agents/rungs.md", since: "aaa" }]);
-      assert.deepEqual(r.starters.updated, []);
+    it("keeps an edited one, and names it only once the template has moved", () => {
+      install("a\n");
+      project("a, ours\n");
+      assert.equal(install("a\n"), "kept");
+      assert.equal(install("b\n"), "stale since 1");
+      assert.equal(doc(), "a, ours\n");
     });
 
-    it("keeps an edited one without calling it stale while the template's text has not moved", () => {
-      const first = installChain(template, target, undefined, "o/r");
-      put(RUNGS, `${shipped}ours\n`);
-      const r = installChain(template, target, { starters: first.starterHashes }, "o/r");
-      assert.equal(read(target, RUNGS), `${shipped}ours\n`);
-      assert.deepEqual(r.starters.kept, [RUNGS]);
-      assert.deepEqual(r.starters.stale, []);
+    it("names it on every install until the project edits it, and from the same start when the template moves again", () => {
+      install("a\n");
+      project("a, ours\n");
+      install("b\n");
+      assert.equal(install("b\n"), "stale since 1");
+      project("a, ours, unrelated\n");
+      assert.equal(install("b\n"), "kept");
+      assert.equal(install("b\n"), "kept");
+      assert.equal(install("c\n"), "stale since 1", "nothing shows that the edit was the merge");
     });
 
-    it("names a stale one on every install until the project changes it, from the text it was last in line with", () => {
-      put(RUNGS, "old\nours\n");
-      const one = installChain(template, target, { sha: "aaa", starters: { [RUNGS]: sha256("old\n") } }, "o/r");
-      const lock = (r: typeof one, sha: string) => ({ sha, starters: r.starterHashes, staleStarters: r.staleStarters });
-      const two = installChain(template, target, lock(one, "bbb"), "o/r");
-      assert.deepEqual(two.starters.stale, one.starters.stale, "still behind since aaa, not bbb");
-      put(RUNGS, `${shipped}ours\n`);
-      const three = installChain(template, target, lock(two, "ccc"), "o/r");
-      assert.deepEqual(three.starters.stale, []);
-      assert.deepEqual(three.starters.kept, [RUNGS]);
-      // The edit may not have been the merge, so when the template moves again the diff still starts at aaa.
-      const moved = { ...lock(three, "ddd"), starters: { ...three.starterHashes, [RUNGS]: sha256("older\n") } };
-      assert.deepEqual(installChain(template, target, moved, "o/r").starters.stale, one.starters.stale);
-      put(RUNGS, shipped);
-      assert.deepEqual(installChain(template, target, moved, "o/r").staleStarters, {}, "in line again");
+    it("starts afresh once the file is the template's text", () => {
+      install("a\n");
+      project("a, ours\n");
+      install("b\n");
+      project("b\n");
+      assert.equal(install("b\n"), "current");
+      assert.equal(install("c\n"), "updated");
+      project("c, ours\n");
+      assert.equal(install("d\n"), "stale since 4");
     });
 
-    // The template's text is fixed here, so an earlier one is played by a hash in the lock.
-    it("stops naming one once the template's text is back to what the file started from", () => {
-      put(RUNGS, "ours\n");
-      const lock = { sha: "bbb", starters: { [RUNGS]: sha256("b\n") }, staleStarters: { [RUNGS]: { textHash: sha256("ours\n"), since: "aaa", base: sha256(shipped) } } };
-      const r = installChain(template, target, lock, "o/r");
-      assert.deepEqual(r.starters.kept, [RUNGS]);
-      assert.deepEqual(r.staleStarters, {});
-      // Edited since it was named, it may hold the text that was taken back, so it is named from there.
-      put(RUNGS, "ours and b\n");
-      assert.deepEqual(installChain(template, target, lock, "o/r").starters.stale.map((s) => s.since), ["bbb"]);
+    it("names one that may hold template text since taken back", () => {
+      install("a\n");
+      project("a, ours\n");
+      install("b\n");
+      project("b, ours\n");
+      assert.equal(install("b\n"), "kept");
+      assert.equal(install("a\n"), "stale since 1");
     });
 
-    it("names one edited since it was last named even when the template goes back: it may hold the text taken back", () => {
-      put(RUNGS, "ours\n");
-      const start = { sha: "bbb", starters: { [RUNGS]: sha256("b\n") }, staleStarters: { [RUNGS]: { textHash: sha256("ours\n"), since: "aaa", base: sha256("a\n") } } };
-      put(RUNGS, "ours and b\n");
-      const r = installChain(template, target, start, "o/r");
-      assert.deepEqual(r.staleStarters[RUNGS], { textHash: sha256("ours and b\n"), since: "aaa", base: null });
+    it("upgrades one put back to the text it started from", () => {
+      install("a\n");
+      project("a, ours\n");
+      install("b\n");
+      project("a\n");
+      assert.equal(install("b\n"), "updated");
     });
 
-    it("upgrades one put back to the template text it started from", () => {
-      put(RUNGS, "a\n");
-      for (const textHash of [null, sha256("ours\n")]) {
-        put(RUNGS, "a\n");
-        const r = installChain(template, target, { sha: "bbb", starters: { [RUNGS]: sha256("b\n") }, staleStarters: { [RUNGS]: { textHash, since: "aaa", base: sha256("a\n") } } }, "o/r");
-        assert.deepEqual(r.starters.updated, [RUNGS]);
-        assert.deepEqual(r.staleStarters, {});
-      }
-    });
-
-    it("still names a stale one that was deleted and then restored, whenever the template moved", () => {
-      const restored = (previous: Parameters<typeof installChain>[2]) => {
-        fs.rmSync(path.join(target, RUNGS), { force: true });
-        const gone = installChain(template, target, previous, "o/r");
-        assert.deepEqual(gone.starters.deleted, [RUNGS]);
-        put(RUNGS, "old\nours\n");
-        return installChain(template, target, { sha: "ccc", starters: gone.starterHashes, staleStarters: gone.staleStarters }, "o/r").starters.stale.map((s) => s.since);
-      };
-      const named = { [RUNGS]: { textHash: sha256("old\nours\n"), since: "aaa", base: sha256("old\n") } };
-      assert.deepEqual(restored({ sha: "bbb", starters: { [RUNGS]: sha256(shipped) }, staleStarters: named }), ["aaa"]);
-      assert.deepEqual(restored({ sha: "bbb", starters: { [RUNGS]: sha256("old\n") } }), ["bbb"], "it moved while the file was gone");
-    });
-
-    it("does not bring back one the project deleted, and says so", () => {
-      const first = installChain(template, target, undefined, "o/r");
-      fs.rmSync(path.join(target, RUNGS));
-      const r = installChain(template, target, { starters: first.starterHashes }, "o/r");
-      assert.ok(!fs.existsSync(path.join(target, RUNGS)));
-      assert.deepEqual(r.starters.deleted, [RUNGS]);
-      assert.deepEqual(r.starters.written, []);
-      assert.ok(RUNGS in r.starterHashes, "so the next install leaves it deleted too");
+    it("leaves a deleted one deleted, and judges it as before if it is restored", () => {
+      install("a\n");
+      remove();
+      assert.equal(install("b\n"), "deleted");
+      assert.equal(install("b\n"), "deleted");
+      assert.equal(doc(), null);
+      project("a, ours\n");
+      assert.equal(install("b\n"), "stale since 1");
+      remove();
+      install("b\n");
+      project("a, ours\n");
+      assert.equal(install("b\n"), "stale since 1");
+      remove();
+      install("b\n");
+      project("a\n");
+      assert.equal(install("b\n"), "updated", "restored unedited");
     });
 
     it("keeps the repo name an earlier install used when this checkout has no GitHub origin", () => {
-      const TRACKER = "docs/agents/issue-tracker.md";
-      const first = installChain(template, target, undefined, "acme/widgets");
-      assert.equal(first.repo, "acme/widgets");
-      const r = installChain(template, target, { starters: first.starterHashes, repo: first.repo }, null);
-      assert.deepEqual(r.starters.updated, []);
-      assert.match(read(target, TRACKER), /acme\/widgets/);
-      assert.equal(r.repo, "acme/widgets");
+      assert.equal(install("on {{repo}}\n", "acme/widgets"), "written");
+      assert.equal(install("on {{repo}}\n", null), "current");
+      assert.equal(install("on {{repo}}, more\n", null), "updated");
+      assert.equal(doc(), "on acme/widgets, more\n");
     });
 
-    it("never takes an edit for template text on a later install", () => {
-      put(RUNGS, "old\nours\n");
-      const r = installChain(template, target, { starters: { [RUNGS]: sha256("old\n") } }, "o/r");
-      installChain(template, target, { starters: r.starterHashes }, "o/r");
-      assert.equal(read(target, RUNGS), "old\nours\n");
+    it("with nothing in the lock, upgrades any text the template once shipped, whichever name filled it", () => {
+      const history = () => ["newer {{repo}}\r\n", "oldest {{repo}}\n"];
+      for (const [text, want] of [["oldest o/r\n", "updated"], ["newer <owner>/<repo>\n", "updated"], ["oldest o/r, ours\n", "stale since null"]] as const) {
+        lock = undefined;
+        project(text);
+        assert.equal(install("now {{repo}}\n", "o/r", history), want, text);
+      }
+      assert.equal(doc(), "oldest o/r, ours\n");
+      assert.equal(install("now {{repo}}\n", "o/r", history), "stale since null", "and names the edited one again");
     });
 
-    it("with no hash in the lock, upgrades a file that is any text the template once shipped, whichever repo name it was filled with", () => {
-      const history = (from: string) => (from.endsWith("rungs.md") || from.endsWith("triage-labels.md") || from.endsWith("domain.md") ? ["newer {{repo}}\r\n", "oldest {{repo}}\n"] : []);
-      put(RUNGS, "oldest o/r\n");
-      put("docs/agents/triage-labels.md", "newer <owner>/<repo>\n");
-      put("docs/agents/domain.md", "oldest o/r, ours\n");
-      const r = installChain(template, target, undefined, "o/r", history);
-      assert.deepEqual(r.starters.updated, [RUNGS, "docs/agents/triage-labels.md"]);
-      assert.deepEqual(r.starters.stale.map((s) => s.to), ["docs/agents/domain.md"]);
-      assert.equal(read(target, "docs/agents/domain.md"), "oldest o/r, ours\n");
+    it("trusts the lock over history: a project that went back to an older text chose it", () => {
+      install("b\n");
+      project("a\n");
+      assert.equal(install("c\n", "o/r", () => ["a\n"]), "stale since 1");
     });
 
-    it("trusts the lock's hash over history: a project that went back to an older text chose it", () => {
-      put(RUNGS, "oldest\n");
-      const r = installChain(template, target, { starters: { [RUNGS]: sha256("newer\n") } }, "o/r", () => ["oldest\n"]);
-      assert.equal(read(target, RUNGS), "oldest\n");
-      assert.deepEqual(r.starters.stale.map((s) => s.to), [RUNGS]);
-    });
-
-    it("never upgrades worktree.config.json, even an untouched one: it is settings, not a doc", () => {
-      put("worktree.config.json", "{}\n");
-      const r = installChain(template, target, { starters: { "worktree.config.json": sha256("{}\n") } }, "o/r", () => ["{}\n"]);
-      assert.equal(read(target, "worktree.config.json"), "{}\n");
-      assert.ok(!("worktree.config.json" in r.starterHashes));
-      assert.deepEqual(r.removed, []);
-    });
-
-    it("removes a starter the template retired, unless it was edited", () => {
-      put("docs/agents/gone.md", "old\n");
-      put("docs/agents/edited.md", "ours\n");
-      const r = installChain(template, target, { starters: { "docs/agents/gone.md": sha256("old\n"), "docs/agents/edited.md": sha256("old\n") } }, "o/r");
+    it("removes one the template retired, unless it was edited", () => {
+      put(mini, "chain/docs-agents/gone.md", "x\n");
+      put(mini, "chain/docs-agents/edited.md", "x\n");
+      install("a\n");
+      put(target, "docs/agents/edited.md", "ours\n");
+      fs.rmSync(path.join(mini, "chain/docs-agents/gone.md"));
+      fs.rmSync(path.join(mini, "chain/docs-agents/edited.md"));
+      const r = installChain(mini, target, lock, "o/r");
       assert.deepEqual(r.removed, ["docs/agents/gone.md"]);
       assert.equal(read(target, "docs/agents/edited.md"), "ours\n");
       assert.match(r.warnings.join("\n"), /docs\/agents\/edited\.md.*edited locally/);

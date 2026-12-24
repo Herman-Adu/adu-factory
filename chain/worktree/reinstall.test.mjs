@@ -127,7 +127,7 @@ describe("checkReinstall", () => {
     sha = git(template, "rev-parse", "HEAD");
     git(repo, "checkout", "-q", "main");
     put(repo, "docs/agents/tracker.md", "old\n");
-    put(repo, "factory.lock.json", lock({ sha: "0".repeat(40), starters: { "docs/agents/tracker.md": createHash("sha256").update("old\n").digest("hex") } }));
+    put(repo, "factory.lock.json", lock({ sha: "0".repeat(40), starters: { "docs/agents/tracker.md": { text: createHash("sha256").update("old\n").digest("hex") } } }));
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "installed");
     git(repo, "checkout", "-q", "-B", "feat/1-x");

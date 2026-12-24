@@ -112,7 +112,9 @@ function previousLock(cwd, base) {
     const lock = JSON.parse(git(cwd, ["show", `${base}:${LOCK}`]));
     const files = new Map();
     for (const k of Object.keys(lock.agents ?? {})) files.set(k.startsWith("factory/") ? k : `factory/agents/${k}`, null);
-    for (const [k, h] of Object.entries({ ...lock.chain, ...lock.starters })) files.set(k, h);
+    for (const [k, h] of Object.entries(lock.chain ?? {})) files.set(k, h);
+    // A starter with no text on record matches no file: "" is no hash, where null would skip the check.
+    for (const [k, s] of Object.entries(lock.starters ?? {})) files.set(k, s.text ?? "");
     return { files, repo: lock.repo ?? null };
   } catch {
     return { files: new Map(), repo: null };
