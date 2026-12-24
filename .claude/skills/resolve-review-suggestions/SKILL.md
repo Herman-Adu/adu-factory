@@ -232,7 +232,7 @@ Never merge the PR, mark a draft ready, or dismiss reviews: do not call `PUT ...
 
 `finish-work` is next only once the gate clears the current head with no
 unresolved thread. Leave the PR a draft: `finish-work` marks it ready, which
-starts the `verify` check on GitHub, so this station runs only Phase 5's narrow
+starts the checks on GitHub, so this station runs only Phase 5's narrow
 checks. `/finish-work` stays user-invoked.
 
 Before reporting, confirm the worktree's `HEAD` equals the PR head SHA and

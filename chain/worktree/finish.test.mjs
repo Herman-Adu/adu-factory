@@ -68,6 +68,7 @@ function world(over = {}) {
     behindBy: () => w.behind,
     updateBranch: () => calls.push("updateBranch"),
     markReady: () => { if (w.readyFails) throw new Error("HTTP 403"); calls.push("markReady"); },
+    checksReader: () => (sha) => env.checks(sha),
     checks: (sha) => { calls.push(`checks ${sha.slice(0, 1)}`); return w.checks(); },
     unreported: (sha) => { calls.push(`unreported ${sha.slice(0, 1)}`); return w.unreported(); },
     gate: (pr, sha) => { calls.push(`gate ${sha.slice(0, 1)}`); return w.gate(); },
@@ -191,11 +192,6 @@ describe("finish: ready and checks", () => {
     const e = await refusal(() => finish("7", env));
     expect(e.message).toMatch(/not green .* after 20 minutes \(verify is queued\)/);
     expect(clock() <= LIMITS.checks).toBe(true);
-  });
-
-  it.each(["Verify was skipped, which is not a pass", "no Verify run since the PR became ready"])("at the deadline, %s: names the likely cause", async (reason) => {
-    const { env } = world({ checks: () => ({ state: "wait", reason }) });
-    expect((await refusal(() => finish("7", env))).message).toMatch(/may not run it on ready_for_review/);
   });
 
   it("a cancelled check ends the wait like a failed one", async () => {
@@ -439,7 +435,7 @@ describe("finish: merging and tearing down", () => {
   it.each([true, false])("the check reader is told which PR it is for, and whether it was a draft a moment ago: %s", async (draft) => {
     const { env } = world({ pr: { ...PR, draft } });
     const asked = [];
-    env.checks = (sha, of) => { asked.push(of); return { state: "ok", reason: "passed" }; };
+    env.checksReader = (of) => { asked.push(of); return () => ({ state: "ok", reason: "passed" }); };
     await finish("7", env);
     expect(asked).toEqual([{ pr: 9, fromDraft: draft }]);
   });

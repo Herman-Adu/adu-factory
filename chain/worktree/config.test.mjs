@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { parseConfig, readConfig } from "./config.mjs";
+import { checksLimitMs, parseConfig, readConfig } from "./config.mjs";
 
 describe("parseConfig", () => {
   it("a repo listing only typecheck and test is a complete config", () => {
@@ -111,6 +111,7 @@ describe("parseConfig required checks", () => {
 
   it("takes a time limit in whole minutes", () => {
     expect(cfg({ checksTimeoutMinutes: 45 }).checksTimeoutMinutes).toBe(45);
+    expect([checksLimitMs(cfg({ checksTimeoutMinutes: 45 }), 7), checksLimitMs(cfg({}), 7)]).toEqual([2_700_000, 7]);
   });
 
   it.each([0, -1, 1.5, "20", null])("refuses checksTimeoutMinutes %s", (checksTimeoutMinutes) => {

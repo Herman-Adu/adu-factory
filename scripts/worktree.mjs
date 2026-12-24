@@ -35,11 +35,11 @@ import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
 import { checksReader, unreported } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
-import { readConfig } from "./worktree/config.mjs";
+import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
-import { finish, Stop } from "./worktree/finish.mjs";
+import { finish, LIMITS, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
 import { claim, reportNext } from "./worktree/next.mjs";
 import { branchFromIssue, branchPr, failure, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
@@ -681,10 +681,9 @@ function finishEnv(root, cfg) {
   const { api, pages } = tickets;
   const here = fileURLToPath(import.meta.url);
   const dir = (d) => path.resolve(process.cwd(), d);
-  let readChecks; // one reader for the whole wait: it reads what GitHub requires once
   return {
     base: cfg.base ?? "main",
-    checksMs: cfg.checksTimeoutMinutes === null ? undefined : cfg.checksTimeoutMinutes * 60_000,
+    checksMs: checksLimitMs(cfg, LIMITS.checks),
     review: cfg.review,
     root,
     cwd: process.cwd(),
@@ -721,8 +720,8 @@ function finishEnv(root, cfg) {
       if (!/^[A-Za-z0-9_=-]+$/.test(nodeId ?? "")) throw new Error("the PR has no usable node id");
       out("gh", ["api", "graphql", "-f", `query=mutation{markPullRequestReadyForReview(input:{pullRequestId:"${nodeId}"}){pullRequest{isDraft}}}`]);
     },
-    checks: (sha, of) => (readChecks ??= checksReader(tickets, { base: cfg.base, named: cfg.requiredChecks, ...of }))(sha),
-    unreported: (sha) => unreported(tickets, cfg.requiredChecks, sha),
+    checksReader: (of) => checksReader(tickets, { base: cfg.base, named: cfg.requiredChecks, ...of }),
+    unreported: (sha) => unreported(tickets, { base: cfg.base, named: cfg.requiredChecks }, sha),
     gate: (pr, sha, waiver) => gateWithWaiver(String(pr), sha, waiver),
     merge: (pr, title, sha) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", "merge_method=squash", "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
     teardown: async (branch) => {

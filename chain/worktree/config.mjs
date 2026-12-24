@@ -91,6 +91,9 @@ function parseChecksTimeout(minutes) {
   return minutes;
 }
 
+/** How long to wait for the checks, in ms: the config's limit, or the caller's own. */
+export const checksLimitMs = ({ checksTimeoutMinutes }, ownMs) => (checksTimeoutMinutes === null ? ownMs : checksTimeoutMinutes * 60_000);
+
 /** Where a server answers, and with what. */
 function parseAddress(who, { port, health = "/", expect = 200 }) {
   const isPort = Number.isInteger(port) && port >= 1024 && port <= 65535;

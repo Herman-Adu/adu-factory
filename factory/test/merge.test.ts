@@ -7,8 +7,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { mergeLine, mergeRefusal, reconcileJob, runMerge, type MergeDeps } from "../src/merge.ts";
-import { checksReader } from "../../scripts/worktree/checks.mjs";
-import { waitForChecks } from "../src/merge-checks.ts";
+import { CHECKS_TIMEOUT_MS, checksWait } from "../src/merge-checks.ts";
 import { pushBranch, pushRefusal, syncBranch } from "../src/merge-observe.ts";
 import { acquireLock } from "../src/lock.ts";
 import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
@@ -42,6 +41,7 @@ function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean; mergedAt
     push: (_wt, branch) => { log.push(`push ${branch}`); },
     prMergedAt: () => (state.merged === true ? state.mergedAt ?? now.toISOString() : null),
     markReady: (pr) => { log.push(`ready ${pr}`); return true; },
+    checksMs: CHECKS_TIMEOUT_MS,
     awaitChecks: ({ sha }) => { log.push(`checks ${sha}`); return { ok: true }; },
     mergePr: (pr, method, sha) => { log.push(`merge ${pr} ${method} ${sha}`); state.merged = true; },
     postComment: (pr, body) => { log.push(`comment ${pr}: ${body}`); },
@@ -264,10 +264,10 @@ describe("runMerge: one merge at a time per repository (#119)", () => {
     assert.ok(fs.existsSync(repoLock(root)), "another job's lock is not removed");
   });
 
-  for (const [checksMs, minutes] of [[undefined, 30], [45 * 60_000, 65]] as const) it(`waits ${minutes} minutes: as long as the other job may wait for its checks, and its work`, () => {
+  for (const [checksMs, minutes] of [[CHECKS_TIMEOUT_MS, 30], [45 * 60_000, 65]] as const) it(`waits ${minutes} minutes: as long as the other job may wait for its checks, and its work`, () => {
     const root = setup();
     assert.equal(acquireLock(repoLock(root), now), null);
-    const r = runMerge(root, 7, on, stub(checksMs === undefined ? {} : { checksMs }).deps, now);
+    const r = runMerge(root, 7, on, stub({ checksMs }).deps, now);
     assert.match(r.ok ? "" : r.reason, new RegExp(`after ${minutes} minutes`));
   });
 
@@ -425,23 +425,23 @@ describe("runMerge: what goes wrong moves the job to needs-human with the reason
 });
 
 describe("runMerge with the real reader and wait", () => {
-  /** `awaitChecks` as bin/job wires it, on a fake clock and canned GitHub answers; each script entry is the runs one read lists. */
-  function waiting(script: object[][], { named = ["Verify"], classic = [] as string[] } = {}) {
+  /** `awaitChecks` as bin/job gets it, on a fake clock and canned GitHub answers; each script entry is the runs one read lists. */
+  function waiting(script: object[][], { named = ["Verify"], classic = [] as string[], minutes = null as number | null } = {}) {
     let t = 0;
     let reads = 0;
-    return (log: string[]): MergeDeps["awaitChecks"] => ({ pr, base, sha, fromDraft }) => {
+    return (log: string[]) => {
       const gh = {
         get: () => ({ protected: true, protection: { required_status_checks: { contexts: classic, checks: [] } } }),
         pages: (route: string): unknown[] => {
+          assert.match(route, /^repos\/o\/r\//);
           if (route.includes("/rules/")) return [];
           if (route.includes("/events")) return [{ event: "ready_for_review", created_at: "2026-12-16T00:00:00Z" }];
           if (route.includes("/status")) return [{ statuses: [] }];
-          log.push(`read ${sha}`);
+          log.push(`read ${/commits\/(\w+)\//.exec(route)?.[1]}`);
           return [{ check_runs: script[Math.min(reads++, script.length - 1)] }];
         },
       };
-      const read = checksReader(gh, { base, named, pr, fromDraft });
-      return waitForChecks({ read: () => read(sha), sleep: (ms) => { t += ms; }, now: () => t }, 30_000, 10_000);
+      return checksWait({ gh, repo: "o/r", chain: { requiredChecks: named, checksTimeoutMinutes: minutes }, rerun: () => {}, sleep: (ms) => { t += ms; }, now: () => t });
     };
   }
   const run = (name: string, status: string, conclusion: string | null, id = 1) => ({ id, name, status, conclusion, started_at: "2026-12-16T00:00:05Z", check_suite: { id } });
@@ -450,21 +450,21 @@ describe("runMerge with the real reader and wait", () => {
   it("merges the gated head once the checks, pending at first, pass", () => {
     const root = setup();
     const log: string[] = [];
-    const s = stub({ awaitChecks: waiting([[], [run("Verify", "in_progress", null)], [run("Verify", "completed", "success")]])(log) });
+    const s = stub(waiting([[], [run("Verify", "in_progress", null)], [run("Verify", "completed", "success")]])(log));
     const r = runMerge(root, 7, on, s.deps, now);
     assert.ok(r.ok && r.outcome === "merged");
     assert.deepEqual(log, ["read abc123", "read abc123", "read abc123"]);
     assert.deepEqual(merges(s), ["merge 12 squash abc123"]);
   });
-  const parkedBy: Array<[string, RegExp, MergeDeps["awaitChecks"]]> = [
-    ["a check that never reports", /did not pass within 30s \(no Verify run yet\)/, waiting([[]])([])],
+  const parkedBy: Array<[string, RegExp, Partial<MergeDeps>]> = [
+    ["a check that never reports", /did not pass within 60s \(no Verify run yet\)/, waiting([[]], { minutes: 1 })([])],
     ["a failing check", /did not pass: Verify concluded failure/, waiting([[run("Verify", "in_progress", null)], [run("Verify", "completed", "failure")]])([])],
     ["one that only classic protection requires, and is missing", /no lint run yet/, waiting([[run("Verify", "completed", "success")]], { classic: ["lint"] })([])],
     ["nothing named and nothing required", /there is no check to wait for/, waiting([[run("Verify", "completed", "success")]], { named: [] })([])],
   ];
-  for (const [name, why, awaitChecks] of parkedBy) it(`${name}: needs-human, nothing merged`, () => {
+  for (const [name, why, wait] of parkedBy) it(`${name}: needs-human, nothing merged`, () => {
     const root = setup();
-    const s = stub({ awaitChecks });
+    const s = stub(wait);
     const r = runMerge(root, 7, on, s.deps, now);
     assert.ok(r.ok && r.outcome === "needs-human");
     assert.match(readJob(root, "issue-7").history.at(-1)?.reason ?? "", why);

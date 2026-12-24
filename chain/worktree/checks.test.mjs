@@ -1,6 +1,6 @@
 import { describe, expect, it } from "../test-kit.mjs";
 
-import { checksReader, checksVerdict, requiredSources } from "./checks.mjs";
+import { checksReader, checksVerdict, requiredSources, unreported } from "./checks.mjs";
 
 const NAMED = ["verify", "conventions"];
 /** When the PR became ready; `at(n)` is n seconds later. */
@@ -14,7 +14,7 @@ const run = (name, conclusion, { status = "completed", started = 5, suite } = {}
   return { id, name, status, conclusion, started_at: at(started), check_suite: { id: suite ?? id } };
 };
 const pending = (name, status = "in_progress", over = {}) => run(name, null, { status, ...over });
-const verdict = (runs, over = {}) => checksVerdict({ runs, named: NAMED, readyAt: READY, ...over });
+const verdict = (runs, over = {}) => checksVerdict({ runs, named: NAMED, readyAt: READY, now: READY + 10_000, ...over });
 
 describe("checksVerdict: the named checks", () => {
   it("passes when each succeeded", () => {
@@ -70,6 +70,7 @@ describe("checksVerdict: the named checks", () => {
 
 describe("checksVerdict: a run from before the PR became ready", () => {
   const before = { started: -90 };
+  const later = { now: READY + 121_000 };
 
   it("its success stands once the runs that ready started are listed, for a check that did not run again", () => {
     const c = run("conventions", "success", before);
@@ -78,56 +79,89 @@ describe("checksVerdict: a run from before the PR became ready", () => {
     expect(verdict([run("verify", "skipped", before), c, run("verify", "success")]).state).toBe("ok");
   });
 
-  it("a PR taken back to draft and readied again does not merge on its earlier success", () => {
+  it("with no run started by ready, it stands after two minutes: CI may not run on ready_for_review", () => {
     const old = [run("verify", "success", before), run("conventions", "success", before)];
     expect(verdict(old)).toMatchObject({ state: "wait", reason: "no verify run since the PR became ready; no conventions run since the PR became ready" });
-    // A check that skips drafts runs again, so another check's new run does not bring its old success back.
-    expect(verdict([run("verify", "skipped", { started: -300 }), ...old, run("conventions", "success")]).state).toBe("wait");
+    expect(verdict(old, later).state).toBe("ok");
+  });
+
+  it("from before the PR went back to draft, it does not stand on another check's new run", () => {
+    const runs = [run("verify", "success", { started: -600 }), run("conventions", "success")];
+    expect(verdict(runs, { draftedAt: READY - 300_000 })).toMatchObject({ state: "wait", names: ["verify"] });
+    expect(verdict(runs, { draftedAt: READY - 300_000, ...later }).state).toBe("ok");
+  });
+
+  it("its failure or cancellation is no verdict until a new run has had time to be listed", () => {
+    for (const conclusion of ["cancelled", "failure"]) {
+      const runs = [run("verify", conclusion, before), run("conventions", "success")];
+      expect(verdict(runs).state).toBe("wait");
+      expect(verdict(runs, later).state).toBe(conclusion === "failure" ? "fail" : "cancelled");
+    }
   });
 });
 
 describe("checksVerdict: a check only GitHub requires", () => {
   const ready = [run("verify", "success"), run("conventions", "success")];
-  const lint = (...runs) => verdict([...ready, ...runs], { required: ["verify", "lint"] });
+  const lint = (runs, workflowRuns = [], over = {}) => verdict([...ready, ...runs], { required: ["verify", "lint"], workflowRuns, ...over });
+  /** The workflow run behind a check run; `created` is when its event came in. */
+  const flow = (r, created, { event = "pull_request", workflow = 1 } = {}) => ({ check_suite_id: r.check_suite.id, event, workflow_id: workflow, created_at: at(created) });
+  const other = (created) => flow(run("x", "success"), created, { workflow: 2 });
 
   it("must finish without failing", () => {
-    expect(lint()).toMatchObject({ state: "wait", reason: "no lint run yet" });
-    expect(lint(pending("lint")).state).toBe("wait");
-    expect(lint(run("lint", "failure"))).toMatchObject({ state: "fail", names: ["lint"] });
-    expect(lint(run("lint", "success"))).toMatchObject({ state: "ok", reason: "verify passed; conventions passed; lint passed" });
-    expect(lint(run("lint", "neutral"))).toMatchObject({ state: "ok" });
+    expect(lint([])).toMatchObject({ state: "wait", reason: "no lint run yet" });
+    expect(lint([pending("lint")]).state).toBe("wait");
+    expect(lint([run("lint", "failure")])).toMatchObject({ state: "fail", names: ["lint"] });
+    expect(lint([run("lint", "success")])).toMatchObject({ state: "ok", reason: "verify passed; conventions passed; lint passed" });
   });
 
-  it("passes when the run of the ready PR skipped it", () => {
-    expect(lint(run("lint", "skipped", { started: -90 }), run("lint", "skipped"))).toMatchObject({ state: "ok", reason: "verify passed; conventions passed; lint was skipped on the ready PR" });
-    expect(lint(run("lint", "skipped", { started: 600 })).state).toBe("ok"); // a push to a PR that was ready already
-  });
+  for (const conclusion of ["skipped", "neutral"]) {
+    const draft = run("lint", conclusion, { started: -90 });
+    const one = run("lint", conclusion);
 
-  it("does not pass on a draft's skipped or neutral run", () => {
-    expect(lint(run("lint", "skipped", { started: -90 })).state).toBe("wait");
-    expect(lint(run("lint", "neutral", { started: -90 })).state).toBe("wait");
-  });
+    it(`passes when the ready PR's run was ${conclusion}`, () => {
+      expect(lint([draft, one], [flow(draft, -92), flow(one, 2)])).toMatchObject({ state: "ok", reason: `verify passed; conventions passed; lint was ${conclusion} on the ready PR` });
+      // No draft run of its own, but the draft's other runs were in before the PR became ready.
+      expect(lint([one], [flow(one, 2), other(-90)]).state).toBe("ok");
+      // Push and ready came together: the draft's run and the ready PR's are both listed, and one is not the draft's.
+      expect(lint([one], [flow(one, 5), flow(run("lint", conclusion), 5)]).state).toBe("ok");
+      const pushedLater = run("lint", conclusion, { started: 600 });
+      expect(lint([pushedLater], [flow(pushedLater, 598)]).state).toBe("ok");
+    });
 
-  it("does not pass on one skipped run that began just after the PR became ready: a draft's can be that late", () => {
-    const v = lint(run("lint", "skipped", { started: 8 }));
-    expect(v.state).toBe("wait");
-    expect(v.reason).toMatch(/lint was skipped, and only a run started by the PR becoming ready may skip it/);
-  });
+    it(`does not pass on a draft's ${conclusion} run, however late it starts`, () => {
+      expect(lint([draft], [flow(draft, -92)]).state).toBe("wait");
+      const late = run("lint", conclusion, { started: 4 }); // fixture PR #99: event 2 s before ready, start 4 s after
+      expect(lint([late], [flow(late, -2), other(-2)]).state).toBe("wait");
+      const together = run("lint", conclusion, { started: 8 }); // fixture PR #74: the push and ready came together
+      expect(lint([together], [flow(together, 5), other(5)]).state).toBe("wait");
+      const rerun = run("lint", conclusion, { started: 900 }); // re-run by hand: it replays the draft's event
+      expect(lint([rerun], [flow(rerun, -92)]).state).toBe("wait");
+    });
 
-  it("two rows of one run are not two runs", () => {
-    expect(lint(run("lint", "skipped", { suite: 7 }), run("lint", "skipped", { suite: 7 })).state).toBe("wait");
-  });
+    it(`does not pass on a push's ${conclusion} run beside a late draft one`, () => {
+      const push = run("lint", conclusion, { started: -3 });
+      const late = run("lint", conclusion, { started: 8 });
+      expect(lint([push, late], [flow(push, -4, { event: "push" }), flow(late, 5)]).state).toBe("wait");
+    });
 
-  it("passes when skipped on a PR that was never a draft, and never on one that still is", () => {
-    const one = [...ready, run("lint", "skipped")];
-    expect(verdict(one, { required: ["lint"], readyAt: 0 }).state).toBe("ok");
-    expect(verdict(one, { required: ["lint"], readyAt: null }).state).toBe("wait");
+    it(`${conclusion} passes on a PR that was never a draft, and never on one that still is`, () => {
+      expect(lint([one], [], { readyAt: 0 }).state).toBe("ok");
+      expect(lint([one], [], { readyAt: null }).state).toBe("wait");
+    });
+  }
+
+  it("passes when it succeeded on the draft and the ready PR's run skipped it, but a failure is not skipped away", () => {
+    const skipped = run("lint", "skipped");
+    for (const [conclusion, state] of [["success", "ok"], ["failure", "wait"]]) {
+      const draft = run("lint", conclusion, { started: -90 });
+      expect(lint([draft, skipped], [flow(draft, -92), flow(skipped, 2)]).state).toBe(state);
+    }
   });
 });
 
 describe("checksVerdict: commit statuses", () => {
   const status = (context, state) => ({ context, state });
-  const ci = (statuses, runs = []) => checksVerdict({ runs, statuses, named: ["ci/x"], readyAt: READY });
+  const ci = (statuses, runs = []) => checksVerdict({ runs, statuses, named: ["ci/x"], readyAt: READY, now: READY });
 
   it("count under their context", () => {
     expect(ci([status("ci/x", "success")]).state).toBe("ok");
@@ -143,13 +177,13 @@ describe("checksVerdict: commit statuses", () => {
 
 describe("checksVerdict: nothing to wait for", () => {
   it("is a refusal, whatever passed", () => {
-    const v = checksVerdict({ runs: [run("verify", "success")], named: [], required: [], readyAt: READY });
+    const v = checksVerdict({ runs: [run("verify", "success")], named: [], required: [], readyAt: READY, now: READY });
     expect(v.state).toBe("fail");
     expect(v.reason).toMatch(/no check to wait for.*requiredChecks.*GitHub requires none/);
   });
 
   it("the ones GitHub requires are enough", () => {
-    expect(checksVerdict({ runs: [run("lint", "success")], named: [], required: ["lint"], readyAt: READY }).state).toBe("ok");
+    expect(checksVerdict({ runs: [run("lint", "success")], named: [], required: ["lint"], readyAt: READY, now: READY }).state).toBe("ok");
   });
 });
 
@@ -203,12 +237,15 @@ describe("requiredSources", () => {
 describe("checksReader", () => {
   const SHA = "a".repeat(40);
   const event = (name, seconds) => ({ event: name, created_at: at(seconds) });
+  const skipped = [run("lint", "skipped", { started: -90 }), run("lint", "skipped")];
+  const flows = skipped.map((r, i) => ({ check_suite_id: r.check_suite.id, event: "pull_request", workflow_id: 1, created_at: at(i === 0 ? -92 : 2) }));
   const world = (over = {}) => fakeGh({
     "/rules/branches/main": [], "/branches/main": classic("lint"), "/issues/9/events": [event("labeled", -9), event("ready_for_review", 0)],
-    "/check-runs": [{ check_runs: [run("Verify", "success")] }, { check_runs: [run("lint", "skipped", { started: -90 }), run("lint", "skipped")] }],
+    "/check-runs": [{ check_runs: [run("Verify", "success")] }, { check_runs: skipped }],
+    "/actions/runs": [{ workflow_runs: flows }],
     "/status": [{ statuses: [] }], ...over,
   });
-  const read = (gh, over = {}) => checksReader(gh, { base: "main", named: ["Verify"], pr: 9, ...over });
+  const read = (gh, over = {}) => checksReader(gh, { base: "main", named: ["Verify"], pr: 9, now: () => READY + 10_000, ...over });
 
   it("joins the named checks, classic protection, every page of runs and when the PR became ready", () => {
     expect(read(world())(SHA)).toMatchObject({ state: "ok", reason: "Verify passed; lint was skipped on the ready PR" });
@@ -221,6 +258,18 @@ describe("checksReader", () => {
     reader(SHA);
     const times = (part) => gh.asked.filter((r) => r.includes(part)).length;
     expect(["/rules/", "/events", "/check-runs"].map(times)).toEqual([1, 1, 2]);
+  });
+
+  it("reads the workflow runs only when a skipped or neutral check needs them", () => {
+    const gh = world({ "/check-runs": [{ check_runs: [run("Verify", "success"), run("lint", "success")] }] });
+    expect(read(gh)(SHA).state).toBe("ok");
+    expect(gh.asked.filter((r) => r.includes("/actions/runs")).length).toBe(0);
+  });
+
+  it("knows a success from before the PR went back to draft", () => {
+    const events = [event("ready_for_review", -900), event("convert_to_draft", -300), event("ready_for_review", 0)];
+    const runs = [{ check_runs: [run("Verify", "success", { started: -600 }), run("lint", "success")] }];
+    expect(read(world({ "/issues/9/events": events, "/check-runs": runs }))(SHA)).toMatchObject({ state: "wait", names: ["Verify"] });
   });
 
   it("nothing named and nothing required is a refusal", () => {
@@ -242,5 +291,21 @@ describe("checksReader", () => {
     const gh = world();
     gh.pages = () => { throw new Error("HTTP 403"); };
     expect(() => read(gh)(SHA)).toThrow(/403/);
+  });
+});
+
+describe("unreported", () => {
+  const SHA = "a".repeat(40);
+  const missing = (named, statuses = []) => unreported(fakeGh({
+    "/rules/branches/main": [], "/branches/main": classic("lint"), "/check-runs": [{ check_runs: [run("verify", "skipped")] }], "/status": [{ statuses }],
+  }), { base: "main", named }, SHA);
+
+  it("names the checks with neither a run nor a status on the head", () => {
+    expect(missing(["verify", "ci/x"])).toEqual(["ci/x"]);
+    expect(missing(["verify", "ci/x"], [{ context: "ci/x", state: "pending" }])).toEqual([]);
+  });
+
+  it("goes by what GitHub requires when the config names none", () => {
+    expect(missing([])).toEqual(["lint"]);
   });
 });

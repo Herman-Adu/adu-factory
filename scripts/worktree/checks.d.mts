@@ -21,4 +21,4 @@ export interface RequiredSource {
 /** What GitHub requires on a branch, by rulesets and by classic protection. Throws when it cannot be read. */
 export function requiredSources(gh: GhReader, branch: string, repo?: string): RequiredSource[];
 /** A function that reads the verdict on a head. `pr` null: no ready PR has it. `fromDraft`: the caller has just readied it. */
-export function checksReader(gh: GhReader, of: { base: string; named: string[]; pr: number | null; fromDraft?: boolean; repo?: string }): (sha: string) => ChecksVerdict;
+export function checksReader(gh: GhReader, of: { base: string; named: string[]; pr: number | null; fromDraft?: boolean; repo?: string; now?: () => number }): (sha: string) => ChecksVerdict;

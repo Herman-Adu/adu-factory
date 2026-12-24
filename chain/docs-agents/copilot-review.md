@@ -41,7 +41,7 @@ for that.
   lists the commit count and changed files. A rebase or force-push, any other
   commit, or any git failure refuses.
   Known limit: anyone can type that subject. `finish-work` still waits for
-  `verify` on the final head.
+  the required checks on the final head.
 
 ## No review watch in make-pr (`copilot` mode)
 

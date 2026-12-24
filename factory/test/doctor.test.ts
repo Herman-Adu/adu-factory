@@ -322,6 +322,8 @@ describe("runDoctor", () => {
   it("a gh failure is a warn naming the check, not a crash", () => {
     const findings = runDoctor(probe({ "worktree.config.json": chainConfig() }), config);
     for (const c of ["labels", "merge-method", "required-checks", "admin-bypass"]) assert.equal(findings.find((f) => f.check === c)?.level, "warn");
+    const merging = runDoctor(probe({ "worktree.config.json": chainConfig() }), { ...config, autoMerge: true });
+    assert.equal(merging.find((f) => f.check === "admin-bypass")?.level, "fail", "with autoMerge on, not knowing is not good enough");
   });
   it("a worktree.config.json it cannot use is a fail, and the checks it names are not guessed", () => {
     for (const files of [{}, { "worktree.config.json": "{" }, { "worktree.config.json": chainConfig({ requiredChecks: "verify" }) }]) {

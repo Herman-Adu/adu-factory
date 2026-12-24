@@ -124,6 +124,25 @@ syncBuiltinESMExports();`);
       expect(fs.readFileSync(path.join(base, "limits"), "utf8")).toContain("cleanup 0\n");
     });
 
+    it("refuses to merge a green PR when no check is named and GitHub requires none", () => {
+      const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tree, encoding: "utf8" }).trim();
+      execFileSync("git", ["push", "-q", "-u", "origin", "feat/7-x"], { cwd: tree, stdio: "ignore" });
+      writeConfig({ requiredChecks: [], review: "local" });
+      const pull = { number: 9, state: "open", draft: false, title: "feat: x", head: { ref: "feat/7-x", sha }, base: { ref: "main" } };
+      gh = fakeGh(base, `if (call.includes("/merge")) throw new Error("it asked for the merge");
+if (args.includes("graphql")) return JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
+if (call.includes("/check-runs")) return JSON.stringify([{ check_runs: [{ id: 1, name: "verify", status: "completed", conclusion: "success" }] }]);
+if (call.includes("/status")) return '[{"statuses":[]}]';
+if (args.includes("--slurp")) return "[[]]";
+if (call.includes("/compare/")) return '{"behind_by":0}';
+if (call.includes("/branches/main")) return '{"protected":false}';
+return JSON.stringify(call.includes("/pulls/9") ? ${JSON.stringify(pull)} : [${JSON.stringify(pull)}]);`);
+      const res = finish();
+      expect(res.stderr).toMatch(/refuse: there is no check to wait for/);
+      expect(res.status).toBe(3);
+      expect(fs.existsSync(tree)).toBe(true);
+    });
+
     it("shows the warning about an environment it did not start", () => {
       fs.writeFileSync(off(), "");
       const res = finish();
@@ -144,6 +163,7 @@ syncBuiltinESMExports();`);
         ["/branches/main", { protected: true, protection }],
         [`/commits/${SHA}/pulls`, [[{ number: 9, state: "open", draft, head: { sha: SHA } }]]],
         ["/issues/9/events", [[]]],
+        ["/actions/runs", [{ workflow_runs: [] }]],
         ["/check-runs", [{ check_runs: runs }]],
         [`/commits/${SHA}/status`, [{ statuses: [] }]],
       ])};

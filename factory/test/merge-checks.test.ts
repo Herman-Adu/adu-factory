@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 
 import type { ChecksVerdict } from "../../scripts/worktree/checks.mjs";
 import { cancelledRunIds } from "../src/github.ts";
-import { CHECKS_INTERVAL_MS, CHECKS_TIMEOUT_MS, waitForChecks } from "../src/merge-checks.ts";
+import { CHECKS_INTERVAL_MS, CHECKS_TIMEOUT_MS, MAX_FAILED_READS, waitForChecks } from "../src/merge-checks.ts";
 
 const pass: ChecksVerdict = { state: "ok", reason: "verify passed", names: ["verify"] };
 const running: ChecksVerdict = { state: "wait", reason: "verify is in_progress", names: ["verify"] };
@@ -82,9 +82,25 @@ describe("waitForChecks", () => {
     assert.equal(CHECKS_TIMEOUT_MS, 600_000);
   });
 
-  it("checks that cannot be read fail closed", () => {
-    const r = waitForChecks({ ...fake(pass).deps, read: () => { throw new Error("502"); } });
-    assert.deepEqual(r, { ok: false, reason: "could not read the checks: 502" });
+  /** Reads that fail `n` times before each one that works. */
+  const flaky = (n: number, ...script: ChecksVerdict[]) => {
+    const f = fake(...script);
+    let left = n;
+    let failures = 0;
+    const read = () => {
+      if (left-- > 0) { failures++; throw new Error("502"); }
+      left = n;
+      return f.deps.read();
+    };
+    return { deps: { ...f.deps, read }, failures: () => failures };
+  };
+  it("checks that cannot be read fail closed, after a few tries in a row", () => {
+    const f = flaky(Infinity, pass);
+    assert.deepEqual(waitForChecks(f.deps), { ok: false, reason: "could not read the checks: 502" });
+    assert.equal(f.failures(), MAX_FAILED_READS);
+  });
+  it("a read that fails now and then does not end a long wait", () => {
+    assert.deepEqual(waitForChecks(flaky(MAX_FAILED_READS - 1, running, running, pass).deps), { ok: true });
   });
 });
 

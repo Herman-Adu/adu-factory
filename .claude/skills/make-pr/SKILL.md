@@ -80,7 +80,7 @@ gh api repos/{owner}/{repo}/pulls --input <tmpfile.json>   # title, head, base=m
 ```
 
 Build the JSON in a temp file so newlines and backticks survive. Open it as a
-**draft** (`"draft": true`): the repo's `verify` check skips drafts and runs when
+**draft** (`"draft": true`): the repo's CI skips drafts and runs when
 `finish-work` marks the PR ready. Copilot does not review on push: the one
 review per PR is requested by hand (step 5).
 

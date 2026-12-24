@@ -191,14 +191,14 @@ export async function finish(issue, env, { waiver } = {}) {
     if (!ready.done) throw new Stop(`PR #${pr.number} still reads as a draft after marking it ready`, again);
   }
   const checksMs = env.checksMs ?? LIMITS.checks;
+  const readChecks = env.checksReader({ pr: pr.number, fromDraft: pr.draft });
   const ran = await waitFor(env, checksMs, () => {
-    const v = env.checks(sha, { pr: pr.number, fromDraft: pr.draft });
+    const v = readChecks(sha);
     if (v.state === "fail" || v.state === "cancelled") throw new Stop(`${v.reason} on ${short(sha)}: a red check is a verdict`, afterPush(`fix it in ${tree.path}, push`));
     return v.state === "ok" ? { done: true, value: v.reason } : { done: false, note: v.reason };
   });
   if (!ran.done) {
-    const notRun = /skipped|since the PR became ready/.test(ran.note) ? "; the repo's CI may not run it on ready_for_review" : "";
-    throw new Stop(`checks not green on ${short(sha)} after ${checksMs / 60_000} minutes (${ran.note}${notRun})`, again);
+    throw new Stop(`checks not green on ${short(sha)} after ${checksMs / 60_000} minutes (${ran.note})`, again);
   }
   step("checks", `${ran.value}, on ${short(sha)}`);
 

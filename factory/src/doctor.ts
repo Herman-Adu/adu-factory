@@ -269,18 +269,18 @@ export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Find
     : fail("merge-method", `config.json mergeMethod is "${method}" but the repo does not allow it`, `allow ${method} merges in the repo settings, or change mergeMethod`);
 }
 
-/** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash. */
+/** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash; with `autoMerge` on, not knowing who may bypass the checks is a fail. */
 export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod" | "autoMerge">): Finding[] {
   const lock = readLock(probe);
   const { finding: packageManager, pm } = checkPackageManager(probe);
   const { finding: chainConfig, chain } = checkChainConfig(probe);
   const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), checkIgnore(probe)];
-  const guard = (check: string, f: (repo: string) => Finding) => {
-    if (probe.repo === null) return out.push(warn(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
+  const guard = (check: string, f: (repo: string) => Finding, unread = warn) => {
+    if (probe.repo === null) return out.push(unread(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {
       out.push(f(probe.repo));
     } catch (e) {
-      out.push(warn(check, `could not read from GitHub: ${reason(e)}`, "run `gh auth status`, then re-run the doctor"));
+      out.push(unread(check, `could not read from GitHub: ${reason(e)}`, "run `gh auth status`, then re-run the doctor"));
     }
   };
   guard("labels", (repo) => checkLabels((probe.gh(`repos/${repo}/labels?per_page=100`) as Raw[]).map((l) => String(l["name"])), config));
@@ -289,7 +289,7 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
   let read: RequiredSource[] | null = null;
   const sources = (repo: string) => (read ??= requiredSources({ get: probe.gh, pages: (route) => probe.gh(route) as unknown[] }, chain.base, repo));
   guard("required-checks", (repo) => checkRequiredChecks(sources(repo), chain.requiredChecks, chain.base));
-  guard("admin-bypass", (repo) => checkAdminBypass(probe.gh, repo, chain.base, sources(repo), config.autoMerge));
+  guard("admin-bypass", (repo) => checkAdminBypass(probe.gh, repo, chain.base, sources(repo), config.autoMerge), config.autoMerge ? fail : warn);
   return out;
 }
 

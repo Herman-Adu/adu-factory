@@ -20,7 +20,7 @@ import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
 import { gateLockFile, gateReport, writeGateReport } from "./gate.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
-import { CHECKS_TIMEOUT_MS, type ChecksResult } from "./merge-checks.ts";
+import type { ChecksResult } from "./merge-checks.ts";
 import type { Config, GateResult, Job, Stage } from "./schemas.ts";
 import { recordGate, refusal, transition, verdictOf } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
@@ -42,8 +42,8 @@ export interface MergeDeps extends Clock {
   markReady: (pr: number) => boolean;
   /** Waits for the required checks on `sha` (bounded). `ok: false` carries why not. `fromDraft`: `markReady` has just readied the PR. */
   awaitChecks: (of: { pr: number; base: string; sha: string; fromDraft: boolean }) => ChecksResult;
-  /** The longest `awaitChecks` takes, when the repo sets its own limit. */
-  checksMs?: number;
+  /** The longest `awaitChecks` takes. */
+  checksMs: number;
   /** Merges through the API, only if the PR head is still `sha`. Throws when GitHub refuses. */
   mergePr: (pr: number, method: Config["mergeMethod"], sha: string) => void;
   postComment: (pr: number, body: string) => void;
@@ -58,7 +58,6 @@ export interface MergeDeps extends Clock {
 
 /** How long a job waits for another job's merge, and how often it looks: the wait for checks, and time for the sync and the gate. */
 const MERGE_WORK_MS = 20 * 60_000;
-export const mergeLockWaitMs = (checksMs: number): number => checksMs + MERGE_WORK_MS;
 export const MERGE_LOCK_POLL_MS = 5_000;
 
 export type MergeResult =
@@ -108,7 +107,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
   let gateLock: string | null = null;
   try {
     // Nothing is read or moved until this job has the repo's merge turn: its refusals and state are judged after the wait.
-    const patience = mergeLockWaitMs(deps.checksMs ?? CHECKS_TIMEOUT_MS);
+    const patience = deps.checksMs + MERGE_WORK_MS;
     let waited = 0;
     for (;;) {
       const busy = acquireLock(repoLock, now);

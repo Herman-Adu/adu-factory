@@ -8,7 +8,9 @@
 // Why a poll and not GitHub auto-merge: enabling auto-merge is GraphQL-only (`enablePullRequestAutoMerge`;
 // REST has no endpoint), and the factory keeps GraphQL to the one call REST cannot make. v2's `job merge`
 // calls `gh pr merge` straight after the gate and does not wait; ours waits, and fails closed.
-import type { ChecksVerdict } from "../../scripts/worktree/checks.mjs";
+import { checksReader, type ChecksVerdict, type GhReader } from "../../scripts/worktree/checks.mjs";
+import { checksLimitMs, type ChainConfig } from "../../scripts/worktree/config.mjs";
+import type { MergeDeps } from "./merge.ts";
 
 /**
  * Blocks the thread for `ms`. The job CLI is synchronous end to end (git and gh run through execFileSync), so the
@@ -43,12 +45,24 @@ export const CHECKS_TIMEOUT_MS = 10 * 60 * 1000;
 /** How often the checks are read: a third of the fastest run seen (9s), so a finished check is noticed quickly. */
 export const CHECKS_INTERVAL_MS = 3000;
 
+/** Reads that may fail in a row. One 502 in a long wait says nothing about the checks; this many is an outage or a refusal. */
+export const MAX_FAILED_READS = 5;
+
 export function waitForChecks(deps: ChecksDeps, timeoutMs = CHECKS_TIMEOUT_MS, intervalMs = CHECKS_INTERVAL_MS): ChecksResult {
   const deadline = deps.now() + timeoutMs;
   let rerunDone = false;
+  let failedReads = 0;
   for (;;) {
     let v: ChecksVerdict;
-    try { v = deps.read(); } catch (e) { return { ok: false, reason: `could not read the checks: ${e instanceof Error ? e.message : String(e)}` }; }
+    try {
+      v = deps.read();
+      failedReads = 0;
+    } catch (e) {
+      failedReads += 1;
+      if (failedReads >= MAX_FAILED_READS || deps.now() >= deadline) return { ok: false, reason: `could not read the checks: ${e instanceof Error ? e.message : String(e)}` };
+      deps.sleep(intervalMs);
+      continue;
+    }
     if (v.state === "ok") return { ok: true };
     if (v.state === "fail" || (v.state === "cancelled" && deps.rerun === undefined)) return { ok: false, reason: `the required checks did not pass: ${v.reason}` };
     if (v.state === "cancelled" && !rerunDone) {
@@ -61,4 +75,24 @@ export function waitForChecks(deps: ChecksDeps, timeoutMs = CHECKS_TIMEOUT_MS, i
     }
     deps.sleep(intervalMs);
   }
+}
+
+/** The wait as `job merge` takes it: the repo's config and `gh` in, the two `MergeDeps` that wait for checks out. */
+export function checksWait({ gh, repo, chain, rerun, sleep, now }: {
+  gh: GhReader;
+  repo: string;
+  chain: Pick<ChainConfig, "requiredChecks" | "checksTimeoutMinutes">;
+  /** Re-runs these cancelled checks on the sha. */
+  rerun: (sha: string, contexts: string[]) => void;
+  sleep: (ms: number) => void;
+  now: () => number;
+}): Pick<MergeDeps, "checksMs" | "awaitChecks"> {
+  const checksMs = checksLimitMs(chain, CHECKS_TIMEOUT_MS);
+  return {
+    checksMs,
+    awaitChecks: ({ pr, base, sha, fromDraft }) => {
+      const read = checksReader(gh, { base, named: chain.requiredChecks, pr, fromDraft, repo, now });
+      return waitForChecks({ read: () => read(sha), rerun: (contexts) => rerun(sha, contexts), sleep, now }, checksMs);
+    },
+  };
 }
