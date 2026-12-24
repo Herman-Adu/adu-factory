@@ -170,6 +170,17 @@ describe("the board model", () => {
     });
   });
 
+  it("marks a failed pre-merge gate on its own report, not on the pre-review one that passed", () => {
+    const root = sandbox();
+    save(root, job(5, {
+      stage: "needs-human",
+      gate: { round: 1, phase: "pre-merge", passed: false, at: at.toISOString(), protectedViolations: [], results: [] },
+      verdicts: [verdict("reviewer-spec", 1, "APPROVE")],
+    }));
+    const { tones } = readBoard(root, config, null).jobs[0]!;
+    assert.deepEqual(tones, { "round-1-gate.md": "PASS", "round-1-gate-pre-merge.md": "FAIL", "round-1/review-spec.md": "PASS" });
+  });
+
   it("says how a finished job ended, so a rejected one differs from a merged one", () => {
     const root = sandbox();
     save(root, job(1, { stage: "rejected" }));

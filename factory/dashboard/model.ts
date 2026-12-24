@@ -134,7 +134,13 @@ function waitingOf(job: Job): Waiting | null {
 /** Verdict per job file, from job.json alone, so the drawer needs no per-file read. */
 function tonesOf(job: Job, rounds: RoundView[]): Record<string, ChipState> {
   const tones: Record<string, ChipState> = {};
-  for (const r of rounds) tones[gateFile(r.round)] = r.gate.state;
+  for (const r of rounds) {
+    // job.json keeps only the latest gate. While that is a pre-merge one, the pre-review one is taken to have passed, as
+    // `job merge` needs it to; once the job is back in build, a failed pre-merge report has no mark.
+    const preMerge = job.gate?.round === r.round && job.gate.phase === "pre-merge";
+    tones[gateFile(r.round, "pre-review")] = preMerge ? "PASS" : r.gate.state;
+    if (preMerge) tones[gateFile(r.round, "pre-merge")] = r.gate.state;
+  }
   for (const v of job.verdicts) {
     if (v.agent.startsWith("reviewer-")) tones[reviewFile(v.round, v.agent)] = chipOfVerdict(v.verdict);
     else if (v.agent === "approver") tones[decisionFile(v.round)] = chipOfVerdict(v.verdict);

@@ -359,6 +359,8 @@ describe("runMerge: what goes wrong moves the job to needs-human with the reason
     parked(root, s, /pre-merge gate failed[\s\S]*1 failing/);
     assert.equal(readJob(root, "issue-7").gate?.passed, false);
     assert.ok(!s.log.some((l) => l.startsWith("push") || l.startsWith("ready")));
+    // job.gate is cleared when a person sends the job back, so the builder reads the failure from here.
+    assert.match(fs.readFileSync(path.join(root, "factory/jobs/issue-7/round-1-gate-pre-merge.md"), "utf8"), /1 failing/);
   });
   it("a gate that cannot run", () => {
     const root = setup();

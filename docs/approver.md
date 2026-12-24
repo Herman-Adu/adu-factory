@@ -56,7 +56,8 @@ on, and the job has a PR. Then:
 1. `approve -> merging`.
 2. Merge `origin/<base>` into the branch in the worktree. A conflict is aborted, so the tree is as it was.
 3. Run the gate in its **pre-merge** phase on the result (another job may have merged since the last
-   pass), with the checks from the main checkout. The result is saved on the job.
+   pass), with the checks from the main checkout. The result is saved on the job, and its report as
+   `round-<n>-gate-pre-merge.md` for the next builder.
 4. Push the job's own branch (`HEAD:refs/heads/<branch>`, never forced, never a base branch).
 5. Mark the PR ready (GraphQL; REST has no endpoint for it, the one GraphQL call in the factory).
 6. Wait for the required checks on the gated head sha. `verify` is skipped while a PR is a draft and only

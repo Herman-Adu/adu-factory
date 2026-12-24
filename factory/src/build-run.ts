@@ -72,17 +72,20 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
     let wt: WorktreeInfo;
     try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${e instanceof Error ? e.message : String(e)}` }; }
 
-    const feedback = feedbackFiles(jobDir, launched.round);
     const agentsFile = path.join(work, "agents.json");
     fs.writeFileSync(agentsFile, agentsJson(agent, config));
     const args = buildArgs({ agent, agentsFile, jobDir, branch: wt.branch, base: wt.base });
-    const prompt = buildPrompt({
-      issue, round: launched.round, worktree: wt.path, branch: wt.branch, base: wt.base, jobDir, inputFile,
-      reportFile: path.join(jobDir, BUILD_FILE), config, checks, feedback, personFeedback: personFeedback(jobDir),
-    });
     const restoreRecords = guardRecords(jobDir);
     let stdout: string | null = null;
-    const launch = launchAgent({ readVersion: deps.readVersion, spawn: () => { archivePrevious(jobDir); stdout = deps.runClaude(args, prompt, wt.path); return { exitCode: 0 }; } });
+    const launch = launchAgent({ readVersion: deps.readVersion, spawn: () => {
+      archivePrevious(jobDir); // before the prompt, which lists the report under its archived name
+      const prompt = buildPrompt({
+        issue, round: launched.round, worktree: wt.path, branch: wt.branch, base: wt.base, jobDir, inputFile,
+        reportFile: path.join(jobDir, BUILD_FILE), config, checks, feedback: feedbackFiles(jobDir, launched.round), personFeedback: personFeedback(jobDir),
+      });
+      stdout = deps.runClaude(args, prompt, wt.path);
+      return { exitCode: 0 };
+    } });
     if (!launch.launched) return { ok: false, reason: launch.message };
 
     const touched = restoreRecords(); // first, so that nothing after it can fail and leave a forged record behind

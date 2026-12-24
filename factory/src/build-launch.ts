@@ -5,6 +5,7 @@ import path from "node:path";
 
 import type { Agent } from "./agents.ts";
 import { gateFile } from "./gate.ts";
+import { reviewDir } from "./review.ts";
 import type { Checks, Config } from "./schemas.ts";
 
 /** The runaway guards, set from measured live runs: see docs/build-agent.md. */
@@ -78,7 +79,7 @@ export interface BuildPromptInput {
   reportFile: string;
   config: Config;
   checks: Checks;
-  /** Files from earlier rounds to read first: failing gate output, reviews, the previous report. */
+  /** Files from earlier runs to read first: the last report, gate report and reviews. */
   feedback: string[];
   /** What people said when sending the job back, oldest first. */
   personFeedback: string[];
@@ -110,15 +111,25 @@ export function buildPrompt(i: BuildPromptInput): string {
   return `${lines.join("\n")}\n`;
 }
 
-/** Files in the job folder an earlier round left for this one, oldest first: the gate output, then the reviews. */
+/**
+ * What earlier runs left in the job folder for this one: the builder's last report, the last gate report and the last
+ * reviews. Each is looked for on its own, back from the round before: a round that failed the pre-review gate has no reviews, and
+ * one that stopped BLOCKED has neither.
+ */
 export function feedbackFiles(jobDir: string, round: number): string[] {
-  if (round < 2 || !fs.existsSync(jobDir)) return [];
-  const files = fs.readdirSync(jobDir).filter((f) => f === gateFile(round - 1));
-  const prev = fs.readdirSync(jobDir).filter((f) => /^build\.prev-\d+\.md$/.test(f)).sort((a, b) => num(a) - num(b)).slice(-1);
-  // The reviews of that round are in its own folder; the diff beside them is not feedback.
-  const reviewDir = path.join(jobDir, `round-${round - 1}`);
-  const reviews = fs.existsSync(reviewDir) ? fs.readdirSync(reviewDir).filter((f) => /^review-.*\.md$/.test(f)).sort().map((f) => path.join(reviewDir, f)) : [];
-  return [...[...prev, ...files].map((f) => path.join(jobDir, f)), ...reviews];
+  const report = fs.readdirSync(jobDir).filter((f) => /^build\.prev-\d+\.md$/.test(f)).sort((a, b) => num(a) - num(b)).slice(-1);
+  const earlier = Array.from({ length: round - 1 }, (_, i) => round - 1 - i);
+  // Within a round the pre-merge report is the later one: `writeGateReport` drops it when the pre-review gate runs again.
+  const gate = earlier.flatMap((r) => [gateFile(r, "pre-merge"), gateFile(r, "pre-review")]).filter((f) => fs.existsSync(path.join(jobDir, f))).slice(0, 1);
+  const reviews = earlier.map((r) => reviewsOf(jobDir, r)).find((files) => files.length > 0) ?? [];
+  return [...report, ...gate, ...reviews].map((f) => path.join(jobDir, f));
+}
+
+/** A round's reviews, relative to the job folder. The diff beside them is not feedback. */
+function reviewsOf(jobDir: string, round: number): string[] {
+  const dir = path.join(jobDir, reviewDir(round));
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => /^review-.*\.md$/.test(f)).sort().map((f) => path.join(reviewDir(round), f));
 }
 
 const num = (f: string) => Number(/\d+/.exec(f)?.[0] ?? 0);

@@ -18,7 +18,7 @@ import path from "node:path";
 import { attempt } from "./attempt.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
-import { gateLockFile, gateReport } from "./gate.ts";
+import { gateLockFile, gateReport, writeGateReport } from "./gate.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
 import type { ChecksResult } from "./merge-checks.ts";
 import type { Config, GateResult, Job, Stage } from "./schemas.ts";
@@ -162,6 +162,7 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     try { gate = deps.gate(wt.path, job.round); } catch (e) { return toHuman(`the pre-merge gate could not run: ${e instanceof Error ? e.message : String(e)}`); }
     job = recordGate(job, gate, deps.clock());
     writeJob(root, job);
+    writeGateReport(jobDir, gate); // the next build reads it: job.gate is cleared by then
     if (!gate.passed) return toHuman(`the pre-merge gate failed.\n\n${gateReport(gate)}`);
 
     try { deps.push(wt.path, wt.branch, wt.base); } catch (e) { return toHuman(`could not push ${wt.branch}: ${e instanceof Error ? e.message : String(e)}`); }
