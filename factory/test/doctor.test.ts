@@ -8,7 +8,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  checkAddenda, checkAdminBypass, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks,
+  checkAddenda, checkAdminBypass, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
@@ -170,6 +170,11 @@ describe("chain edited", () => {
     const f = probe({ "factory.lock.json": lock({ chain: { "scripts/a.mjs": sha("x\ny\n") }, agents: { "b.agent.md": sha("z") } }), "scripts/a.mjs": "x\r\ny\r\n", "factory/agents/b.agent.md": "z" });
     assert.equal(checkChainEdited(f).level, "ok");
   });
+  it("fails on an edit in the factory's own code", () => {
+    const f = checkChainEdited(probe({ "factory.lock.json": lock({ factory: { "factory/src/gate.ts": sha("x") } }), "factory/src/gate.ts": "edited" }));
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /factory\/src\/gate\.ts/);
+  });
   it("fails on an edited or missing file and names it", () => {
     const f = checkChainEdited(probe({ "factory.lock.json": lock({ chain: { "scripts/a.mjs": sha("x"), "scripts/b.mjs": sha("y") } }), "scripts/a.mjs": "edited" }));
     assert.equal(f.level, "fail");
@@ -298,6 +303,48 @@ describe("addenda", () => {
     fs.writeFileSync(path.join(dir, "factory.lock.json"), lock({ agents: { "approver.agent.md": sha("a") }, addenda: { "approver.addendum.md": sha("x") } }));
     assert.match(checkAddenda(realProbe(dir)).message, /changed since it was pinned/);
     assert.deepEqual(realProbe(dir).list("factory/none"), []);
+  });
+});
+
+describe("the scripts the checks name", () => {
+  const scripts = { typecheck: "tsc", test: "node --test" };
+  const at = (commands: string[], pm = npm, files: Record<string, string> = {}, steps: string[] = []) => checkScripts(probe({
+    "package.json": JSON.stringify({ scripts }), ...files,
+    "factory/checks.json": JSON.stringify({ schemaVersion: 1, checks: commands.map((command) => ({ name: "c", command, timeoutSeconds: 1 })) }),
+  }), pm, steps)[0]!;
+  it("fails naming a verify step and a check whose script is missing", () => {
+    const f = at(["npm run typecheck", "npm run lint"], npm, {}, ["test", "e2e"]);
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /`e2e` in worktree\.config\.json verify\.steps, `lint` in factory\/checks\.json \(c: npm run lint\)/);
+    assert.doesNotMatch(f.message, /`test`|`typecheck`/);
+  });
+  it("finds one behind flags, a variable and another command, and in `test` without `run`", () => {
+    for (const c of ["CI=1 npm run --silent lint", "npm test && npm run lint -- --fix", '"npm" run-script lint']) assert.match(at([c]).message, /`lint`/, c);
+    const none = checkScripts(probe({ "package.json": "{}", "factory/checks.json": JSON.stringify({ schemaVersion: 1, checks: [{ name: "c", command: "pnpm test", timeoutSeconds: 1 }] }) }), pnpm, []);
+    assert.match(none[0]!.message, /`test`/);
+  });
+  it("is ok when they exist, and does not guess at a command that may run something else", () => {
+    for (const c of ["npm run typecheck", "npm test", "npx eslint .", "node x.mjs", "npm run lint -w web", "npm --prefix web run lint", "cd web && npm run lint", "npm run lint --if-present"]) assert.equal(at([c]).level, "ok", c);
+    for (const c of ["npm run lint -ws", "npm run lint -w=web", "npm run --loglevel error test", 'bash -c "cd web && npm run lint"']) assert.equal(at([c]).level, "ok", c);
+    for (const c of ['pnpm run "/^lint:.*/"', "pnpm audit", "pnpm eslint .", "pnpm --filter web run lint", "pnpm -r run lint"]) assert.equal(at([c], pnpm).level, "ok", c);
+    const bin = { "node_modules/.bin/eslint": "" };
+    for (const [c, pm] of [["yarn run eslint", yarn1], ["yarn eslint .", yarn1], ["pnpm eslint .", pnpm], ["pnpm audit", pnpm], ["pnpm recursive run lint", pnpm], ["pnpm run --reporter silent test", pnpm], ["pnpm --reporter append-only typecheck", pnpm], ["yarn --mutex network test", yarn1]] as const) assert.equal(at([c], pm, bin).level, "ok", c);
+    for (const [c, pm] of [["yarn run lint", yarn1], ["yarn lint", yarn1], ["pnpm lint", pnpm], ["pnpm run eslint", pnpm]] as const) assert.equal(at([c], pm, bin).level, "fail", c);
+  });
+  it("leaves a missing package.json to its own finding", () => assert.deepEqual(checkScripts(probe({}), npm, ["test"]), []));
+});
+
+describe("the check names the workflows report", () => {
+  it("reads each job's name, whatever the indentation", () => {
+    const wf = "on: push\njobs:\n    # verify:\n    build:\n        name: Verify\n        steps: []\n    qa:\n        steps: []\n";
+    assert.deepEqual(jobNamesOnPullRequests([wf]), ["Verify", "qa"]);
+    assert.deepEqual(jobNamesOnPullRequests([currentCi, "jobs:\r\n  conventions:\r\n    runs-on: x\r\n"]), ["verify", "conventions"]);
+    assert.ok(reportedBy(["build"], "build (24)") && !reportedBy(["Verify"], "verify"));
+  });
+  it("counts only workflows a pull request can start", () => {
+    const names = (on: string) => jobNamesOnPullRequests([`${on}\n\nenv:\n  X: pull_request\njobs:\n  a:\n    steps: []\n`]).length;
+    for (const on of ["on: [push, pull_request]", "on:\n  [workflow_dispatch, pull_request]", "on: [\n  push,\n  pull_request,\n]", "on: [\n  workflow_dispatch,\n  pull_request\n]", "on: {\n  pull_request: {}\n}", "on: { workflow_dispatch: {}, pull_request: { types: [opened] } }", "on:\n  push: { branches: [main, 'feat/**'] }", "on:\n  push:\n    branches: [\n      main,\n      'feat/**',\n    ]", "on:\n  push:\n    branches:\n      [main, 'feat/**']", "on:\n- pull_request", "on:\n  push:\n    branches: [main]\n\n  pull_request:", "on: push", "on:\n  push:\n    branches: [main, 'feat/**']", "on:\n  push:\n    branches:\n      - '**'\n    tags: [v1]", "on:\n  push:\n  workflow_run:\n    branches: [main]", '"on":\n  pull_request_target:']) assert.equal(names(on), 1, on);
+    for (const on of ["on:\n  push:\n    branches: [main]", "on:\n  schedule:\n    - cron: x", "on: workflow_dispatch", "on:\n  push: { branches: [main] }", "on: { push: { branches: [main], tags: ['v*'] } }", "on:\n  push: { tags: ['v*'] }", "on:\n  workflow_dispatch:\n    inputs:\n      pull_request:\n        type: string", "on:\n  push:\n    branches: [main]\n    tags: ['v*']", "on:\n  push:\n    tags: ['v*']"]) assert.equal(names(on), 0, on);
   });
 });
 

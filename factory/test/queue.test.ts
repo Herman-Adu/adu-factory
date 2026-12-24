@@ -173,11 +173,11 @@ describe("planQueue", () => {
   });
 
   it("an exclusive surface runs one job at a time", () => {
-    const schema = (n: number) => issue(n, ["surface:strapi-schema"]);
+    const schema = (n: number) => issue(n, ["surface:schema"]);
     const rows = plan([schema(1), schema(2), issue(3)], []);
     assert.deepEqual(actions(rows), ["new:1", "hold:2", "new:3"]);
     assert.match(rows[1]!.note, /exclusive/);
-    const running = plan([schema(1), schema(2)], [job(1, "build", { surface: "strapi-schema" })]);
+    const running = plan([schema(1), schema(2)], [job(1, "build", { surface: "schema" })]);
     assert.deepEqual(actions(running), ["resume:1", "hold:2"]);
   });
 

@@ -94,7 +94,7 @@ describe("decideIntake: precedence and the floor", () => {
 describe("config riskFloor", () => {
   it("ships the template defaults", () => {
     assert.equal(config.schemaVersion, 2);
-    assert.deepEqual(config.riskFloor, { security: "high", "strapi-schema": "high", infra: "high", contract: "medium" });
+    assert.deepEqual(config.riskFloor, { security: "high", schema: "high", infra: "high", contract: "medium" });
   });
   it("refuses a floor naming an unknown surface", () => {
     assert.throws(() => ConfigSchema.parse({ ...config, riskFloor: { nope: "high" } }), /riskFloor/);

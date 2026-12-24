@@ -53,7 +53,8 @@ function shellLines(workflow: string): string[] {
   return out;
 }
 
-const positional = (args: string[]) => args.filter((w, i) => !w.startsWith("-") && !TAKES_VALUE.has(args[i - 1] ?? ""));
+/** The words that are neither a flag nor a flag's value. */
+export const positional = (args: string[]) => args.filter((w, i) => !w.startsWith("-") && !TAKES_VALUE.has(args[i - 1] ?? ""));
 
 /** An install of the repo that fails rather than change the lockfile. */
 function installsFrozen({ args, first }: Call, pm: PackageManager): boolean {

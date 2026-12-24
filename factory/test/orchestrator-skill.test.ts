@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { installChain } from "../src/chain.ts";
+import { installChain } from "./install-chain.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
 const text = fs.readFileSync(path.join(template, "chain/skills/factory/SKILL.md"), "utf8");

@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { parseConfig, readConfig, type ChainConfig } from "../../chain/worktree/config.mjs";
 import { branchFromIssue, isValidBranch as chainIsValidBranch } from "../../chain/worktree/lib.mjs";
 import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
-import { type PreviousInstall, installChain } from "../src/chain.ts";
+import type { PreviousInstall } from "../src/chain.ts";
+import { installChain } from "./install-chain.ts";
 import { BRANCH, TITLE, TYPES, checkConventions } from "../src/conventions.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
@@ -339,6 +340,20 @@ describe("installChain", () => {
     } finally {
       fs.rmSync(shared, { recursive: true, force: true });
     }
+  });
+
+  it("keeps a starter that is a link, and never writes through it", (ctx) => {
+    fs.writeFileSync(path.join(target, "CLAUDE.md"), "ours\n");
+    try {
+      fs.symlinkSync("CLAUDE.md", path.join(target, "AGENTS.md"), "file");
+    } catch {
+      return ctx.skip("cannot create a symlink here");
+    }
+    const r = installChain(template, target, undefined, null);
+    assert.ok(r.starters.kept.includes("AGENTS.md"));
+    assert.ok(!("AGENTS.md" in r.starterLock));
+    assert.ok(fs.lstatSync(path.join(target, "AGENTS.md")).isSymbolicLink());
+    assert.equal(read(target, "CLAUDE.md"), "ours\n");
   });
 
   it("never removes a retired file that sits behind a symlinked directory", (ctx) => {
