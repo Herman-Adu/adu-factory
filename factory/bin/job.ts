@@ -44,7 +44,7 @@ import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
 import { runEngine } from "../src/engine.ts";
 import { mergeLine, reconcileJob, runMerge } from "../src/merge.ts";
-import { sleepSync, waitForChecks } from "../src/merge-checks.ts";
+import { checksWait, sleepSync } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
 import { REVIEW_TIMEOUT_MS } from "../src/review-launch.ts";
 import { branchDiff } from "../src/review-observe.ts";
@@ -313,22 +313,17 @@ async function main(argv: string[]): Promise<number> {
       const n = issueArg(args[0]);
       const repo = gh.repoOf(root);
       const checks = loadChecks(root);
+      const chain = loadWorktreeConfig(root);
       const r = runMerge(root, n, config, {
         worktree: (issue) => makeWorktree(root, issue),
         sync: syncBranch,
         // The checks come from the main checkout, never from the branch they judge.
-        gate: (wt, round) => runGate({ checks, worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: loadWorktreeConfig(root).base, round, phase: "pre-merge" }),
+        gate: (wt, round) => runGate({ checks, worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: chain.base, round, phase: "pre-merge" }),
         push: pushBranch,
         prMergedAt: (pr) => gh.prMergedAt(repo, pr, root),
         clock: () => new Date(),
         markReady: (pr) => gh.markPrReady(repo, pr, root),
-        awaitChecks: (base, sha) => waitForChecks({
-          required: () => gh.requiredChecks(repo, base, root),
-          states: () => gh.checkStates(repo, sha, root),
-          rerun: (contexts) => gh.rerunCancelled(repo, sha, contexts, root),
-          sleep: sleepSync,
-          now: () => Date.now(),
-        }),
+        ...checksWait({ gh: gh.checksGh(root), repo, chain, rerun: (sha, contexts) => gh.rerunCancelled(repo, sha, contexts, root), sleep: sleepSync, now: () => Date.now() }),
         mergePr: (pr, method, sha) => gh.mergePr(repo, pr, method, sha, root),
         postComment: (pr, body) => gh.postComment(repo, pr, body, root),
         closeIssue: (issue) => gh.closeIssue(repo, issue, root),

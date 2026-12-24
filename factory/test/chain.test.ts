@@ -2,20 +2,16 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { parseConfig, type ChainConfig } from "../../chain/worktree/config.mjs";
+import { parseConfig, readConfig, type ChainConfig } from "../../chain/worktree/config.mjs";
 import { branchFromIssue, isValidBranch as chainIsValidBranch } from "../../chain/worktree/lib.mjs";
 import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
 import { type PreviousInstall, installChain } from "../src/chain.ts";
-import { CHAIN_REQUIRED_CHECKS } from "../src/doctor.ts";
 import { BRANCH, TITLE, TYPES, checkConventions } from "../src/conventions.ts";
 
-// The factory uses nothing of this module, so it has no declaration file.
-const { REQUIRED_CHECKS } = createRequire(import.meta.url)("../../chain/worktree/checks.mjs") as { REQUIRED_CHECKS: string[] };
 const template = path.resolve(import.meta.dirname, "../..");
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 const read = (...p: string[]) => fs.readFileSync(path.join(...p), "utf8");
@@ -399,7 +395,7 @@ describe("what install copies is self-contained", () => {
 
   it("the config the engine returns is the one config.d.mts declares: tsc checks this literal, the run checks the engine", () => {
     const declared: Required<ChainConfig> = {
-      schemaVersion: 1, base: "main", copy: [], postSetup: [], review: "copilot", verify: { steps: ["test"], env: {} },
+      schemaVersion: 1, base: "main", copy: [], postSetup: [], review: "copilot", requiredChecks: ["verify", "conventions"], checksTimeoutMinutes: null, verify: { steps: ["test"], env: {} },
       devServer: { command: ["x"], port: 3000, health: "/", expect: 200 }, devServers: null, environment: null,
     };
     assert.deepEqual(parseConfig({ schemaVersion: 1, devServer: { command: ["x"], port: 3000 }, verify: { steps: ["test"] } }), declared);
@@ -439,7 +435,7 @@ describe("the template's own copy of the chain", () => {
   });
 });
 
-// The stations assume one branch rule and one title rule, and finish-work waits on two check names.
+// The stations assume one branch rule and one title rule, and finish-work waits on the checks worktree.config.json names.
 // This repo's own conventions workflow has to be the thing that enforces them.
 describe("the stations and this repo's conventions workflow agree", () => {
   const issues = [
@@ -478,8 +474,8 @@ describe("the stations and this repo's conventions workflow agree", () => {
     assert.match(skill, /node scripts\/worktree\.mjs finish <issue>/, "the skill calls the command, which owns the rules");
     const jobs = (file: string) => [...read(template, ".github/workflows", file).matchAll(/^  ([a-z][\w-]*):\s*$/gm)].map((m) => m[1]);
     // A job's check name is its `name:` if set, else its id. Neither job sets one.
-    assert.ok(jobs("ci.yml").includes("verify"));
-    assert.ok(jobs("conventions.yml").includes("conventions"));
+    const reported = [...jobs("ci.yml"), ...jobs("conventions.yml")];
+    for (const name of readConfig(path.join(template, "worktree.config.json")).requiredChecks) assert.ok(reported.includes(name), `no job reports ${name}`);
     assert.ok(!/^    name:/m.test(read(template, ".github/workflows/ci.yml")), "a job `name:` would rename the check");
     assert.ok(!/^    name:/m.test(read(template, ".github/workflows/conventions.yml")), "a job `name:` would rename the check");
   });
@@ -488,8 +484,6 @@ describe("the stations and this repo's conventions workflow agree", () => {
     const wf = read(template, ".github/workflows/ci.yml");
     assert.match(wf, /types: \[opened, synchronize, reopened, ready_for_review\]/);
     assert.match(wf, /^    if: github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft$/m);
-    assert.deepEqual(REQUIRED_CHECKS, ["verify", "conventions"]);
-    assert.deepEqual(CHAIN_REQUIRED_CHECKS, REQUIRED_CHECKS, "the doctor's copy (factory/src/doctor.ts) must match the chain's");
   });
 
   it("CI keeps a draft run out of the group a ready run cancels in, or a skipped run cancels the real one (#137)", () => {

@@ -62,17 +62,17 @@ whole branch.
 is the re-install exemption, which `make-pr` reports in the PR.
 
 In `copilot` mode an open PR keeps `implement` ticked: later commits belong to the
-resolve station, GitHub's `verify` check and the Copilot gate. In `local` mode no later review
+resolve station, GitHub's required checks and the Copilot gate. In `local` mode no later review
 comes, so the rung un-ticks again until the new head is recorded, also when someone else
 pushed that head and the worktree lacks it. The exception, with a PR open, is a
 clean merge of the base, which `finish` makes itself: it adds no work of the branch's own
-and the PR's `verify` check runs on it.
+and the PR's checks run on it.
 
 With `"review": "local"` in `worktree.config.json` there is no `resolve-review-suggestions` rung at all, so `← next:` goes from `make-pr` to `finish-work` (`docs/agents/copilot-review.md`).
 
 `← next:` marks the first unticked rung, and reads `none` once all are ticked. A merged PR ticks every rung before `finish-work`; with the worktree gone the script finds that PR by its branch name, so the block still prints after teardown. Thread state needs GraphQL; where that is blocked (cloud sessions) the rung reads `(review threads unreadable)` and stays unticked until the merge, failing closed.
 
-The flow (`copilot` mode; in `local` mode `make-pr` ends with `← next: finish-work`): `make-pr` opens the PR as a draft and ends with `← next: resolve-review-suggestions` (awaiting review). The resolve station fixes threads, waits for the review of the new head, leaves the PR a draft, and with no thread left open hands to `finish-work`. If it stops without handing on, it says why. `finish-work` is one command, `node scripts/worktree.mjs finish <issue>`, which the owner can run in a terminal with no agent: it marks the PR ready, which starts the `verify` check on GitHub, waits for it and the review, then merges and tears down. It prints the rung block last, also when it refuses.
+The flow (`copilot` mode; in `local` mode `make-pr` ends with `← next: finish-work`): `make-pr` opens the PR as a draft and ends with `← next: resolve-review-suggestions` (awaiting review). The resolve station fixes threads, waits for the review of the new head, leaves the PR a draft, and with no thread left open hands to `finish-work`. If it stops without handing on, it says why. `finish-work` is one command, `node scripts/worktree.mjs finish <issue>`, which the owner can run in a terminal with no agent: it marks the PR ready, which starts the checks on GitHub, waits for them and the review, then merges and tears down. It prints the rung block last, also when it refuses.
 
 ## Rules
 

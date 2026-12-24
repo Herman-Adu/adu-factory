@@ -8,9 +8,10 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  checkAddenda, checkChainEdited, checkCiContract, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks,
+  checkAddenda, checkAdminBypass, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
+import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { npm, pnpm, yarn1, yarn2, yarn4 } from "./package-managers.ts";
 import { ensureGitignore, ensureLabels, setupTarget } from "../src/setup.ts";
 import { diagnose, realProbe } from "../src/doctor-run.ts";
@@ -24,6 +25,9 @@ function probe(files: Record<string, string>, gh: (p: string) => unknown = () =>
   return { repo: "o/r", read: (rel) => files[rel] ?? null, list, gh, ignored: () => ignored };
 }
 const lock = (extra: object = {}) => JSON.stringify({ schemaVersion: 1, template: "T/t", sha: "a".repeat(40), installedAt: "x", ...extra });
+
+const checkCiContract = (workflow: string | null, pm: PackageManager | null, required = ["verify", "conventions"]) => judgeCi(workflow, pm, required);
+const chainConfig = (over: object = {}) => JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] }, ...over });
 
 describe("ci contract", () => {
   it("fails the ci.yml as it was at 197e870 and says why", () => {
@@ -50,6 +54,17 @@ describe("ci contract", () => {
     assert.match(f.message, /no job named `verify`/);
     assert.match(f.message, /ready_for_review/);
   });
+
+  it("finds the job by the names in the config: its id, its `name`, a matrix or a called workflow", () => {
+    const job = (head: string) => currentCi.replace(/^ {2}verify:$/m, head);
+    for (const [head, name] of [["  build:", "build"], ["  build:\n    name: Verify", "Verify"], ['  build:\n    name: "Build and test"', "Build and test"], ["  build:", "build (24)"], ["  build:", "build / unit"], ["  build:\n    name: Build (${{ matrix.app }})", "Build (web)"], ["  build:\n    name: Build ${{ matrix.app }} [x]", "Build web [x]"], ["  build:\n    name: Test${{ matrix.exp && ' (exp)' || '' }}", "Test"]] as const) {
+      assert.equal(checkCiContract(job(head), npm, [name]).level, "ok", `${head} as ${name}`);
+    }
+    assert.match(checkCiContract(job("  build:\n    name: Verify"), npm, ["build"]).message, /^no job named `build`$/);
+    assert.match(checkCiContract(job("  build:\n    name: Build ${{ matrix.app }}"), npm, ["Test web"]).message, /^no job named `Test web`$/);
+    assert.match(checkCiContract(currentCi, npm, ["Verify"]).message, /^no job named `Verify`$/);
+  });
+  it("looks for no job when the config names no check", () => assert.equal(checkCiContract(currentCi, npm, []).level, "ok"));
 
   /** The current workflow with these lines where it installs and verifies. */
   const ci = (...steps: string[]) =>
@@ -192,16 +207,60 @@ describe("labels, ignore, ruleset, merge method", () => {
     assert.equal(checkIgnore(probe({ ".gitignore": "node_modules/\n" })).level, "fail");
     assert.match(checkIgnore(probe({ ".gitignore": "factory/jobs/\n" }, undefined, false)).message, /check-ignore/);
   });
-  it("ruleset: every required check must be required", () => {
-    const rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "verify" }] } }];
-    assert.equal(checkRequiredChecks(rules, ["verify"], "main").level, "ok");
-    assert.match(checkRequiredChecks(rules, ["verify", "conventions"], "main").message, /conventions/);
+  it("required checks: GitHub must require each named one, by a ruleset or classic protection", () => {
+    const ruleset = { ruleset: 1, contexts: ["verify"] };
+    const classic = { ruleset: null, contexts: ["conventions"] };
+    assert.equal(checkRequiredChecks([ruleset], ["verify"], "main").level, "ok");
+    assert.equal(checkRequiredChecks([ruleset, classic], ["verify", "conventions"], "main").level, "ok");
+    assert.match(checkRequiredChecks([ruleset], ["verify", "conventions"], "main").message, /does not require on main: conventions$/);
+    assert.match(checkRequiredChecks([ruleset], ["Verify"], "main").message, /: Verify$/);
     assert.equal(checkRequiredChecks([], ["verify"], "main").level, "fail");
+  });
+  it("required checks: with none named, what GitHub requires is enough, and nothing at all fails", () => {
+    assert.equal(checkRequiredChecks([{ ruleset: null, contexts: ["x"] }], [], "main").level, "ok");
+    assert.match(checkRequiredChecks([], [], "main").message, /every merge is refused/);
   });
   it("merge method: the repo must allow it", () => {
     assert.equal(checkMergeMethod({ allow_squash_merge: true }, "squash").level, "ok");
     assert.equal(checkMergeMethod({ allow_squash_merge: false, allow_merge_commit: true }, "squash").level, "fail");
     assert.equal(checkMergeMethod({ allow_rebase_merge: true }, "rebase").level, "ok");
+  });
+});
+
+describe("admin bypass", () => {
+  const CLASSIC = { ruleset: null, contexts: ["verify"] };
+  const RULESET = { ruleset: 3, contexts: ["verify"] };
+  const admin = { actor_type: "RepositoryRole", actor_id: 5 };
+  /** GitHub's answers: classic protection's `enforce_admins`, and the ruleset's body. */
+  const check = (sources: Array<typeof CLASSIC | typeof RULESET>, { enforced = true, ruleset = {} as object, autoMerge = false } = {}) =>
+    checkAdminBypass((p) => {
+      if (p === "repos/o/r/branches/main/protection") return { enforce_admins: { enabled: enforced } };
+      if (p === "repos/o/r/rulesets/3") return { bypass_actors: [], current_user_can_bypass: "never", ...ruleset };
+      throw new Error(`unexpected ${p}`);
+    }, "o/r", "main", sources, autoMerge);
+
+  it("is ok when admins are held to the rules", () => {
+    assert.equal(check([CLASSIC]).level, "ok");
+    assert.equal(check([RULESET]).level, "ok");
+    assert.equal(check([RULESET], { ruleset: { bypass_actors: [{ actor_type: "Integration", actor_id: 9 }] } }).level, "ok");
+  });
+  const open = [
+    ["classic protection that leaves admins out", [CLASSIC], { enforced: false }],
+    ["a ruleset the admin role may bypass", [RULESET], { ruleset: { bypass_actors: [admin] } }],
+    ["a ruleset organisation admins may bypass", [RULESET], { ruleset: { bypass_actors: [{ actor_type: "OrganizationAdmin", actor_id: null }] } }],
+    ["a ruleset the signed-in user may bypass", [RULESET], { ruleset: { bypass_actors: undefined, current_user_can_bypass: "pull_requests_only" } }],
+  ] as const;
+  for (const [name, sources, answers] of open) it(`warns about ${name}, and fails with autoMerge on`, () => {
+    const f = check([...sources], answers);
+    assert.equal(f.level, "warn");
+    assert.match(f.message, /admins may merge into main past: verify$/);
+    assert.equal(check([...sources], { ...answers, autoMerge: true }).level, "fail");
+  });
+  it("is ok when another source that requires the same check holds", () => {
+    assert.equal(check([CLASSIC, RULESET], { enforced: false, autoMerge: true }).level, "ok");
+  });
+  it("does not guess when the ruleset hides who may bypass it", () => {
+    assert.throws(() => check([RULESET], { ruleset: { bypass_actors: undefined } }), /does not show who may bypass/);
   });
 });
 
@@ -243,24 +302,36 @@ describe("addenda", () => {
 });
 
 describe("runDoctor", () => {
-  const config = { queueLabel: "q", waitingLabels: ["w"], mergeMethod: "squash" as const };
+  const config = { queueLabel: "q", waitingLabels: ["w"], mergeMethod: "squash" as const, autoMerge: false };
   it("lists every first-cut check, and reads only through the probe", () => {
     const calls: string[] = [];
     const gh = (p: string) => {
       calls.push(p);
       if (p.endsWith("/labels?per_page=100")) return [{ name: "q" }, { name: "w" }];
-      if (p.startsWith("repos/o/r/rules")) return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "verify" }] } }];
+      if (p.startsWith("repos/o/r/rules/branches/release")) return [];
+      if (p === "repos/o/r/branches/release") return { protected: true, protection: { required_status_checks: { contexts: ["verify"], checks: [] } } };
+      if (p === "repos/o/r/branches/release/protection") return { enforce_admins: { enabled: false } };
       if (p === "repos/o/r") return { default_branch: "main", allow_squash_merge: true };
       return { ahead_by: 0 };
     };
-    const findings = runDoctor(probe({ "factory.lock.json": lock(), ".gitignore": "factory/jobs/\n", ".github/workflows/ci.yml": currentCi }, gh), config, ["verify"]);
-    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "package-manager", "ci-contract", "package-json", "gitignore", "labels", "merge-method", "required-checks"]);
+    const findings = runDoctor(probe({ "factory.lock.json": lock(), "worktree.config.json": chainConfig({ base: "release", requiredChecks: ["verify"] }), ".gitignore": "factory/jobs/\n", ".github/workflows/ci.yml": currentCi }, gh), config);
+    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "worktree-config", "package-manager", "ci-contract", "package-json", "gitignore", "labels", "merge-method", "required-checks", "admin-bypass"]);
+    assert.deepEqual(findings.slice(-2).map((f) => f.level), ["ok", "warn"], "classic protection on the configured base is what is read");
     assert.equal(worst(findings), "fail");
     assert.ok(calls.every((c) => c.startsWith("repos/")));
   });
   it("a gh failure is a warn naming the check, not a crash", () => {
-    const findings = runDoctor(probe({}), config, ["verify"]);
-    for (const c of ["labels", "merge-method", "required-checks"]) assert.equal(findings.find((f) => f.check === c)?.level, "warn");
+    const findings = runDoctor(probe({ "worktree.config.json": chainConfig() }), config);
+    for (const c of ["labels", "merge-method", "required-checks", "admin-bypass"]) assert.equal(findings.find((f) => f.check === c)?.level, "warn");
+    const merging = runDoctor(probe({ "worktree.config.json": chainConfig() }), { ...config, autoMerge: true });
+    assert.equal(merging.find((f) => f.check === "admin-bypass")?.level, "fail", "with autoMerge on, not knowing is not good enough");
+  });
+  it("a worktree.config.json it cannot use is a fail, and the checks it names are not guessed", () => {
+    for (const files of [{}, { "worktree.config.json": "{" }, { "worktree.config.json": chainConfig({ requiredChecks: "verify" }) }]) {
+      const findings = runDoctor(probe(files as Record<string, string>), config);
+      assert.equal(findings.find((f) => f.check === "worktree-config")?.level, "fail");
+      assert.equal(findings.some((f) => f.check === "required-checks"), false);
+    }
   });
   it("formats the fix under a failing line", () => {
     assert.match(formatFindings([{ check: "x", level: "fail", message: "m", fix: "do y" }]), /FAIL x: m\n\s+fix: do y/);

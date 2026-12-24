@@ -263,7 +263,7 @@ try {
 
 console.log("install: next, add `zod` to the target's dependencies and run its Node on the .nvmrc major.");
 console.log('install: the chain also needs these package.json scripts: "verify": "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull"; list the verify steps in worktree.config.json.');
-console.log(`install: then, or the chain will not work: (1) the CI job \`verify\` skips drafts, runs on \`ready_for_review\` and runs \`${pm.install.join(" ")}\` then \`${runScript(pm, "verify").join(" ")}\`; (2) the branch ruleset has Copilot review of draft pull requests turned on; (3) each file named above as possibly stale is brought into line with the template. Details: the template's README, "Steps in each installed repo".`);
+console.log(`install: then, or the chain will not work: (1) the CI job, named as \`requiredChecks\` in worktree.config.json says (\`verify\` by default), skips drafts, runs on \`ready_for_review\` and runs \`${pm.install.join(" ")}\` then \`${runScript(pm, "verify").join(" ")}\`; (2) the branch ruleset has Copilot review of draft pull requests turned on; (3) each file named above as possibly stale is brought into line with the template. Details: the template's README, "Steps in each installed repo".`);
 
 // The doctor ends the install: a broken install says so, and the files stay (the copy is already atomic).
 console.log("\ninstall: doctor");

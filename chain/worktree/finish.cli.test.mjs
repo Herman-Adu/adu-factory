@@ -124,12 +124,75 @@ syncBuiltinESMExports();`);
       expect(fs.readFileSync(path.join(base, "limits"), "utf8")).toContain("cleanup 0\n");
     });
 
+    it("refuses to merge a green PR when no check is named and GitHub requires none", () => {
+      const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tree, encoding: "utf8" }).trim();
+      execFileSync("git", ["push", "-q", "-u", "origin", "feat/7-x"], { cwd: tree, stdio: "ignore" });
+      writeConfig({ requiredChecks: [], review: "local" });
+      const pull = { number: 9, state: "open", draft: false, title: "feat: x", head: { ref: "feat/7-x", sha }, base: { ref: "main" } };
+      gh = fakeGh(base, `if (call.includes("/merge")) throw new Error("it asked for the merge");
+if (args.includes("graphql")) return JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
+if (call.includes("/check-runs")) return JSON.stringify([{ check_runs: [{ id: 1, name: "verify", status: "completed", conclusion: "success" }] }]);
+if (call.includes("/status")) return '[{"statuses":[]}]';
+if (args.includes("--slurp")) return "[[]]";
+if (call.includes("/compare/")) return '{"behind_by":0}';
+if (call.includes("/branches/main")) return '{"protected":false}';
+return JSON.stringify(call.includes("/pulls/9") ? ${JSON.stringify(pull)} : [${JSON.stringify(pull)}]);`);
+      const res = finish();
+      expect(res.stderr).toMatch(/refuse: there is no check to wait for/);
+      expect(res.status).toBe(3);
+      expect(fs.existsSync(tree)).toBe(true);
+    });
+
     it("shows the warning about an environment it did not start", () => {
       fs.writeFileSync(off(), "");
       const res = finish();
       expect(res.status).toBe(0);
       expect(res.stdout).toMatch(/^warn {2}teardown {2}the environment of .*engine is off/m);
       expect(fs.existsSync(tree)).toBe(false);
+    });
+  });
+
+  describe("worktree.mjs checks, on a repo with its own check names", () => {
+    const SHA = "a".repeat(40);
+    const run = (name, conclusion, id) => ({ id, name, status: "completed", conclusion, started_at: "2026-12-24T12:00:00Z", check_suite: { id } });
+    const LINT = { required_status_checks: { contexts: ["Lint"], checks: [] } };
+    /** What GitHub answers, by route: a ready PR on the sha, classic protection and no ruleset. */
+    const check = ({ runs, protection = LINT, draft = false }) => {
+      gh = fakeGh(base, `const answers = ${JSON.stringify([
+        ["/rules/branches/", [[]]],
+        ["/branches/main", { protected: true, protection }],
+        [`/commits/${SHA}/pulls`, [[{ number: 9, state: "open", draft, head: { sha: SHA } }]]],
+        ["/issues/9/events", [[]]],
+        ["/actions/runs", [{ workflow_runs: [] }]],
+        ["/check-runs", [{ check_runs: runs }]],
+        [`/commits/${SHA}/status`, [{ statuses: [] }]],
+      ])};
+const hit = answers.find(([part]) => call.includes(part));
+if (!hit) throw new Error("unexpected gh " + call);
+return JSON.stringify(hit[1]);`);
+      return spawnSync(process.execPath, [...gh, ENGINE, "checks", SHA], { cwd: repo, encoding: "utf8" });
+    };
+
+    it("passes with config alone, and reads classic protection", () => {
+      writeConfig({ requiredChecks: ["Build / web"] });
+      const res = check({ runs: [run("Build / web", "success", 1), run("Lint", "skipped", 2)] });
+      expect(res.stdout).toBe("ok: Build / web passed; Lint was skipped on the ready PR\n");
+      expect(res.status).toBe(0);
+    });
+
+    it("waits for what only classic protection requires, and for a draft's skipped check", () => {
+      writeConfig({ requiredChecks: ["Build / web"] });
+      const missing = check({ runs: [run("Build / web", "success", 1)] });
+      expect([missing.status, missing.stdout]).toEqual([3, "wait: no Lint run yet\n"]);
+      const draft = check({ runs: [run("Build / web", "success", 1), run("Lint", "skipped", 2)], draft: true });
+      expect(draft.stdout).toMatch(/^wait: Lint was skipped/);
+    });
+
+    it("refuses when no check is named and none is required", () => {
+      writeConfig({ requiredChecks: [] });
+      const res = check({ runs: [run("Build / web", "success", 1)], protection: { required_status_checks: { contexts: [], checks: [] } } });
+      expect(res.status).toBe(3);
+      expect(res.stdout).toMatch(/^fail: there is no check to wait for/);
     });
   });
 

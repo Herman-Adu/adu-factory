@@ -2,9 +2,9 @@
 // is blocked in Claude Code cloud sessions.
 import { execFileSync } from "node:child_process";
 
+import type { GhReader } from "../../scripts/worktree/checks.mjs";
 import type { Blocker, MergedPr } from "./frontier.ts";
 import type { IssueComment, IssueFacts } from "./intake.ts";
-import type { CheckState } from "./merge-checks.ts";
 import type { QueueIssue } from "./queue.ts";
 
 function api(args: string[], cwd?: string): unknown {
@@ -146,70 +146,17 @@ export function repoOf(cwd?: string): string {
 
 /**
  * Takes a PR out of draft. REST has no endpoint for it (PATCH pulls/{n} ignores `draft`), so this is the one
- * GraphQL call, the same one `worktree.mjs finish` makes. Already ready is not an error.
+ * GraphQL call, the same one `worktree.mjs finish` makes. Already ready is not an error: false says it was.
  */
-export function markPrReady(repo: string, pr: number, cwd?: string): void {
+export function markPrReady(repo: string, pr: number, cwd?: string): boolean {
   const p = api([`repos/${repo}/pulls/${pr}`], cwd) as Raw;
-  if (p["draft"] !== true) return;
+  if (p["draft"] !== true) return false;
   api(["graphql", "-f", `query=mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}`, "-f", `id=${String(p["node_id"])}`], cwd);
+  return true;
 }
 
-/** The pure half of `requiredChecks`: the contexts of every `required_status_checks` rule, de-duplicated. */
-export function toRequiredContexts(rules: Raw[]): string[] {
-  const contexts = rules
-    .filter((r) => r["type"] === "required_status_checks")
-    .flatMap((r) => (((r["parameters"] as Raw | undefined)?.["required_status_checks"] as Raw[] | undefined) ?? []).map((c) => String(c["context"])));
-  return [...new Set(contexts)];
-}
-
-/** The check contexts the rules for `branch` require (rulesets only; REST "Get rules for a branch"). */
-export function requiredChecks(repo: string, branch: string, cwd?: string): string[] {
-  return toRequiredContexts(paged(`repos/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`, cwd) as Raw[]);
-}
-
-/** A commit status's state as a check state: only `success` passes, `pending` waits, `failure` and `error` fail. */
-function statusState(state: string): CheckState {
-  if (state === "success") return "pass";
-  return state === "pending" ? "pending" : "fail";
-}
-
-/**
- * The pure half of `checkStates`. Only a `success` or `neutral` conclusion passes: a `skipped` run is
- * how `verify` reports on a draft PR, so it must not count. The newest run of a name wins (a re-run
- * replaces the earlier one). A commit status counts under its context.
- */
-export function toCheckStates(runs: Raw[], statuses: Raw[]): Record<string, CheckState> {
-  const out: Record<string, CheckState> = {};
-  for (const s of statuses) out[String(s["context"])] = statusState(String(s["state"]));
-  // The newest run of a name wins, but a skipped run (how a draft PR reports) never hides a real one (#137).
-  const beats = (a: Raw, b: Raw): boolean => {
-    const aSkipped = a["conclusion"] === "skipped";
-    const bSkipped = b["conclusion"] === "skipped";
-    return aSkipped === bSkipped ? Number(a["id"]) > Number(b["id"]) : bSkipped;
-  };
-  const newest = new Map<string, Raw>();
-  for (const r of runs) {
-    const name = String(r["name"]);
-    const seen = newest.get(name);
-    if (seen === undefined || beats(r, seen)) newest.set(name, r);
-  }
-  for (const [name, r] of newest) {
-    if (r["status"] !== "completed") out[name] = "pending";
-    else if (r["conclusion"] === "success" || r["conclusion"] === "neutral") out[name] = "pass";
-    else if (r["conclusion"] === "skipped") out[name] = "pending";
-    else if (r["conclusion"] === "cancelled") out[name] = "cancelled";
-    else out[name] = "fail";
-  }
-  return out;
-}
-
-/** The state of every check and commit status on `sha`, by context. */
-export function checkStates(repo: string, sha: string, cwd?: string): Record<string, CheckState> {
-  const runPages = api(["--paginate", "--slurp", `repos/${repo}/commits/${sha}/check-runs?per_page=100`], cwd);
-  const runs = (Array.isArray(runPages) ? runPages : []).flatMap((p) => ((p as Raw)["check_runs"] as Raw[]) ?? []);
-  const status = api([`repos/${repo}/commits/${sha}/status?per_page=100`], cwd) as Raw;
-  return toCheckStates(runs, (status["statuses"] as Raw[]) ?? []);
-}
+/** `gh api` as the chain's checks reader takes it (scripts/worktree/checks.mjs). */
+export const checksGh = (cwd?: string): GhReader => ({ get: (route) => api([route], cwd), pages: (route) => paged(route, cwd) });
 
 /** The pure half of `rerunCancelled`: the workflow run ids behind the cancelled check runs named in `contexts`. */
 export function cancelledRunIds(runs: Raw[], contexts: string[]): string[] {

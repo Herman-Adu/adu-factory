@@ -36,6 +36,7 @@ function world(over = {}) {
     next: () => [],
     ports: [],
     review: "copilot",
+    unreported: () => [],
     ...over,
   };
   const env = {
@@ -67,7 +68,9 @@ function world(over = {}) {
     behindBy: () => w.behind,
     updateBranch: () => calls.push("updateBranch"),
     markReady: () => { if (w.readyFails) throw new Error("HTTP 403"); calls.push("markReady"); },
+    checksReader: () => (sha) => env.checks(sha),
     checks: (sha) => { calls.push(`checks ${sha.slice(0, 1)}`); return w.checks(); },
+    unreported: (sha) => { calls.push(`unreported ${sha.slice(0, 1)}`); return w.unreported(); },
     gate: (pr, sha) => { calls.push(`gate ${sha.slice(0, 1)}`); return w.gate(); },
     merge: (pr, title, sha) => { if (w.mergeFails) throw new Error("Head branch was modified"); calls.push(`merge ${title} ${sha.slice(0, 1)}`); return MERGED; },
     teardown: async () => { calls.push("teardown"); return w.teardown; },
@@ -191,9 +194,23 @@ describe("finish: ready and checks", () => {
     expect(clock() <= LIMITS.checks).toBe(true);
   });
 
-  it("a skipped verify at the deadline names the likely cause", async () => {
-    const { env } = world({ checks: () => ({ state: "wait", reason: "verify was skipped, which is not a pass" }) });
-    expect((await refusal(() => finish("7", env))).message).toMatch(/ready_for_review/);
+  it("a cancelled check ends the wait like a failed one", async () => {
+    const { env, calls } = world({ checks: () => ({ state: "cancelled", reason: "verify concluded cancelled" }) });
+    expect((await refusal(() => finish("7", env))).message).toMatch(/verify concluded cancelled/);
+    expect(calls.filter((c) => c.startsWith("checks")).length).toBe(1);
+  });
+
+  it("waits as long as the config says", async () => {
+    const { env, clock } = world({ checks: () => ({ state: "wait", reason: "verify is queued" }) });
+    env.checksMs = 45 * 60_000;
+    expect((await refusal(() => finish("7", env))).message).toMatch(/not green .* after 45 minutes/);
+    expect(clock()).toBe(45 * 60_000);
+  });
+
+  it("reports the checks that passed by their own names", async () => {
+    const { env, lines } = world({ checks: () => ({ state: "ok", reason: "Build / web passed; lint was skipped on the ready PR" }) });
+    await finish("7", env);
+    expect(lines).toContain("ok    checks    Build / web passed; lint was skipped on the ready PR, on aaaaaaa");
   });
 
   it("a check read that keeps failing is a refusal at the deadline, not a merge", async () => {
@@ -339,17 +356,14 @@ describe("finish: merging and tearing down", () => {
 
   it("a branch behind main is updated first and the new head is what gets gated and merged", async () => {
     const { env, calls } = world({ behind: 3 });
-    // the draft run is skipped until the PR is marked ready
-    env.checks = (sha) => { calls.push(`checks ${sha.slice(0, 1)}`); return calls.includes("markReady") ? { state: "ok", reason: "passed" } : { state: "wait", reason: "verify was skipped" }; };
     await finish("7", env);
     const order = calls.filter((c) => !c.startsWith("api") && c !== "pull");
-    expect(order).toEqual(["updateBranch", "checks c", "markReady", "checks c", "gate c", "merge feat: x c", "teardown", "sync"]);
+    expect(order).toEqual(["updateBranch", "unreported c", "markReady", "checks c", "gate c", "merge feat: x c", "teardown", "sync"]);
   });
 
   it("a behind draft whose own run never appears is not marked ready", async () => {
-    const { env, calls } = world({ behind: 1 });
-    env.checks = () => ({ state: "wait", reason: "no verify run yet" });
-    expect((await refusal(() => finish("7", env))).message).toMatch(/draft run .* did not appear/);
+    const { env, calls } = world({ behind: 1, unreported: () => ["verify"] });
+    expect((await refusal(() => finish("7", env))).message).toMatch(/draft run .* did not appear .*no run of verify/);
     expect(calls.includes("markReady")).toBe(false);
   });
 
@@ -418,15 +432,12 @@ describe("finish: merging and tearing down", () => {
     expect(calls.some((c) => c.startsWith("checks"))).toBe(false);
   });
 
-  it("checks after marking ready only count runs newer than those seen before", async () => {
-    const { env, calls } = world();
-    const seenArgs = [];
-    env.maxRunId = () => 41;
-    const inner = env.checks;
-    env.checks = (sha, after) => { seenArgs.push(after); return inner(sha); };
+  it.each([true, false])("the check reader is told which PR it is for, and whether it was a draft a moment ago: %s", async (draft) => {
+    const { env } = world({ pr: { ...PR, draft } });
+    const asked = [];
+    env.checksReader = (of) => { asked.push(of); return () => ({ state: "ok", reason: "passed" }); };
     await finish("7", env);
-    expect(seenArgs.every((a) => a === 41)).toBe(true);
-    expect(calls.includes("markReady")).toBe(true);
+    expect(asked).toEqual([{ pr: 9, fromDraft: draft }]);
   });
 
   it("a failed teardown says the PR is already merged", async () => {

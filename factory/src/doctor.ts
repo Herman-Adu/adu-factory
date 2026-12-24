@@ -3,11 +3,12 @@
 // calls the network: `gh` and the filesystem reach a check only through `Probe`, so a test hands it
 // a fake. `bin/doctor.ts` builds the real probe.
 import { MANAGER_TOOLS, ownWords, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
+import { requiredSources, type RequiredSource } from "../../scripts/worktree/checks.mjs";
+import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { hashText } from "./agents.ts";
 import { installsAndVerifies } from "./ci-commands.ts";
 import { ChecksSchema, FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
-import { toRequiredContexts } from "./github.ts";
 
 export type Level = "ok" | "warn" | "fail";
 export interface Finding {
@@ -135,23 +136,43 @@ function judgeChecks(probe: Probe, pm: PackageManager): Finding {
     : warn(name, `the repo is taken for an npm one, but also has ${stray.join(" and ")}`, 'delete the lockfile that is not used, or set "packageManager" in package.json');
 }
 
+/** The jobs of a workflow: the name each reports its check under (`name:`, else its id), and its own `if`. */
+function jobsOf(workflow: string): Array<{ check: string; condition: string }> {
+  const section = /^jobs:[ \t]*\n((?:[ \t]+.*(?:\n|$)|[ \t]*\n)*)/m.exec(workflow)?.[1] ?? "";
+  return [...section.matchAll(/^ {2}([\w-]+):[ \t]*(?:\n|$)((?: {3,}.*(?:\n|$)|[ \t]*\n)*)/gm)].map(([, id = "", block = ""]) => ({
+    check: /^ {4}name:[ \t]*(["']?)(.+?)\1[ \t]*$/m.exec(block)?.[2] ?? id,
+    condition: /^ {4}if:[ \t]*(.+)$/m.exec(block)?.[1] ?? "",
+  }));
+}
+
+/**
+ * May a job of this name report this check? A matrix job without its own `name:` reports `<job> (<values>)`, a job of a
+ * called workflow `<job> / <its job>`, and an expression in a `name:` can be any text here.
+ */
+function reportsAs(job: string, check: string): boolean {
+  const literal = job.split(/\$\{\{.*?\}\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^${literal.join(".*")}( \\(.*| / .*)?$`).test(check);
+}
+
 /**
  * The CI workflow is the repo's own file, so it is judged from its text, not by byte equality: the
  * contract is what the chain depends on (see the README, "Steps in each installed repo").
  * @param pm the repo's package manager; null when that is not known, and its commands are then not judged
+ * @param required the check names in worktree.config.json; with none, no job is looked for
  */
-export function checkCiContract(workflow: string | null, pm: PackageManager | null): Finding {
+export function checkCiContract(workflow: string | null, pm: PackageManager | null, required: string[]): Finding {
   const name = "ci-contract";
-  if (workflow === null) return fail(name, ".github/workflows/ci.yml is missing", "add a workflow with a `verify` job; see the template's .github/workflows/ci.yml");
+  if (workflow === null) return fail(name, ".github/workflows/ci.yml is missing", "add a workflow with a job that runs the verify script; see the template's .github/workflows/ci.yml");
   // Comments are dropped first: the workflow's own comments name ready_for_review and the commands, and must not satisfy the contract.
   workflow = workflow.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).map((l) => l.replace(/\s+#.*$/, "")).join("\n");
   const problems: string[] = [];
-  if (!/^ {2}verify:/m.test(workflow)) problems.push("no job named `verify`");
-  if (!/ready_for_review/.test(workflow)) problems.push("does not run on `ready_for_review`, so marking a draft ready starts no verify");
-  // Only the verify job's own block (to the next job at the same indent), and only the concurrency block's group.
-  const verifyBlock = /^ {2}verify:[ \t]*\n((?: {3,}.*\n?|[ \t]*\n)*)/m.exec(workflow)?.[1] ?? "";
-  const verifyIf = /^ {4}if:[ \t]*(.+)$/m.exec(verifyBlock)?.[1] ?? "";
-  if (!/pull_request\.draft/.test(verifyIf)) problems.push("the `verify` job does not skip drafts (`if` has no `pull_request.draft`)");
+  const jobs = jobsOf(workflow).filter((j) => required.some((name) => reportsAs(j.check, name)));
+  if (required.length > 0 && jobs.length === 0) problems.push(`no job named ${required.map((n) => `\`${n}\``).join(" or ")}`);
+  if (!/ready_for_review/.test(workflow)) problems.push("does not run on `ready_for_review`, so marking a draft ready starts no run");
+  if (jobs.length > 0 && !jobs.some((j) => /pull_request\.draft/.test(j.condition))) {
+    problems.push(`the ${jobs.map((j) => `\`${j.check}\``).join(" or ")} job does not skip drafts (\`if\` has no \`pull_request.draft\`)`);
+  }
+  // Only the concurrency block's group.
   const concurrency = /^concurrency:[ \t]*\n((?: +.*\n?)*)/m.exec(workflow)?.[1] ?? "";
   const group = /^ +group:[ \t]*(.+)$/m.exec(concurrency)?.[1] ?? "";
   if (!/pull_request\.draft/.test(group)) problems.push("the concurrency group has no draft state, so a skipped draft run cancels the real `ready_for_review` run (#137)");
@@ -160,13 +181,6 @@ export function checkCiContract(workflow: string | null, pm: PackageManager | nu
     ? ok(name, "ci.yml meets the chain's contract")
     : fail(name, problems.join("; "), `${pm?.name === "npm" ? "copy the template's .github/workflows/ci.yml, or " : ""}apply the fix named above to yours`);
 }
-
-/**
- * The checks the chain's `finish-work` waits for. A copy of `REQUIRED_CHECKS` in chain/worktree/checks.mjs,
- * which cannot be imported here (install copies factory/src, not chain/); factory/test/chain.test.ts fails
- * if the two differ. Reading the target's script instead would run its code inside a read-only command.
- */
-export const CHAIN_REQUIRED_CHECKS = ["verify", "conventions"];
 
 const SCRIPTS = { verify: "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull" };
 
@@ -200,13 +214,57 @@ export function checkIgnore(probe: Probe): Finding {
     : fail("gitignore", "`git check-ignore` does not ignore factory/jobs/ although .gitignore lists it (a negation or a nested rule wins)", "fix the rule that un-ignores it");
 }
 
-/** The branch ruleset must require every check the chain waits for. */
-export function checkRequiredChecks(rules: Raw[], required: string[], branch: string): Finding {
-  const have = toRequiredContexts(rules);
-  const missing = required.filter((c) => !have.includes(c));
+/** GitHub must require every check the config names, by a ruleset or by classic protection. */
+export function checkRequiredChecks(sources: RequiredSource[], named: string[], branch: string): Finding {
+  const name = "required-checks";
+  const have = [...new Set(sources.flatMap((s) => s.contexts))];
+  if (named.length === 0 && have.length === 0) {
+    return fail(name, `worktree.config.json names no required check and GitHub requires none on ${branch}, so every merge is refused`, "name the checks in `requiredChecks`, and require them on GitHub");
+  }
+  const missing = named.filter((c) => !have.includes(c));
   return missing.length === 0
-    ? ok("required-checks", `the ruleset for ${branch} requires ${required.join(", ")}`)
-    : fail("required-checks", `the rules for ${branch} do not require: ${missing.join(", ")}`, `add ${missing.join(", ")} as required status check(s) in the branch ruleset`);
+    ? ok(name, `GitHub requires ${have.join(", ")} on ${branch}`)
+    : fail(name, `GitHub does not require on ${branch}: ${missing.join(", ")}`, `require ${missing.join(", ")} in the branch's ruleset or protection, or correct \`requiredChecks\` in worktree.config.json (names are case-sensitive)`);
+}
+
+/** The id GitHub gives the built-in admin role as a ruleset's bypass actor. */
+const ADMIN_ROLE = 5;
+
+/** May an admin, or whoever `gh` is signed in as, merge past what this source requires? Throws when that is not shown. */
+function mayBypass(gh: Probe["gh"], repo: string, branch: string, { ruleset }: RequiredSource): boolean {
+  if (ruleset === null) {
+    const protection = gh(`repos/${repo}/branches/${encodeURIComponent(branch)}/protection`) as { enforce_admins?: { enabled?: boolean } };
+    return protection.enforce_admins?.enabled !== true;
+  }
+  const { bypass_actors: actors, current_user_can_bypass: own } = gh(`repos/${repo}/rulesets/${ruleset}`) as {
+    bypass_actors?: Array<{ actor_type: string; actor_id: number | null }>; current_user_can_bypass?: string;
+  };
+  if (own !== undefined && own !== "never") return true;
+  if (actors === undefined) throw new Error(`ruleset ${ruleset} does not show who may bypass it; that needs write access to it`);
+  return actors.some((a) => a.actor_type === "OrganizationAdmin" || (a.actor_type === "RepositoryRole" && a.actor_id === ADMIN_ROLE));
+}
+
+/** A check is safe when one source that requires it holds for admins too. With `autoMerge` on, the factory merges with nobody watching. */
+export function checkAdminBypass(gh: Probe["gh"], repo: string, branch: string, sources: RequiredSource[], autoMerge: boolean): Finding {
+  const name = "admin-bypass";
+  const holding = sources.filter((s) => !mayBypass(gh, repo, branch, s)).flatMap((s) => s.contexts);
+  const open = [...new Set(sources.flatMap((s) => s.contexts))].filter((c) => !holding.includes(c));
+  if (open.length === 0) return ok(name, `admins may not merge past the checks GitHub requires on ${branch}`);
+  return (autoMerge ? fail : warn)(
+    name,
+    `admins may merge into ${branch} past: ${open.join(", ")}${autoMerge ? ", and autoMerge is on" : ""}`,
+    "take admins off the ruleset's bypass list, or turn on \"Do not allow bypassing the above settings\" in classic protection",
+  );
+}
+
+/** The chain's config, or why it cannot be used. */
+export function checkChainConfig(probe: Probe): { finding: Finding; chain: ChainConfig | null } {
+  const name = "worktree-config";
+  try {
+    return { finding: ok(name, "worktree.config.json is valid"), chain: parseConfig(parseJson(probe.read("worktree.config.json"))) };
+  } catch (e) {
+    return { finding: fail(name, reason(e), "correct worktree.config.json; the template's README lists its fields"), chain: null };
+  }
 }
 
 /** `mergeMethod` must be one the repo allows. `repo` is the body of `repos/{owner}/{repo}`. */
@@ -217,27 +275,27 @@ export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Find
     : fail("merge-method", `config.json mergeMethod is "${method}" but the repo does not allow it`, `allow ${method} merges in the repo settings, or change mergeMethod`);
 }
 
-/** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash. */
-export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod">, required: string[] = CHAIN_REQUIRED_CHECKS): Finding[] {
+/** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash; with `autoMerge` on, not knowing who may bypass the checks is a fail. */
+export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod" | "autoMerge">): Finding[] {
   const lock = readLock(probe);
   const { finding: packageManager, pm } = checkPackageManager(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm), ...checkPackage(probe, pm), checkIgnore(probe)];
-  const guard = (check: string, f: (repo: string) => Finding) => {
-    if (probe.repo === null) return out.push(warn(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
+  const { finding: chainConfig, chain } = checkChainConfig(probe);
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), checkIgnore(probe)];
+  const guard = (check: string, f: (repo: string) => Finding, unread = warn) => {
+    if (probe.repo === null) return out.push(unread(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {
       out.push(f(probe.repo));
     } catch (e) {
-      out.push(warn(check, `could not read from GitHub: ${reason(e)}`, "run `gh auth status`, then re-run the doctor"));
+      out.push(unread(check, `could not read from GitHub: ${reason(e)}`, "run `gh auth status`, then re-run the doctor"));
     }
   };
   guard("labels", (repo) => checkLabels((probe.gh(`repos/${repo}/labels?per_page=100`) as Raw[]).map((l) => String(l["name"])), config));
-  let repoBody: Raw | null = null;
-  const repoFacts = (repo: string): Raw => (repoBody ??= probe.gh(`repos/${repo}`) as Raw);
-  guard("merge-method", (repo) => checkMergeMethod(repoFacts(repo), config.mergeMethod));
-  guard("required-checks", (repo) => {
-    const branch = String(repoFacts(repo)["default_branch"]);
-    return checkRequiredChecks(probe.gh(`repos/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`) as Raw[], required, branch);
-  });
+  guard("merge-method", (repo) => checkMergeMethod(probe.gh(`repos/${repo}`) as Raw, config.mergeMethod));
+  if (chain === null) return out; // which branch and which checks is what that file says; its own finding is a fail
+  let read: RequiredSource[] | null = null;
+  const sources = (repo: string) => (read ??= requiredSources({ get: probe.gh, pages: (route) => probe.gh(route) as unknown[] }, chain.base, repo));
+  guard("required-checks", (repo) => checkRequiredChecks(sources(repo), chain.requiredChecks, chain.base));
+  guard("admin-bypass", (repo) => checkAdminBypass(probe.gh, repo, chain.base, sources(repo), config.autoMerge), config.autoMerge ? fail : warn);
   return out;
 }
 

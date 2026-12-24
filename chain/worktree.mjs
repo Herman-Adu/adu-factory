@@ -11,7 +11,7 @@
 //   node scripts/worktree.mjs port                          exit 0 all free, 3 one held (names the holder)
 //   node scripts/worktree.mjs gate <pr> [head-sha] [--waive-review "<reason>"]   (with "review": "local" in worktree.config.json, passes for any head and records a local-review comment)
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
-//   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
+//   node scripts/worktree.mjs checks <head-sha>          exit 0 only if the checks worktree.config.json names and GitHub requires passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
 //   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here
 //   node scripts/worktree.mjs reviewed <head-sha>        records that the review covered HEAD and every finding is settled
@@ -33,13 +33,13 @@ import { claimedPorts, fillPorts, pickPorts, portLabel, readServers, serversOf, 
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
-import { checksVerdict } from "./worktree/checks.mjs";
+import { checksReader, unreported } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
-import { readConfig } from "./worktree/config.mjs";
+import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
-import { finish, Stop } from "./worktree/finish.mjs";
+import { finish, LIMITS, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
 import { claim, reportNext } from "./worktree/next.mjs";
 import { branchFromIssue, branchPr, failure, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
@@ -562,16 +562,14 @@ function gate(...args) {
   if (!v.ok) throw new Exit(3);
 }
 
-const checkRuns = (sha) => {
-  const out = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`], { encoding: "utf8", cwd: canonicalRoot(), maxBuffer: 64 * 1024 * 1024 });
-  return JSON.parse(out).flatMap((page) => page.check_runs);
-};
-const checksFor = (sha, afterId = 0) => checksVerdict(checkRuns(sha), afterId);
-
-/** Exit 0 only when the required checks succeeded on the sha. The first word says whether to keep polling (`wait`) or stop (`fail`). */
+/** Exit 0 only when the required checks passed on the sha. The first word says whether to keep polling (`wait`) or stop (`fail`, `cancelled`). */
 function checks(sha) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) die("usage: checks <full-head-sha>", 2);
-  const v = checksFor(sha);
+  const root = canonicalRoot();
+  const cfg = loadConfig(root);
+  const gh = ghApi(root);
+  const pr = gh.pages(`repos/{owner}/{repo}/commits/${sha}/pulls?per_page=100`).find((p) => p.state === "open" && !p.draft && p.head.sha === sha);
+  const v = checksReader(gh, { base: cfg.base, named: cfg.requiredChecks, pr: pr?.number ?? null })(sha);
   console.log(`${v.state}: ${v.reason}`);
   if (v.state !== "ok") throw new Exit(3);
 }
@@ -635,7 +633,7 @@ function rungsText(issue) {
       // `finish` fast-forwards to the PR head before it merges, so commits only the PR has are not cleared by this record.
       state.behindPr = Boolean(state.headSha) && !state.merged && !holdsCommit(tree.path, state.headSha);
       // With a PR open, a clean merge of the base (`finish` makes one) keeps the record: it adds no work of
-      // the branch's own, and the PR's verify check runs on the merged head. Before a PR nothing has.
+      // the branch's own, and the PR's checks run on the merged head. Before a PR nothing has.
       state.gates = recordedGates(tree.path, state.pr === null ? [head] : throughBaseMerges(tree.path, head, `origin/${base}`));
     } catch (e) {
       console.error(`worktree: could not read which gates are recorded (${failure(e)}); an unread one stays unticked`);
@@ -685,6 +683,7 @@ function finishEnv(root, cfg) {
   const dir = (d) => path.resolve(process.cwd(), d);
   return {
     base: cfg.base ?? "main",
+    checksMs: checksLimitMs(cfg, LIMITS.checks),
     review: cfg.review,
     root,
     cwd: process.cwd(),
@@ -721,8 +720,8 @@ function finishEnv(root, cfg) {
       if (!/^[A-Za-z0-9_=-]+$/.test(nodeId ?? "")) throw new Error("the PR has no usable node id");
       out("gh", ["api", "graphql", "-f", `query=mutation{markPullRequestReadyForReview(input:{pullRequestId:"${nodeId}"}){pullRequest{isDraft}}}`]);
     },
-    checks: (sha, afterId) => checksFor(sha, afterId),
-    maxRunId: (sha) => Math.max(0, ...checkRuns(sha).map((r) => r.id ?? 0)),
+    checksReader: (of) => checksReader(tickets, { base: cfg.base, named: cfg.requiredChecks, ...of }),
+    unreported: (sha) => unreported(tickets, { base: cfg.base, named: cfg.requiredChecks }, sha),
     gate: (pr, sha, waiver) => gateWithWaiver(String(pr), sha, waiver),
     merge: (pr, title, sha) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", "merge_method=squash", "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
     teardown: async (branch) => {
