@@ -66,6 +66,8 @@ describe("ci contract", () => {
     ["pnpm in an action's inputs", pnpm, "- uses: cypress-io/github-action@v6", "  with:", "    install-command: pnpm install --frozen-lockfile", "- uses: devcontainers/ci@v0.3", "  with:", "    runCmd: pnpm verify"],
     ["yarn 1 folded, with a key after it", yarn1, "- run: >-", "    yarn", "    --frozen-lockfile", "  env:", "    A: b", "- run: yarn verify"],
     ["yarn 4 in a condition, and a folded retry", yarn4, "- run: if [ -z x ]; then yarn; fi", "- uses: nick-fields/retry@v3", "  with:", "    command: >-", "      yarn run", "      verify"],
+    ["yarn 1 after a variable that ends in its name", yarn1, "- run: YARN_CACHE_FOLDER=/tmp/yarn yarn install --frozen-lockfile", "- run: yarn verify"],
+    ["pnpm after a path that ends in its name, and in a script input", pnpm, "- run: docker run -v ~/.cache/pnpm:/pnpm app pnpm install", "- uses: reactivecircus/android-emulator-runner@v2", "  with:", "    script: pnpm verify"],
     ["yarn 1 behind a flag with a value", yarn1, "- run: yarn --frozen-lockfile --cache-folder .c", "- run: yarn verify"],
     ["yarn 4 behind a variable and Corepack", yarn4, "- run: CI=1 corepack yarn", "- run: (corepack yarn verify)"],
     ["yarn 2 told to be immutable", yarn2, "- run: yarn install --immutable", "- run: yarn verify"],

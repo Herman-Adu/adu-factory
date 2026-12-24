@@ -85,7 +85,8 @@ function yarnOf(declared, read) {
 
 /** A command's words from its tool on: without variables set before it, and with Corepack and a path, version or extension taken off. */
 export function ownWords(words) {
-  const own = words.slice(words.findIndex((w) => !/^\w+=/.test(w)));
+  const at = words.findIndex((w) => !/^\w+=/.test(w));
+  const own = at === -1 ? [] : words.slice(at);
   if (own[0] === "corepack") own.shift();
   return own.length === 0 ? own : [own[0].replace(/^.*[\\/]/, "").replace(/@.*$/, "").replace(/\.(cmd|exe)$/i, ""), ...own.slice(1)];
 }

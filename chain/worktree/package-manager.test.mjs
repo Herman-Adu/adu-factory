@@ -92,6 +92,7 @@ describe("the commands of each", () => {
   it("reads a command from its tool on", () => {
     expect(ownWords(["CI=1", "A=b", "npm", "test"])).toEqual(["npm", "test"]);
     expect(ownWords([])).toEqual([]);
+    expect(ownWords(["HOME=/opt/pnpm"])).toEqual([]);
   });
 
   it("a command that is no package manager's keeps the `--` it always got", () => {

@@ -22,13 +22,14 @@ function callsOf(workflow: string, tool: string): Call[] {
     .flatMap((command) => {
       const words = command.replace(/\d?>.*$/, "").trim().replace(/^(?:(?:then|do|else|time) +)+/, "").split(/\s+/);
       if (words[0] === "echo" || words[0] === "printf") return [];
-      const at = words.findIndex((w) => ownWords([w])[0] === tool);
-      return at === -1 ? [] : [{ args: words.slice(at + 1), first: ownWords(words)[0] === tool && !words[at]?.includes("/") }];
+      const first = ownWords(words)[0] === tool;
+      // Every word that is the tool: one before it can be a path that only ends in its name.
+      return words.flatMap((w, at) => (ownWords([w])[0] === tool ? [{ args: words.slice(at + 1), first: first && !w.includes("/") }] : []));
     });
 }
 
-/** A YAML key whose value is a command: `run`, and action inputs such as `command`, `install-command` and `runCmd`. */
-const COMMAND_KEY = "[\\w-]*(?:run|command|cmd)";
+/** A YAML key whose value is a command: `run`, and action inputs such as `command`, `install-command`, `runCmd` and `script`. */
+const COMMAND_KEY = "[\\w-]*(?:run|command|cmd|script)";
 const FOLDED = new RegExp(`^(\\s*(?:- +)?)${COMMAND_KEY}: *>[-+]?\\s*$`, "i");
 const INLINE = new RegExp(`(?:^|[\\s{,])${COMMAND_KEY}: +(.*)$`, "i");
 const OTHER_KEY = /^\s*(?:- +)?[\w-]+:(?:\s|$)/;
