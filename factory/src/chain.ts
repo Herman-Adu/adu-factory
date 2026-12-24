@@ -76,12 +76,16 @@ export type PreviousInstall = Partial<Pick<FactoryLock, "sha" | "chain" | "start
 /** Every file an earlier install shipped, path to sha256: what this one may have to remove. */
 export const shippedBefore = (previous: PreviousInstall): Record<string, string> => ({ ...previous.chain, ...previous.starters });
 
+/** What the lock keeps of a starter that is behind the template. */
+type StaleRecord = NonNullable<FactoryLock["staleStarters"]>[string];
+
 /**
- * What to do with one starter: the whole rule, no file access.
+ * What to do with one starter: the whole rule, no file access. `record` goes in the lock while the
+ * file is, or may be, behind the template, so its starting point outlives edits and deletion.
  * @param have the project's text, null if absent
  * @param text the template's text now
  * @param installed the hash of the template's text at the last install, if on record
- * @param lastNamed the record of the last install that named this file as stale, if it has not been in line since
+ * @param lastNamed the record the last install left
  * @param previousSha the template commit of the last install, or null
  * @param everShipped is `have` a text the template once shipped? Asked only when `installed` is unknown
  */
@@ -89,19 +93,29 @@ function starterOutcome({ have, text, installed, lastNamed, previousSha, everShi
   have: string | null;
   text: string;
   installed: string | undefined;
-  lastNamed: { textHash: string; since: string | null } | undefined;
+  lastNamed: StaleRecord | undefined;
   previousSha: string | null;
   everShipped: (have: string) => boolean;
-}): { kind: "written" | "updated" | "current" | "kept" | "deleted" } | { kind: "stale"; since: string | null } {
-  if (have === null) return { kind: installed === undefined ? "written" : "deleted" };
+}): { kind: "written" | "updated" | "current" } | { kind: "kept" | "deleted"; record?: StaleRecord | undefined } | { kind: "stale"; record: StaleRecord } {
+  const now = sha256(text);
+  // The template may have gone back to the text the file started from: then it is no longer behind.
+  const behind = lastNamed?.base === now ? undefined : lastNamed;
+  if (have === null) {
+    if (installed === undefined) return { kind: "written" };
+    const start = lastNamed ? behind : installed === now ? undefined : { since: previousSha, base: installed };
+    return { kind: "deleted", record: start && { ...start, textHash: null } };
+  }
   if (have === text) return { kind: "current" };
-  if (installed === undefined ? everShipped(have) : sha256(have) === installed) return { kind: "updated" };
-  // From here on it is the project's own text. Unchanged since it was last named, nobody has brought it into line.
-  const untouchedSinceNamed = lastNamed?.textHash === sha256(have);
-  if (installed === sha256(text) && !untouchedSinceNamed) return { kind: "kept" };
-  // An edit since then need not have been the merge, so the older starting point stands.
-  if (lastNamed !== undefined) return { kind: "stale", since: lastNamed.since };
-  return { kind: "stale", since: installed === undefined ? null : previousSha };
+  const textHash = sha256(have);
+  if (installed === undefined ? everShipped(have) : textHash === installed) return { kind: "updated" };
+  // From here on it is the project's own text. As it was when last named (or back from being deleted), nobody has merged anything into it.
+  if (lastNamed && (lastNamed.textHash === null || lastNamed.textHash === textHash)) {
+    return behind ? { kind: "stale", record: { ...behind, textHash } } : { kind: "kept" };
+  }
+  if (installed === now) return { kind: "kept", record: behind };
+  // An edit since it was named need not have been the merge, so the older starting point stands.
+  if (behind) return { kind: "stale", record: { ...behind, textHash } };
+  return { kind: "stale", record: { textHash, since: installed === undefined ? null : previousSha, base: installed ?? null } };
 }
 
 /**
@@ -159,20 +173,15 @@ export function installChain(template: string, target: string, previous: Previou
       continue;
     }
     result.starterHashes[f.to] = sha256(text);
-    const lastNamed = previous.staleStarters?.[f.to];
     const outcome = starterOutcome({
-      have, text, installed: previous.starters?.[f.to], lastNamed, previousSha: previous.sha ?? null,
+      have, text, installed: previous.starters?.[f.to], lastNamed: previous.staleStarters?.[f.to], previousSha: previous.sha ?? null,
       // Filled with this repo's name, or with the placeholder if there was no origin yet.
       everShipped: (mine) => history(f.from).some((old) => [result.repo, null].some((name) => render(Buffer.from(old), name) === mine)),
     });
-    if (outcome.kind === "stale") {
-      result.starters.stale.push({ to: f.to, from: f.from, since: outcome.since });
-      result.staleStarters[f.to] = { textHash: sha256(have!), since: outcome.since };
-      continue;
-    }
-    if (outcome.kind === "kept" && lastNamed) result.staleStarters[f.to] = lastNamed;
     if (outcome.kind === "written" || outcome.kind === "updated") write(f.to, text);
-    result.starters[outcome.kind].push(f.to);
+    if ("record" in outcome && outcome.record) result.staleStarters[f.to] = outcome.record;
+    if (outcome.kind === "stale") result.starters.stale.push({ to: f.to, from: f.from, since: outcome.record.since });
+    else result.starters[outcome.kind].push(f.to);
   }
 
   // A skill or doc the template dropped must not linger. Only a file still exactly as it was

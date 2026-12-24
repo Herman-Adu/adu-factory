@@ -184,6 +184,31 @@ describe("installChain", () => {
       assert.deepEqual(installChain(template, target, moved, "o/r").staleStarters, {}, "in line again");
     });
 
+    // The template's text is fixed here, so an earlier one is played by a hash in the lock.
+    it("stops naming one once the template's text is back to what the file started from", () => {
+      put(RUNGS, "ours\n");
+      const lock = { sha: "bbb", starters: { [RUNGS]: sha256("b\n") }, staleStarters: { [RUNGS]: { textHash: sha256("ours\n"), since: "aaa", base: sha256(shipped) } } };
+      const r = installChain(template, target, lock, "o/r");
+      assert.deepEqual(r.starters.kept, [RUNGS]);
+      assert.deepEqual(r.staleStarters, {});
+      // Edited since it was named, it may hold the text that was taken back, so it is named from there.
+      put(RUNGS, "ours and b\n");
+      assert.deepEqual(installChain(template, target, lock, "o/r").starters.stale.map((s) => s.since), ["bbb"]);
+    });
+
+    it("still names a stale one that was deleted and then restored, whenever the template moved", () => {
+      const restored = (previous: Parameters<typeof installChain>[2]) => {
+        fs.rmSync(path.join(target, RUNGS), { force: true });
+        const gone = installChain(template, target, previous, "o/r");
+        assert.deepEqual(gone.starters.deleted, [RUNGS]);
+        put(RUNGS, "old\nours\n");
+        return installChain(template, target, { sha: "ccc", starters: gone.starterHashes, staleStarters: gone.staleStarters }, "o/r").starters.stale.map((s) => s.since);
+      };
+      const named = { [RUNGS]: { textHash: sha256("old\nours\n"), since: "aaa", base: sha256("old\n") } };
+      assert.deepEqual(restored({ sha: "bbb", starters: { [RUNGS]: sha256(shipped) }, staleStarters: named }), ["aaa"]);
+      assert.deepEqual(restored({ sha: "bbb", starters: { [RUNGS]: sha256("old\n") } }), ["bbb"], "it moved while the file was gone");
+    });
+
     it("does not bring back one the project deleted, and says so", () => {
       const first = installChain(template, target, undefined, "o/r");
       fs.rmSync(path.join(target, RUNGS));
