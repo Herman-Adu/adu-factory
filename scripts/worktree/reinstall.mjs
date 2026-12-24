@@ -40,7 +40,8 @@ export function rangeRefusal(changed) {
  * @param read (path) => text at the range's head, null if absent
  * @param before (path) => text at the range's base, null if absent
  * @param previous Map<path, sha256 | null> what the lock before the range said was installed;
- *   null for an agent file, whose hash is not of one file's text
+ *   null for an agent file, whose hash is not of one file's text, so its deletion is not checked;
+ *   "" for a starter with no text on record, which matches no file, so it is refused
  * @returns {{ reinstall: boolean, reason: string }}
  */
 export function reinstallVerdict({ changed, shipped, starters, read, before, previous }) {
@@ -91,8 +92,7 @@ function originUrl(cwd) {
 }
 
 /** What the template checkout installs: chain files rendered, the copied directories as they are. A config is the project's own, so it is not compared. */
-async function shippedBy(dir, origin, lastRepo) {
-  const manifest = await import(pathToFileURL(path.join(dir, "factory/src/chain-manifest.mjs")).href);
+function shippedBy(dir, manifest, origin, lastRepo) {
   const shipped = new Map();
   for (const rel of COPIED_DIRS) for (const f of files(dir, rel)) shipped.set(f, fs.readFileSync(path.join(dir, f), "utf8"));
   const starters = new Set();
@@ -107,14 +107,12 @@ async function shippedBy(dir, origin, lastRepo) {
 }
 
 /** What the lock at `base` records: each file it pins (hash, or null for an agent file), and the repo name starters were filled with. */
-function previousLock(cwd, base) {
+function previousLock(cwd, base, manifest) {
   try {
     const lock = JSON.parse(git(cwd, ["show", `${base}:${LOCK}`]));
     const files = new Map();
     for (const k of Object.keys(lock.agents ?? {})) files.set(k.startsWith("factory/") ? k : `factory/agents/${k}`, null);
-    for (const [k, h] of Object.entries(lock.chain ?? {})) files.set(k, h);
-    // A starter with no text on record matches no file: "" is no hash, where null would skip the check.
-    for (const [k, s] of Object.entries(lock.starters ?? {})) files.set(k, s.text ?? "");
+    for (const [k, h] of Object.entries(manifest.shippedBefore(lock))) files.set(k, h);
     return { files, repo: lock.repo ?? null };
   } catch {
     return { files: new Map(), repo: null };
@@ -157,8 +155,9 @@ export async function checkReinstall({ cwd, base, templateUrl = `https://github.
     const read = (p) => { try { return git(cwd, ["show", `HEAD:${p}`]); } catch { return null; } };
     // `base...HEAD` diffs from the merge-base, so the pre-range contents are read there too.
     const fork = git(cwd, ["merge-base", base, "HEAD"]).trim();
-    const last = previousLock(cwd, fork);
-    const { shipped, starters } = await shippedBy(tmp, originUrl(cwd), last.repo);
+    const manifest = await import(pathToFileURL(path.join(tmp, "factory/src/chain-manifest.mjs")).href);
+    const last = previousLock(cwd, fork, manifest);
+    const { shipped, starters } = shippedBy(tmp, manifest, originUrl(cwd), last.repo);
     const before = (p) => { try { return git(cwd, ["show", `${fork}:${p}`]); } catch { return null; } };
     return reinstallVerdict({ changed, shipped, starters, read, before, previous: last.files });
   } catch (e) {

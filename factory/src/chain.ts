@@ -12,7 +12,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { chainFiles, render, settingsText, starterRepo, withStopHook } from "./chain-manifest.mjs";
+import { chainFiles, render, settingsText, shippedBefore, starterRepo, withStopHook } from "./chain-manifest.mjs";
 import { assertRegularPath, lstatOrNull } from "./agents.ts";
 import type { FactoryLock, StarterLock } from "./schemas.ts";
 
@@ -71,13 +71,6 @@ export interface StaleStarter {
 /** What the last install's lock says of the chain; empty with no lock. */
 export type PreviousInstall = Partial<Pick<FactoryLock, "sha" | "chain" | "starters" | "repo">>;
 
-/** Every file an earlier install shipped, path to sha256: what this one may have to remove. */
-export const shippedBefore = (previous: PreviousInstall): Record<string, string> => ({
-  ...previous.chain,
-  // A text nobody has on record matches no file, so such a starter counts as edited.
-  ...Object.fromEntries(Object.entries(previous.starters ?? {}).map(([rel, s]) => [rel, s.text ?? ""])),
-});
-
 /**
  * What to do with one starter, and what the lock keeps of it: the whole rule, no file access.
  * The recorded text only moves on when the file is the template's text. While it is behind,
@@ -125,11 +118,12 @@ export function templateHistory(template: string, from: string): string[] {
 }
 
 /**
- * @param previous what the last install's lock recorded, if there is one
+ * @param lock what the last install's lock recorded, if there is one
  * @param repo `owner/name` of the target, for `{{repo}}` in starters; null uses the last install's name, else a placeholder
  * @param history the texts the template has shipped for a starter; asked only when the lock has no hash for it
  */
-export function installChain(template: string, target: string, previous: PreviousInstall = {}, repo: string | null, history: (from: string) => string[] = () => []): ChainInstall {
+export function installChain(template: string, target: string, lock: PreviousInstall | undefined, repo: string | null, history: (from: string) => string[] = () => []): ChainInstall {
+  const previous = lock ?? {};
   const list = chainFiles(template);
   // Everything is checked before anything is written: a symlink must stop the install, not half-apply it.
   for (const f of list) assertRegularPath(template, f.from, { required: true });

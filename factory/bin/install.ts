@@ -19,7 +19,7 @@ import path from "node:path";
 
 import { ADDENDA_DIR, addendaDrift, assertAddenda, hashAddenda, readAddenda } from "../src/addenda.ts";
 import { assertRegularPath, installAgents, loadAgents, lstatOrNull } from "../src/agents.ts";
-import { installChain, shippedBefore, templateHistory } from "../src/chain.ts";
+import { installChain, templateHistory } from "../src/chain.ts";
 import { exitCodeOf, formatFindings, reason } from "../src/doctor.ts";
 import { diagnose, ghGet, realProbe } from "../src/doctor-run.ts";
 import { setupTarget } from "../src/setup.ts";
@@ -27,7 +27,7 @@ import { installClaudeVerdict } from "../src/claude-version.ts";
 import { FactoryLockSchema, type FactoryLock } from "../src/schemas.ts";
 import { configVersionProblem, loadConfig } from "../src/store.ts";
 import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
-import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
+import { chainFiles, repoOfRemote, shippedBefore } from "../src/chain-manifest.mjs";
 
 const CONVENTIONS = ".github/workflows/conventions.yml";
 const LOCK = "factory.lock.json";
@@ -87,7 +87,7 @@ const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/wo
 // replaced); the starters and the agents directory are optional.
 for (const rel of refreshed) assertRegularPath(template, rel, { required: true });
 for (const rel of [...keepIfPresent, "factory/agents"]) assertRegularPath(template, rel);
-// A starter is only copied when absent, but a missing template one is still a broken template.
+// The conventions workflow is only copied when absent, but a missing template one is still a broken template.
 assertRegularPath(template, CONVENTIONS, { required: true });
 
 // A symlink at a path the install replaces would carry the delete-and-recreate (and any
@@ -124,7 +124,7 @@ let remote: string | null = null;
 try {
   remote = repoOfRemote(git(target, "remote", "get-url", "origin"));
 } catch {
-  // No origin: starters keep an <owner>/<repo> placeholder.
+  // No origin: starters keep the name the last install used, or get an <owner>/<repo> placeholder.
 }
 
 // Everything the copy below may create, replace or delete. A path the lock names that
@@ -174,7 +174,7 @@ try {
     for (const rel of chain.starters.written) console.log(`install: wrote ${rel} (starter, edit it for this project)`);
     for (const rel of chain.starters.updated) console.log(`install: updated ${rel} (a starter as the template once shipped it, so with no edits of this project)`);
     for (const rel of chain.starters.current) console.log(`install: ${rel} is already the template's text`);
-    for (const rel of chain.starters.kept) console.log(`install: kept ${rel} (the project's own)`);
+    for (const rel of chain.starters.kept) console.log(`install: kept ${rel} (the project's own${chain.starterLock[rel]?.named ? ", edited since it was named as possibly stale" : ""})`);
     for (const rel of chain.starters.deleted) console.log(`install: left ${rel} deleted, as the project has it (the template still ships it)`);
     for (const s of chain.starters.stale) {
       const why = s.since === null ? "it differs from the template's text and no install has on record what it started from" : "the template's text has changed since the version it was last known to be in line with (an empty diff means only this repo's name changed, or the template took a change back: check the file does not still hold it)";

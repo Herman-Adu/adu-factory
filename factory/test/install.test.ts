@@ -90,6 +90,9 @@ describe("an installed repo", () => {
 
     // Overlooked once, it is named again, still from the version it was last in line with.
     assert.ok(install().out.includes(`diff ${oldSha} ${lock().sha} -- chain/docs-agents/triage-labels.md`));
+    fs.appendFileSync(at(LABELS), "Another.\n");
+    assert.match(install().out, /kept docs\/agents\/triage-labels\.md \(the project's own, edited since it was named as possibly stale\)/);
+    fs.writeFileSync(at(LABELS), `${old.labels}Our own label.\n`);
 
     // A lock from before starters were hashed: the template's own history tells the old text from an edit.
     const { starters, ...before } = lock();

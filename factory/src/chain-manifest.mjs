@@ -93,6 +93,15 @@ export function repoOfRemote(url) {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
+/**
+ * Every chain file a lock says was installed, path to the sha256 it has while unedited. A starter with
+ * no text on record gets "", which matches no file, so it counts as edited.
+ */
+export const shippedBefore = (lock) => ({
+  ...lock.chain,
+  ...Object.fromEntries(Object.entries(lock.starters ?? {}).map(([rel, s]) => [rel, s.text ?? ""])),
+});
+
 /** The name starters are filled with: the origin's, else the one the last install used, else null. */
 export const starterRepo = (origin, last) => origin ?? last ?? null;
 
