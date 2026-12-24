@@ -118,10 +118,10 @@ describe("installChain", () => {
     assert.equal(read(target, "CLAUDE.md"), "mine\n");
     assert.equal(read(target, "worktree.config.json"), "{\"mine\":true}\n");
     assert.equal(read(target, "docs/agents/domain.md"), "mine\n");
-    assert.deepEqual(r.starters.kept, ["worktree.config.json"]);
+    assert.equal(r.config, "kept");
     assert.deepEqual(r.starters.stale, [
-      { to: "docs/agents/domain.md", from: "chain/docs-agents/domain.md", baseline: "unknown" },
-      { to: "CLAUDE.md", from: "chain/templates/CLAUDE.md", baseline: "unknown" },
+      { to: "docs/agents/domain.md", from: "chain/docs-agents/domain.md", since: null },
+      { to: "CLAUDE.md", from: "chain/templates/CLAUDE.md", since: null },
     ]);
     assert.ok(r.starters.written.includes("AGENTS.md"));
     assert.ok(r.starters.written.includes("docs/agents/rungs.md"));
@@ -141,7 +141,7 @@ describe("installChain", () => {
       const r = installChain(template, target, { starters: { [RUNGS]: sha256("old\n"), "CLAUDE.md": sha256("old\n") } }, "o/r");
       assert.deepEqual(r.starters.updated, [RUNGS, "CLAUDE.md"]);
       assert.equal(read(target, RUNGS), shipped);
-      assert.equal(r.starterFiles[RUNGS], sha256(shipped));
+      assert.equal(r.starterHashes[RUNGS], sha256(shipped));
     });
 
     it("fills {{repo}} in an upgraded one", () => {
@@ -152,25 +152,58 @@ describe("installChain", () => {
 
     it("keeps an edited one, and names it as stale because the template's text changed", () => {
       put(RUNGS, "old\nours\n");
-      const r = installChain(template, target, { starters: { [RUNGS]: sha256("old\n") } }, "o/r");
+      const r = installChain(template, target, { sha: "aaa", starters: { [RUNGS]: sha256("old\n") } }, "o/r");
       assert.equal(read(target, RUNGS), "old\nours\n");
-      assert.deepEqual(r.starters.stale, [{ to: RUNGS, from: "chain/docs-agents/rungs.md", baseline: "last-install" }]);
+      assert.deepEqual(r.starters.stale, [{ to: RUNGS, from: "chain/docs-agents/rungs.md", since: "aaa" }]);
       assert.deepEqual(r.starters.updated, []);
     });
 
     it("keeps an edited one without calling it stale while the template's text has not moved", () => {
       const first = installChain(template, target, undefined, "o/r");
       put(RUNGS, `${shipped}ours\n`);
-      const r = installChain(template, target, { starters: first.starterFiles }, "o/r");
+      const r = installChain(template, target, { starters: first.starterHashes }, "o/r");
       assert.equal(read(target, RUNGS), `${shipped}ours\n`);
-      assert.deepEqual(r.starters.kept, [RUNGS, "worktree.config.json"]);
+      assert.deepEqual(r.starters.kept, [RUNGS]);
       assert.deepEqual(r.starters.stale, []);
+    });
+
+    it("names a stale one on every install until the project changes it, from the text it was last in line with", () => {
+      put(RUNGS, "old\nours\n");
+      const one = installChain(template, target, { sha: "aaa", starters: { [RUNGS]: sha256("old\n") } }, "o/r");
+      const lock = (r: typeof one, sha: string) => ({ sha, starters: r.starterHashes, staleStarters: r.staleStarters });
+      const two = installChain(template, target, lock(one, "bbb"), "o/r");
+      assert.deepEqual(two.starters.stale, one.starters.stale, "still behind since aaa, not bbb");
+      put(RUNGS, `${shipped}ours\n`);
+      const three = installChain(template, target, lock(two, "ccc"), "o/r");
+      assert.deepEqual(three.starters.stale, []);
+      assert.deepEqual(three.starters.kept, [RUNGS]);
+      assert.deepEqual(three.staleStarters, {});
+    });
+
+    it("does not bring back one the project deleted, and says so", () => {
+      const first = installChain(template, target, undefined, "o/r");
+      fs.rmSync(path.join(target, RUNGS));
+      const r = installChain(template, target, { starters: first.starterHashes }, "o/r");
+      assert.ok(!fs.existsSync(path.join(target, RUNGS)));
+      assert.deepEqual(r.starters.deleted, [RUNGS]);
+      assert.deepEqual(r.starters.written, []);
+      assert.ok(RUNGS in r.starterHashes, "so the next install leaves it deleted too");
+    });
+
+    it("keeps the repo name an earlier install used when this checkout has no GitHub origin", () => {
+      const TRACKER = "docs/agents/issue-tracker.md";
+      const first = installChain(template, target, undefined, "acme/widgets");
+      assert.equal(first.repo, "acme/widgets");
+      const r = installChain(template, target, { starters: first.starterHashes, repo: first.repo }, null);
+      assert.deepEqual(r.starters.updated, []);
+      assert.match(read(target, TRACKER), /acme\/widgets/);
+      assert.equal(r.repo, "acme/widgets");
     });
 
     it("never takes an edit for template text on a later install", () => {
       put(RUNGS, "old\nours\n");
       const r = installChain(template, target, { starters: { [RUNGS]: sha256("old\n") } }, "o/r");
-      installChain(template, target, { starters: r.starterFiles }, "o/r");
+      installChain(template, target, { starters: r.starterHashes }, "o/r");
       assert.equal(read(target, RUNGS), "old\nours\n");
     });
 
@@ -196,7 +229,7 @@ describe("installChain", () => {
       put("worktree.config.json", "{}\n");
       const r = installChain(template, target, { starters: { "worktree.config.json": sha256("{}\n") } }, "o/r", () => ["{}\n"]);
       assert.equal(read(target, "worktree.config.json"), "{}\n");
-      assert.ok(!("worktree.config.json" in r.starterFiles));
+      assert.ok(!("worktree.config.json" in r.starterHashes));
       assert.deepEqual(r.removed, []);
     });
 

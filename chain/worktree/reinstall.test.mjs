@@ -15,7 +15,7 @@ const MANIFEST = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "
 describe("reinstallVerdict", () => {
   const sha = createHash("sha256").update("old\n").digest("hex");
   const shipped = new Map([["scripts/a.mjs", "A\n"], ["factory/src/b.ts", "B\n"]]);
-  const base = { shipped, previous: new Map([["scripts/old.mjs", sha]]), before: () => "old\n", read: (p) => ({ "scripts/a.mjs": "A\r\n", "factory/src/b.ts": "B\n" })[p] ?? null };
+  const base = { shipped, starters: new Set(), previous: new Map([["scripts/old.mjs", sha]]), before: () => "old\n", read: (p) => ({ "scripts/a.mjs": "A\r\n", "factory/src/b.ts": "B\n" })[p] ?? null };
   const lock = { path: "factory.lock.json", status: "M" };
 
   it("accepts files that match, the lock and the hand-off doc", () => {
@@ -54,6 +54,9 @@ describe("reinstallVerdict", () => {
     });
     it("accepts one the install added", () => {
       expect(verdict({ before: () => null, previous: new Map(), changed: [lock, { path: doc, status: "A" }] }).reinstall).toBe(true);
+    });
+    it("refuses one the project had deleted: install would not have brought it back", () => {
+      expect(verdict({ before: () => null, changed: [lock, { path: doc, status: "A" }] }).reinstall).toBe(false);
     });
     it("refuses one whose edits were replaced: install would have kept them", () => {
       const v = verdict({ before: () => "ours\n" });
@@ -131,6 +134,18 @@ describe("checkReinstall", () => {
     const v = await reinstall({ files: { "docs/agents/tracker.md": "new, on acme/widgets\n" } });
     expect(v.reason).toContain("every changed file matches");
     expect(v.reinstall).toBe(true);
+  });
+  it("reads the repo's name from the lock before the range where this checkout has no GitHub origin", async () => {
+    put(template, "chain/docs-agents/tracker.md", "on {{repo}}\n");
+    git(template, "add", "-A");
+    git(template, "commit", "-q", "-m", "doc");
+    sha = git(template, "rev-parse", "HEAD");
+    git(repo, "checkout", "-q", "main");
+    put(repo, "factory.lock.json", lock({ sha: "0".repeat(40), repo: "acme/widgets" }));
+    git(repo, "commit", "-qam", "installed");
+    git(repo, "checkout", "-q", "-B", "feat/1-x");
+    expect((await reinstall({ files: { "docs/agents/tracker.md": "on acme/widgets\n" } })).reinstall).toBe(true);
+    expect((await reinstall({ files: { "docs/agents/tracker.md": "on evil/repo\n", "factory.lock.json": lock({ repo: "evil/repo" }) } })).reinstall).toBe(false);
   });
   // The CLI has no template argument, so git itself is told to read the GitHub URL from the local template.
   const cli = (...args) =>

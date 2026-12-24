@@ -32,7 +32,7 @@ describe("an installed repo", () => {
   };
   const install = () => node(target, path.join(template, "factory/bin/install.ts"), target);
   const at = (rel: string) => path.join(target, rel);
-  const lock = () => JSON.parse(fs.readFileSync(at("factory.lock.json"), "utf8")) as { addenda: Record<string, string>; starters?: Record<string, string>; sha: string };
+  const lock = () => JSON.parse(fs.readFileSync(at("factory.lock.json"), "utf8")) as { addenda: Record<string, string>; starters?: Record<string, string>; staleStarters?: object; sha: string };
 
   before(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "install-test-"));
@@ -88,8 +88,11 @@ describe("an installed repo", () => {
     assert.ok(out.includes(`diff ${oldSha} ${lock().sha} -- chain/docs-agents/triage-labels.md`), "it says how to see what changed");
     assert.equal(fs.readFileSync(at(LABELS), "utf8"), `${old.labels}Our own label.\n`);
 
+    // Overlooked once, it is named again, still from the version it was last in line with.
+    assert.ok(install().out.includes(`diff ${oldSha} ${lock().sha} -- chain/docs-agents/triage-labels.md`));
+
     // A lock from before starters were hashed: the template's own history tells the old text from an edit.
-    const { starters, ...before } = lock();
+    const { starters, staleStarters: _, ...before } = lock();
     assert.ok(starters?.[RUNGS]);
     fs.writeFileSync(at("factory.lock.json"), JSON.stringify(before));
     fs.writeFileSync(at(RUNGS), old.rungs);

@@ -136,6 +136,10 @@ export const FactoryLockSchema = z.object({
   chain: z.record(z.string(), z.string()).optional(),
   /** Each starter's template text at this install, path to sha256: a file that still matches was never edited. Absent in an older lock. */
   starters: z.record(z.string(), z.string()).optional(),
+  /** Edited starters the install named as possibly stale: the project's text then, and the template commit it was last in line with. */
+  staleStarters: z.record(z.string(), z.object({ file: z.string(), since: z.string().nullable() })).optional(),
+  /** The `owner/name` starters were filled with, null for the placeholder. */
+  repo: z.string().nullable().optional(),
 });
 export type FactoryLock = z.infer<typeof FactoryLockSchema>;
 

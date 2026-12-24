@@ -5,8 +5,8 @@
 // generates the template's own copy. Owned files are replaced and hashed in the
 // lock. A starter is the project's to edit, so it follows the rule dpkg has for a
 // conffile: the lock holds the hash of the template text last installed, a file that
-// still matches it is upgraded, and an edited one is kept, and named when the
-// template's text has moved on. A config the project already has is never touched.
+// still matches it is upgraded, an edited one is kept, and named while it may be behind
+// the template, and a deleted one stays deleted. A config the project already has is never touched.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -14,6 +14,7 @@ import path from "node:path";
 
 import { REPO_PLACEHOLDER, chainFiles, render, settingsText, withStopHook } from "./chain-manifest.mjs";
 import { assertRegularPath, lstatOrNull } from "./agents.ts";
+import type { FactoryLock } from "./schemas.ts";
 
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 
@@ -35,18 +36,26 @@ export interface ChainInstall {
   /** Owned files written, path to sha256 (goes in the lock). */
   files: Record<string, string>;
   /** The template text of each starter as of this install, path to sha256, edited or not (goes in the lock). */
-  starterFiles: Record<string, string>;
+  starterHashes: Record<string, string>;
+  /** The starters named as stale, so the next install can tell one nobody has looked at (goes in the lock). */
+  staleStarters: NonNullable<FactoryLock["staleStarters"]>;
+  /** The name `{{repo}}` was filled with, or null for the placeholder (goes in the lock). */
+  repo: string | null;
   starters: {
     written: string[];
     /** Untouched since an earlier install, so replaced by the template's text. */
     updated: string[];
     /** Already the template's text. */
     current: string[];
-    /** The project's own, and the template's text has not changed since the last install. Configs land here too. */
+    /** The project's own, and the template has nothing new for it. */
     kept: string[];
+    /** Installed before and deleted by the project, so not brought back. */
+    deleted: string[];
     /** The project's own, and possibly behind the template: a person has to compare them. */
     stale: StaleStarter[];
   };
+  /** worktree.config.json: the project's settings, so only ever written where absent. */
+  config: "written" | "kept";
   /** Files an earlier install shipped that this template no longer does. */
   removed: string[];
   warnings: string[];
@@ -57,14 +66,39 @@ export interface StaleStarter {
   to: string;
   /** Its source in the template. */
   from: string;
-  /** What is known of the text it started from: the last install's, or nothing. */
-  baseline: "last-install" | "unknown";
+  /** The template commit it was last in line with, or null when no install has that on record. */
+  since: string | null;
 }
 
-/** What the lock of the last install says it wrote. */
-export interface PreviousInstall {
-  chain?: Record<string, string> | undefined;
-  starters?: Record<string, string> | undefined;
+/** What the last install's lock says of the chain; empty with no lock. */
+export type PreviousInstall = Partial<Pick<FactoryLock, "sha" | "chain" | "starters" | "staleStarters" | "repo">>;
+
+/** Every file an earlier install shipped, path to sha256: what this one may have to remove. */
+export const shippedBefore = (previous: PreviousInstall): Record<string, string> => ({ ...previous.chain, ...previous.starters });
+
+/**
+ * What to do with one starter: the whole rule, no file access.
+ * @param have the project's text, null if absent
+ * @param text the template's text now
+ * @param installed the hash of the template's text at the last install, if on record
+ * @param named the last install's record of naming this file as stale, if it did
+ * @param everShipped is `have` a text the template once shipped? Asked only when `installed` is unknown
+ */
+function starterOutcome({ have, text, installed, named, previousSha, everShipped }: {
+  have: string | null;
+  text: string;
+  installed: string | undefined;
+  named: { file: string; since: string | null } | undefined;
+  previousSha: string | null;
+  everShipped: (have: string) => boolean;
+}): "written" | "updated" | "current" | "kept" | "deleted" | { since: string | null } {
+  if (have === null) return installed === undefined ? "written" : "deleted";
+  if (have === text) return "current";
+  if (installed === undefined ? everShipped(have) : sha256(have) === installed) return "updated";
+  // From here on it is the project's own text. Unchanged since it was last named, nobody has brought it into line.
+  if (named?.file === sha256(have)) return { since: named.since };
+  if (installed === undefined) return { since: null };
+  return installed === sha256(text) ? "kept" : { since: previousSha };
 }
 
 /**
@@ -83,10 +117,10 @@ export function templateHistory(template: string, from: string): string[] {
 
 /**
  * @param previous what the last install's lock recorded, if there is one
- * @param repo `owner/name` of the target, for `{{repo}}` in starters; null leaves a placeholder
+ * @param repo `owner/name` of the target, for `{{repo}}` in starters; null uses the last install's name, else a placeholder
  * @param history the texts the template has shipped for a starter; asked only when the lock has no hash for it
  */
-export function installChain(template: string, target: string, previous: PreviousInstall | undefined, repo: string | null, history: (from: string) => string[] = () => []): ChainInstall {
+export function installChain(template: string, target: string, previous: PreviousInstall = {}, repo: string | null, history: (from: string) => string[] = () => []): ChainInstall {
   const list = chainFiles(template);
   // Everything is checked before anything is written: a symlink must stop the install, not half-apply it.
   for (const f of list) assertRegularPath(template, f.from, { required: true });
@@ -97,13 +131,14 @@ export function installChain(template: string, target: string, previous: Previou
     if (link) throw new Error(`${link} is a symlink; the install writes real files inside the target only. Replace it with a real directory and re-run`);
   }
 
-  const result: ChainInstall = { files: {}, starterFiles: {}, starters: { written: [], updated: [], current: [], kept: [], stale: [] }, removed: [], warnings: [], settings: "unchanged" };
+  const result: ChainInstall = { files: {}, starterHashes: {}, staleStarters: {}, repo: repo ?? previous.repo ?? null, starters: { written: [], updated: [], current: [], kept: [], deleted: [], stale: [] }, config: "kept", removed: [], warnings: [], settings: "unchanged" };
   const write = (rel: string, text: string) => {
     const to = path.join(target, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.writeFileSync(to, text);
   };
 
+  const name = result.repo ?? REPO_PLACEHOLDER;
   for (const f of list) {
     const bytes = fs.readFileSync(path.join(template, f.from));
     if (f.kind === "owned") {
@@ -112,43 +147,34 @@ export function installChain(template: string, target: string, previous: Previou
       result.files[f.to] = sha256(text);
       continue;
     }
-    const text = render(bytes, repo ?? REPO_PLACEHOLDER);
+    const text = render(bytes, name);
     const at = path.join(target, f.to);
     const have = fs.existsSync(at) ? render(fs.readFileSync(at)) : null;
-    if (f.kind === "starter") result.starterFiles[f.to] = sha256(text);
-    if (have === null) {
-      write(f.to, text);
-      result.starters.written.push(f.to);
-      continue;
-    }
     if (f.kind === "config") {
-      result.starters.kept.push(f.to);
-      continue;
-    }
-    if (have === text) {
-      result.starters.current.push(f.to);
-      continue;
-    }
-    const installed = previous?.starters?.[f.to];
-    // Without a hash, a text the template once shipped was not written by the project. It was
-    // filled with this repo's name, or with the placeholder if there was no origin yet.
-    const untouched = installed !== undefined
-      ? sha256(have) === installed
-      : history(f.from).some((old) => [repo ?? REPO_PLACEHOLDER, REPO_PLACEHOLDER].some((name) => render(Buffer.from(old), name) === have));
-    if (untouched) {
+      if (have !== null) continue;
       write(f.to, text);
-      result.starters.updated.push(f.to);
-    } else if (installed === sha256(text)) {
-      result.starters.kept.push(f.to);
-    } else {
-      result.starters.stale.push({ to: f.to, from: f.from, baseline: installed === undefined ? "unknown" : "last-install" });
+      result.config = "written";
+      continue;
     }
+    result.starterHashes[f.to] = sha256(text);
+    const outcome = starterOutcome({
+      have, text, installed: previous.starters?.[f.to], named: previous.staleStarters?.[f.to], previousSha: previous.sha ?? null,
+      // Filled with this repo's name, or with the placeholder if there was no origin yet.
+      everShipped: (mine) => history(f.from).some((old) => [name, REPO_PLACEHOLDER].some((n) => render(Buffer.from(old), n) === mine)),
+    });
+    if (typeof outcome === "object") {
+      result.starters.stale.push({ to: f.to, from: f.from, since: outcome.since });
+      result.staleStarters[f.to] = { file: sha256(have!), since: outcome.since };
+      continue;
+    }
+    if (outcome === "written" || outcome === "updated") write(f.to, text);
+    result.starters[outcome].push(f.to);
   }
 
   // A skill or doc the template dropped must not linger. Only a file still exactly as it was
   // installed is removed; one the project edited is reported and left.
   const shipped = new Set(list.map((f) => f.to));
-  for (const [rel, hash] of Object.entries({ ...previous?.chain, ...previous?.starters })) {
+  for (const [rel, hash] of Object.entries(shippedBefore(previous))) {
     if (shipped.has(rel)) continue;
     // The lock is data in the target: a path that leaves the target is never touched.
     const at = path.resolve(target, rel);
