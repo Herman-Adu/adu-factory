@@ -246,7 +246,8 @@ async function devStart(dir, servers, port) {
 }
 
 /** Add to the record who holds each port, now that the servers are up: once the command is gone nothing else may tell whose they are.
- *  A server that is replaced or binds later is not in it; a stop then leaves that one running, and names it. */
+ *  A server that is replaced or binds later is not in it. With its command gone too, and no command line that names the
+ *  worktree, a stop leaves that one running and prints its pid. */
 function recordListeners(dir) {
   const table = processTable();
   writeServers(dir, readServers(dir).map((s) => {

@@ -252,7 +252,8 @@ const GRACE_MS = 3000;
 
 // On POSIX each command is a process group of its own, so that the whole of it can be killed. Such a group does not get the
 // terminal's Ctrl-C, so it is passed on; and once the commands have ended this process ends by it too, or it would
-// take the interrupted command for a failed one and go on to its next step.
+// take the interrupted command for a failed one and go on to its next step. On Windows a Ctrl-C ends this process at once,
+// but a piped command has no console in common with it and runs on to its own end.
 const running = new Set();
 let interrupted = null;
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];

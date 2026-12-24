@@ -107,7 +107,7 @@ act[process.argv[2]]();`);
     expect(isUp(one)).toBe(true);
   });
 
-  // Windows has no signal to send; there a Ctrl-C reaches both processes and ends them.
+  // Windows has no signal to send. What a Ctrl-C does there is described at SIGNALS in proc.mjs.
   it("an interrupted stop ends the removal: the worktree is kept", { skip: process.platform === "win32" }, async () => {
     const began = path.join(base, "began");
     fs.writeFileSync(path.join(base, "stack.mjs"), `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(began)}, ""); setInterval(() => {}, 1000);`);
