@@ -8,7 +8,7 @@ import { branchPr, failure, finishedPr, issueBranch } from "./lib.mjs";
 import { verdictTag } from "./gate.mjs";
 
 export const POLL_MS = 30_000;
-/** How long each wait may last. */
+/** How long each wait may last. `checks` is the default: `checksTimeoutMinutes` in worktree.config.json replaces it. */
 export const LIMITS = { checks: 20 * 60_000, review: 15 * 60_000, listed: 5 * 60_000, draftSkip: 2 * 60_000, ready: 60_000, headMove: 2 * 60_000, deploy: 5 * 60_000 };
 
 export class Stop extends Error {
@@ -174,15 +174,15 @@ export async function finish(issue, env, { waiver } = {}) {
 
   // 4b. Ready, then wait for the run that starts. A draft run that appears late would cancel the real one.
   if (updated && pr.draft) {
-    const skipped = await waitFor(env, LIMITS.draftSkip, () => (/was skipped/.test(env.checks(sha).reason) ? { done: true } : { done: false, note: "draft run not seen" }));
+    const listed = await waitFor(env, LIMITS.draftSkip, () => {
+      const missing = env.unreported(sha);
+      return missing.length === 0 ? { done: true } : { done: false, note: `no run of ${missing.join(", ")}` };
+    });
     // Marking ready before the draft's own run appears lets that late run cancel the real one.
-    if (!skipped.done) throw new Stop(`the draft run for ${short(sha)} did not appear within ${LIMITS.draftSkip / 60_000} minutes (${skipped.note})`, again);
+    if (!listed.done) throw new Stop(`the draft run for ${short(sha)} did not appear within ${LIMITS.draftSkip / 60_000} minutes (${listed.note})`, again);
   }
-  // Runs that exist before the transition belong to an earlier state (a converted-back PR keeps its old success).
-  let seen = 0;
   if (pr.draft) {
     try {
-      seen = env.maxRunId?.(sha) ?? 0;
       env.markReady(pr.node_id);
     } catch (e) {
       throw new Stop(`could not mark PR #${pr.number} ready (${failure(e)})`, `press Ready for review on the PR page, then ${again}`);
@@ -190,16 +190,17 @@ export async function finish(issue, env, { waiver } = {}) {
     const ready = await waitFor(env, LIMITS.ready, () => (env.api([`repos/{owner}/{repo}/pulls/${pr.number}`]).draft ? { done: false, note: "still a draft" } : { done: true }));
     if (!ready.done) throw new Stop(`PR #${pr.number} still reads as a draft after marking it ready`, again);
   }
-  const ran = await waitFor(env, LIMITS.checks, () => {
-    const v = env.checks(sha, seen);
-    if (v.state === "fail") throw new Stop(`${v.reason} on ${short(sha)}: a red check is a verdict`, afterPush(`fix it in ${tree.path}, push`));
+  const checksMs = env.checksMs ?? LIMITS.checks;
+  const ran = await waitFor(env, checksMs, () => {
+    const v = env.checks(sha, { pr: pr.number, fromDraft: pr.draft });
+    if (v.state === "fail" || v.state === "cancelled") throw new Stop(`${v.reason} on ${short(sha)}: a red check is a verdict`, afterPush(`fix it in ${tree.path}, push`));
     return v.state === "ok" ? { done: true, value: v.reason } : { done: false, note: v.reason };
   });
   if (!ran.done) {
-    const skipped = /skipped/.test(ran.note) ? "; the repo's CI may not run verify on ready_for_review" : "";
-    throw new Stop(`checks not green on ${short(sha)} after ${LIMITS.checks / 60_000} minutes (${ran.note}${skipped})`, again);
+    const notRun = /skipped|since the PR became ready/.test(ran.note) ? "; the repo's CI may not run it on ready_for_review" : "";
+    throw new Stop(`checks not green on ${short(sha)} after ${checksMs / 60_000} minutes (${ran.note}${notRun})`, again);
   }
-  step("checks", `verify and conventions passed on ${short(sha)}`);
+  step("checks", `${ran.value}, on ${short(sha)}`);
 
   // 5. Gate: Copilot reviewed this head, and no thread opened while the checks ran.
   let waived = false;

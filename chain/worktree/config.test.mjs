@@ -33,6 +33,8 @@ describe("parseConfig", () => {
       devServers: null,
       environment: null,
       review: "copilot",
+      requiredChecks: ["verify", "conventions"],
+      checksTimeoutMinutes: null,
       verify: { steps: ["test"], env: {} },
     });
   });
@@ -49,7 +51,7 @@ describe("parseConfig", () => {
         env: { CONTENT_SOURCE: "local" },
       },
     };
-    expect(parseConfig(adu)).toEqual({ ...adu, devServers: null, environment: null, review: "copilot" });
+    expect(parseConfig(adu)).toEqual({ ...adu, devServers: null, environment: null, review: "copilot", requiredChecks: ["verify", "conventions"], checksTimeoutMinutes: null });
   });
 
   it.each([
@@ -92,6 +94,27 @@ describe("parseConfig review mode", () => {
 
   it.each(["Local", "none", "", true, null])("refuses %s", (mode) => {
     expect(() => cfg(mode)).toThrow(/"review" must be one of/);
+  });
+});
+
+describe("parseConfig required checks", () => {
+  const cfg = (over) => parseConfig({ schemaVersion: 1, verify: { steps: ["test"] }, ...over });
+
+  it("takes the names as GitHub shows them, and none at all", () => {
+    expect(cfg({ requiredChecks: ["Verify", "Build / web"] }).requiredChecks).toEqual(["Verify", "Build / web"]);
+    expect(cfg({ requiredChecks: [] }).requiredChecks).toEqual([]);
+  });
+
+  it.each(["verify", [""], [" verify"], [7], ["a", "a"], null])("refuses requiredChecks %s", (requiredChecks) => {
+    expect(() => cfg({ requiredChecks })).toThrow(/"requiredChecks"/);
+  });
+
+  it("takes a time limit in whole minutes", () => {
+    expect(cfg({ checksTimeoutMinutes: 45 }).checksTimeoutMinutes).toBe(45);
+  });
+
+  it.each([0, -1, 1.5, "20", null])("refuses checksTimeoutMinutes %s", (checksTimeoutMinutes) => {
+    expect(() => cfg({ checksTimeoutMinutes })).toThrow(/"checksTimeoutMinutes"/);
   });
 });
 

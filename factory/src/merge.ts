@@ -20,7 +20,7 @@ import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
 import { gateLockFile, gateReport, writeGateReport } from "./gate.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
-import type { ChecksResult } from "./merge-checks.ts";
+import { CHECKS_TIMEOUT_MS, type ChecksResult } from "./merge-checks.ts";
 import type { Config, GateResult, Job, Stage } from "./schemas.ts";
 import { recordGate, refusal, transition, verdictOf } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
@@ -38,9 +38,12 @@ export interface MergeDeps extends Clock {
   push: (worktree: string, branch: string, base: string) => void;
   /** When the host merged the PR (its `merged_at`, ISO 8601), or null while it is not merged. */
   prMergedAt: (pr: number) => string | null;
-  markReady: (pr: number) => void;
-  /** Waits for the base branch's required checks on `sha` (bounded). `ok: false` carries why not. */
-  awaitChecks: (base: string, sha: string) => ChecksResult;
+  /** Takes the PR out of draft. False when it was ready already. */
+  markReady: (pr: number) => boolean;
+  /** Waits for the required checks on `sha` (bounded). `ok: false` carries why not. `fromDraft`: `markReady` has just readied the PR. */
+  awaitChecks: (of: { pr: number; base: string; sha: string; fromDraft: boolean }) => ChecksResult;
+  /** The longest `awaitChecks` takes, when the repo sets its own limit. */
+  checksMs?: number;
   /** Merges through the API, only if the PR head is still `sha`. Throws when GitHub refuses. */
   mergePr: (pr: number, method: Config["mergeMethod"], sha: string) => void;
   postComment: (pr: number, body: string) => void;
@@ -53,8 +56,9 @@ export interface MergeDeps extends Clock {
   sleep: (ms: number) => void;
 }
 
-/** How long a job waits for another job's merge, and how often it looks. A merge waits for checks, so minutes. */
-export const MERGE_LOCK_WAIT_MS = 30 * 60_000;
+/** How long a job waits for another job's merge, and how often it looks: the wait for checks, and time for the sync and the gate. */
+const MERGE_WORK_MS = 20 * 60_000;
+export const mergeLockWaitMs = (checksMs: number): number => checksMs + MERGE_WORK_MS;
 export const MERGE_LOCK_POLL_MS = 5_000;
 
 export type MergeResult =
@@ -104,11 +108,12 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
   let gateLock: string | null = null;
   try {
     // Nothing is read or moved until this job has the repo's merge turn: its refusals and state are judged after the wait.
+    const patience = mergeLockWaitMs(deps.checksMs ?? CHECKS_TIMEOUT_MS);
     let waited = 0;
     for (;;) {
       const busy = acquireLock(repoLock, now);
       if (busy === null) { repoHeld = true; break; }
-      if (waited >= MERGE_LOCK_WAIT_MS) return { ok: false, reason: `another job's merge still holds the repo merge lock after ${Math.round(waited / 60_000)} minutes: ${busy}` };
+      if (waited >= patience) return { ok: false, reason: `another job's merge still holds the repo merge lock after ${Math.round(waited / 60_000)} minutes: ${busy}` };
       deps.sleep(MERGE_LOCK_POLL_MS);
       waited += MERGE_LOCK_POLL_MS;
     }
@@ -166,10 +171,11 @@ export function runMerge(root: string, issue: number, config: Config, deps: Merg
     if (!gate.passed) return toHuman(`the pre-merge gate failed.\n\n${gateReport(gate)}`);
 
     try { deps.push(wt.path, wt.branch, wt.base); } catch (e) { return toHuman(`could not push ${wt.branch}: ${e instanceof Error ? e.message : String(e)}`); }
-    try { deps.markReady(pr); } catch (e) { return toHuman(`could not mark PR #${pr} ready: ${e instanceof Error ? e.message : String(e)}`); }
-    // `verify` starts only now that the PR is ready: merging before it reports is refused, and on red or missing it must not happen.
+    let fromDraft: boolean;
+    try { fromDraft = deps.markReady(pr); } catch (e) { return toHuman(`could not mark PR #${pr} ready: ${e instanceof Error ? e.message : String(e)}`); }
+    // CI that skips drafts starts only now that the PR is ready: merging before it reports is refused, and on red or missing it must not happen.
     let checks: ChecksResult;
-    try { checks = deps.awaitChecks(wt.base, synced.head); } catch (e) { return toHuman(`could not wait for the required checks on PR #${pr}: ${e instanceof Error ? e.message : String(e)}`); }
+    try { checks = deps.awaitChecks({ pr, base: wt.base, sha: synced.head, fromDraft }); } catch (e) { return toHuman(`could not wait for the required checks on PR #${pr}: ${e instanceof Error ? e.message : String(e)}`); }
     if (!checks.ok) return toHuman(`PR #${pr} was not merged: ${checks.reason}`);
     try { deps.mergePr(pr, config.mergeMethod, synced.head); } catch (e) { return toHuman(`GitHub refused the merge: ${e instanceof Error ? e.message : String(e)}`); }
 

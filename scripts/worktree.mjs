@@ -11,7 +11,7 @@
 //   node scripts/worktree.mjs port                          exit 0 all free, 3 one held (names the holder)
 //   node scripts/worktree.mjs gate <pr> [head-sha] [--waive-review "<reason>"]   (with "review": "local" in worktree.config.json, passes for any head and records a local-review comment)
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
-//   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
+//   node scripts/worktree.mjs checks <head-sha>          exit 0 only if the checks worktree.config.json names and GitHub requires passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
 //   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here
 //   node scripts/worktree.mjs reviewed <head-sha>        records that the review covered HEAD and every finding is settled
@@ -33,7 +33,7 @@ import { claimedPorts, fillPorts, pickPorts, portLabel, readServers, serversOf, 
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
-import { checksVerdict } from "./worktree/checks.mjs";
+import { checksReader, unreported } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { readConfig } from "./worktree/config.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
@@ -562,16 +562,14 @@ function gate(...args) {
   if (!v.ok) throw new Exit(3);
 }
 
-const checkRuns = (sha) => {
-  const out = execFileSync("gh", ["api", "--paginate", "--slurp", `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`], { encoding: "utf8", cwd: canonicalRoot(), maxBuffer: 64 * 1024 * 1024 });
-  return JSON.parse(out).flatMap((page) => page.check_runs);
-};
-const checksFor = (sha, afterId = 0) => checksVerdict(checkRuns(sha), afterId);
-
-/** Exit 0 only when the required checks succeeded on the sha. The first word says whether to keep polling (`wait`) or stop (`fail`). */
+/** Exit 0 only when the required checks passed on the sha. The first word says whether to keep polling (`wait`) or stop (`fail`, `cancelled`). */
 function checks(sha) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) die("usage: checks <full-head-sha>", 2);
-  const v = checksFor(sha);
+  const root = canonicalRoot();
+  const cfg = loadConfig(root);
+  const gh = ghApi(root);
+  const pr = gh.pages(`repos/{owner}/{repo}/commits/${sha}/pulls?per_page=100`).find((p) => p.state === "open" && !p.draft && p.head.sha === sha);
+  const v = checksReader(gh, { base: cfg.base, named: cfg.requiredChecks, pr: pr?.number ?? null })(sha);
   console.log(`${v.state}: ${v.reason}`);
   if (v.state !== "ok") throw new Exit(3);
 }
@@ -683,8 +681,10 @@ function finishEnv(root, cfg) {
   const { api, pages } = tickets;
   const here = fileURLToPath(import.meta.url);
   const dir = (d) => path.resolve(process.cwd(), d);
+  let readChecks; // one reader for the whole wait: it reads what GitHub requires once
   return {
     base: cfg.base ?? "main",
+    checksMs: cfg.checksTimeoutMinutes === null ? undefined : cfg.checksTimeoutMinutes * 60_000,
     review: cfg.review,
     root,
     cwd: process.cwd(),
@@ -721,8 +721,8 @@ function finishEnv(root, cfg) {
       if (!/^[A-Za-z0-9_=-]+$/.test(nodeId ?? "")) throw new Error("the PR has no usable node id");
       out("gh", ["api", "graphql", "-f", `query=mutation{markPullRequestReadyForReview(input:{pullRequestId:"${nodeId}"}){pullRequest{isDraft}}}`]);
     },
-    checks: (sha, afterId) => checksFor(sha, afterId),
-    maxRunId: (sha) => Math.max(0, ...checkRuns(sha).map((r) => r.id ?? 0)),
+    checks: (sha, of) => (readChecks ??= checksReader(tickets, { base: cfg.base, named: cfg.requiredChecks, ...of }))(sha),
+    unreported: (sha) => unreported(tickets, cfg.requiredChecks, sha),
     gate: (pr, sha, waiver) => gateWithWaiver(String(pr), sha, waiver),
     merge: (pr, title, sha) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", "merge_method=squash", "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
     teardown: async (branch) => {

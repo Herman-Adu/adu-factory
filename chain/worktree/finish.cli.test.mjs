@@ -133,6 +133,49 @@ syncBuiltinESMExports();`);
     });
   });
 
+  describe("worktree.mjs checks, on a repo with its own check names", () => {
+    const SHA = "a".repeat(40);
+    const run = (name, conclusion, id) => ({ id, name, status: "completed", conclusion, started_at: "2026-12-24T12:00:00Z", check_suite: { id } });
+    const LINT = { required_status_checks: { contexts: ["Lint"], checks: [] } };
+    /** What GitHub answers, by route: a ready PR on the sha, classic protection and no ruleset. */
+    const check = ({ runs, protection = LINT, draft = false }) => {
+      gh = fakeGh(base, `const answers = ${JSON.stringify([
+        ["/rules/branches/", [[]]],
+        ["/branches/main", { protected: true, protection }],
+        [`/commits/${SHA}/pulls`, [[{ number: 9, state: "open", draft, head: { sha: SHA } }]]],
+        ["/issues/9/events", [[]]],
+        ["/check-runs", [{ check_runs: runs }]],
+        [`/commits/${SHA}/status`, [{ statuses: [] }]],
+      ])};
+const hit = answers.find(([part]) => call.includes(part));
+if (!hit) throw new Error("unexpected gh " + call);
+return JSON.stringify(hit[1]);`);
+      return spawnSync(process.execPath, [...gh, ENGINE, "checks", SHA], { cwd: repo, encoding: "utf8" });
+    };
+
+    it("passes with config alone, and reads classic protection", () => {
+      writeConfig({ requiredChecks: ["Build / web"] });
+      const res = check({ runs: [run("Build / web", "success", 1), run("Lint", "skipped", 2)] });
+      expect(res.stdout).toBe("ok: Build / web passed; Lint was skipped on the ready PR\n");
+      expect(res.status).toBe(0);
+    });
+
+    it("waits for what only classic protection requires, and for a draft's skipped check", () => {
+      writeConfig({ requiredChecks: ["Build / web"] });
+      const missing = check({ runs: [run("Build / web", "success", 1)] });
+      expect([missing.status, missing.stdout]).toEqual([3, "wait: no Lint run yet\n"]);
+      const draft = check({ runs: [run("Build / web", "success", 1), run("Lint", "skipped", 2)], draft: true });
+      expect(draft.stdout).toMatch(/^wait: Lint was skipped/);
+    });
+
+    it("refuses when no check is named and none is required", () => {
+      writeConfig({ requiredChecks: [] });
+      const res = check({ runs: [run("Build / web", "success", 1)], protection: { required_status_checks: { contexts: [], checks: [] } } });
+      expect(res.status).toBe(3);
+      expect(res.stdout).toMatch(/^fail: there is no check to wait for/);
+    });
+  });
+
   describe("a dirty worktree in local mode (read from worktree.config.json)", () => {
     const pull = { number: 9, state: "open", draft: true, head: { ref: "feat/7-x", sha: "a".repeat(40) }, base: { ref: "main" } };
     const refuse = (threads) => {

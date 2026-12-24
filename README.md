@@ -45,7 +45,21 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 }
 ```
 
-`base`, `copy`, `postSetup`, `devServer`, `devServers`, `environment`, `review` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. A repo with no server simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs. This repo's own values are in its `worktree.config.json`.
+`base`, `copy`, `postSetup`, `devServer`, `devServers`, `environment`, `review`, `requiredChecks`, `checksTimeoutMinutes` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. A repo with no server simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs. This repo's own values are in its `worktree.config.json`.
+
+**Required checks.** Before a merge, `finish` and the factory's `job merge` wait for the same checks, read by the same code (`chain/worktree/checks.mjs`):
+
+```json
+"requiredChecks": ["Verify", "Build / web"],
+"checksTimeoutMinutes": 45
+```
+
+- `requiredChecks` names the checks that must end in `success`, spelled as GitHub shows them: a job's `name:`, or its id. The default is `["verify", "conventions"]`.
+- Every other check GitHub requires on `base`, by a ruleset or by classic branch protection, must finish without failing. `skipped` and `neutral` pass there, as they do on GitHub, but only from a run that the ready PR started, never a draft's. So a workflow with such a check has to run on `ready_for_review`. A single skipped run that began within two minutes of the PR becoming ready is not proof, because a draft's own run can be that late: the wait goes on, and refuses at its limit.
+- With nothing named (`[]`) and nothing required, the merge is refused.
+- `checksTimeoutMinutes` limits the wait. Left out, it is 20 minutes in `finish` and 10 in `job merge`.
+
+The doctor compares the names with what GitHub requires, and warns when admins may merge past it (a failure when `autoMerge` is on). Reading who may bypass needs admin rights on the repo.
 
 **Several servers.** `devServers` replaces `devServer` in a repo where one command starts more than one:
 
@@ -105,7 +119,7 @@ The skills and the runner name their files as they sit in an installed repo (`sc
 
 The installer cannot do these, and the chain does not work without them. Land them together with the (re-)install.
 
-1. **CI workflow.** The job stays named `verify` (the branch ruleset requires that check), skips drafts, runs on `ready_for_review`, and runs the config's list instead of naming steps:
+1. **CI workflow.** The job reports under a name in `requiredChecks` (`verify` by default; require it on GitHub too), skips drafts, runs on `ready_for_review`, and runs the config's list instead of naming steps:
 
    ```yaml
    on:

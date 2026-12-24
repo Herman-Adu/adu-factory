@@ -28,7 +28,7 @@ export function parseConfig(raw) {
   if (raw?.schemaVersion !== CONFIG_VERSION) {
     fail(`"schemaVersion" must be ${CONFIG_VERSION}, got ${JSON.stringify(raw?.schemaVersion)}`);
   }
-  refuseUnknown("", raw, ["schemaVersion", "base", "copy", "postSetup", "devServer", "devServers", "environment", "review", "verify"]);
+  refuseUnknown("", raw, ["schemaVersion", "base", "copy", "postSetup", "devServer", "devServers", "environment", "review", "requiredChecks", "checksTimeoutMinutes", "verify"]);
   if (raw.devServer && raw.devServers) fail(`has both "devServer" and "devServers"; list every server under "devServers"`);
   return {
     schemaVersion: CONFIG_VERSION,
@@ -39,6 +39,8 @@ export function parseConfig(raw) {
     devServers: parseDevServers(raw.devServers),
     environment: parseEnvironment(raw.environment),
     review: parseReview(raw.review),
+    requiredChecks: parseRequiredChecks(raw.requiredChecks),
+    checksTimeoutMinutes: parseChecksTimeout(raw.checksTimeoutMinutes),
     verify: parseVerify(raw.verify),
   };
 }
@@ -71,6 +73,22 @@ export const REVIEW_MODES = ["copilot", "local"];
 function parseReview(review = "copilot") {
   if (!REVIEW_MODES.includes(review)) fail(`"review" must be one of ${REVIEW_MODES.map((m) => JSON.stringify(m)).join(", ")}, got ${JSON.stringify(review)}`);
   return review;
+}
+
+/** Check names as GitHub shows them: a job's `name:`, or its id. None is allowed: what GitHub itself requires is then all there is. */
+function parseRequiredChecks(names = ["verify", "conventions"]) {
+  const usable = (n) => isString(n) && n.trim() === n;
+  if (!Array.isArray(names) || !names.every(usable) || new Set(names).size !== names.length) {
+    fail(`"requiredChecks" must be an array of check names, each once, got ${JSON.stringify(names)}`);
+  }
+  return [...names];
+}
+
+/** Null leaves each caller its own limit. */
+function parseChecksTimeout(minutes) {
+  if (minutes === undefined) return null;
+  if (!Number.isInteger(minutes) || minutes < 1) fail(`"checksTimeoutMinutes" must be a whole number of minutes, 1 or more, got ${JSON.stringify(minutes)}`);
+  return minutes;
 }
 
 /** Where a server answers, and with what. */

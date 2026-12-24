@@ -64,8 +64,9 @@ guess and present the guess as the standard.
   through `node factory/bin/install.ts <target>` and `factory.lock.json`.
 - Upgrade the vendored set with `npm run skills:pull -- <tag>`, then
   `npm run chain:sync`.
-- CI exposes the check names `finish-work` waits for: job `verify` (ci.yml)
-  and job `conventions` (conventions.yml). `factory/test/chain.test.ts` fails
+- CI exposes the check names `finish-work` waits for (`requiredChecks` in
+  `worktree.config.json`; the default here): job `verify` (ci.yml) and job
+  `conventions` (conventions.yml). `factory/test/chain.test.ts` fails
   if either is renamed or if the branch rule drifts from the stations'.
 
 ## The v2 baseline

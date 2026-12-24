@@ -26,6 +26,10 @@ export interface ChainConfig {
   devServers: DevServers | null;
   environment: Environment | null;
   review: "copilot" | "local";
+  /** The checks that must end in `success` before a merge. */
+  requiredChecks: string[];
+  /** How long a merge waits for its checks; null leaves `finish` and `job merge` their own limits. */
+  checksTimeoutMinutes: number | null;
   verify: { steps: string[]; env: Record<string, string> };
 }
 /** Throws an Error naming the field: an unknown version, an unknown key or a malformed value. */
