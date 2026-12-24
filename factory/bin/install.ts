@@ -118,7 +118,7 @@ try {
 } catch (e) {
   // No lock, or one from before the chain existed, is normal. A lock that is there but
   // unreadable means orphaned files cannot be found, so say so instead of hiding it.
-  if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn("install: warning: factory.lock.json could not be read, so files an earlier install shipped will not be cleaned up, and edited starters are told apart by the template's history alone");
+  if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn("install: warning: factory.lock.json could not be read, so files an earlier install shipped will not be cleaned up, and edited starters are told apart by the template's history alone, and a starter the project deleted is written again");
 }
 let remote: string | null = null;
 try {
@@ -177,7 +177,7 @@ try {
     for (const rel of chain.starters.kept) console.log(`install: kept ${rel} (the project's own)`);
     for (const rel of chain.starters.deleted) console.log(`install: left ${rel} deleted, as the project has it (the template still ships it)`);
     for (const s of chain.starters.stale) {
-      const why = s.since === null ? "it differs from the template's text and no install has on record what it started from" : "the template's text (or this repo's name) has changed since it was last in line";
+      const why = s.since === null ? "it differs from the template's text and no install has on record what it started from" : "the template's text has changed since the version it was last known to be in line with (if the diff is empty, only this repo's name in it changed)";
       const compare = s.since === null
         ? `git diff --no-index "${path.join(target, s.to)}" "${path.join(template, s.from)}"`
         : `git -C "${template}" diff ${s.since} ${sha} -- ${s.from}`;

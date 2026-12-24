@@ -96,7 +96,7 @@ async function shippedBy(dir, origin, lastRepo) {
   const shipped = new Map();
   for (const rel of COPIED_DIRS) for (const f of files(dir, rel)) shipped.set(f, fs.readFileSync(path.join(dir, f), "utf8"));
   const starters = new Set();
-  const repo = manifest.repoOfRemote(origin) ?? lastRepo ?? manifest.REPO_PLACEHOLDER;
+  const repo = manifest.starterRepo(manifest.repoOfRemote(origin), lastRepo);
   for (const f of manifest.chainFiles(dir)) {
     if (f.kind === "config") continue;
     const bytes = fs.readFileSync(path.join(dir, f.from));
@@ -106,7 +106,7 @@ async function shippedBy(dir, origin, lastRepo) {
   return { shipped, starters };
 }
 
-/** What the lock at `base` records: every installed file with its hash, and the repo name starters were filled with. */
+/** What the lock at `base` records: each file it pins (hash, or null for an agent file), and the repo name starters were filled with. */
 function previousLock(cwd, base) {
   try {
     const lock = JSON.parse(git(cwd, ["show", `${base}:${LOCK}`]));

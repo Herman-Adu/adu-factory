@@ -85,7 +85,7 @@ export const settingsText = (settings) => `${JSON.stringify(settings, null, 2)}\
 export const normalise = (buf) => Buffer.from(buf.toString("utf8").replace(/\r\n/g, "\n"));
 
 /** What `{{repo}}` becomes in a target with no GitHub origin. */
-export const REPO_PLACEHOLDER = "<owner>/<repo>";
+const REPO_PLACEHOLDER = "<owner>/<repo>";
 
 /** `owner/name` from a git remote URL, or null. */
 export function repoOfRemote(url) {
@@ -93,8 +93,11 @@ export function repoOfRemote(url) {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
-/** The text a file gets at its destination. */
+/** The name starters are filled with: the origin's, else the one the last install used, else null. */
+export const starterRepo = (origin, last) => origin ?? last ?? null;
+
+/** The text a file gets at its destination. No `repo` leaves `{{repo}}` alone; null fills in the placeholder. */
 export function render(buf, repo) {
   const text = normalise(buf).toString("utf8");
-  return repo === undefined ? text : text.replaceAll("{{repo}}", repo);
+  return repo === undefined ? text : text.replaceAll("{{repo}}", repo ?? REPO_PLACEHOLDER);
 }

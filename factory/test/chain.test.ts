@@ -177,7 +177,11 @@ describe("installChain", () => {
       const three = installChain(template, target, lock(two, "ccc"), "o/r");
       assert.deepEqual(three.starters.stale, []);
       assert.deepEqual(three.starters.kept, [RUNGS]);
-      assert.deepEqual(three.staleStarters, {});
+      // The edit may not have been the merge, so when the template moves again the diff still starts at aaa.
+      const moved = { ...lock(three, "ddd"), starters: { ...three.starterHashes, [RUNGS]: sha256("older\n") } };
+      assert.deepEqual(installChain(template, target, moved, "o/r").starters.stale, one.starters.stale);
+      put(RUNGS, shipped);
+      assert.deepEqual(installChain(template, target, moved, "o/r").staleStarters, {}, "in line again");
     });
 
     it("does not bring back one the project deleted, and says so", () => {
