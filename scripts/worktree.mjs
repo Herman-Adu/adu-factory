@@ -76,6 +76,12 @@ const loadConfig = (root) => {
 /** Dev servers are optional: a library repo has none. */
 const requireServers = (root) => serversOf(loadConfig(root)) ?? die("worktree.config.json has no devServer or devServers, so there is nothing to start, stop or check", 2);
 
+/** The same directory, however it is spelled: a drive letter's case, or a symlink on the way. */
+const sameDir = (a, b) => {
+  const real = (p) => (fs.existsSync(p) ? fs.realpathSync.native(p) : path.resolve(p));
+  return real(a) === real(b);
+};
+
 const listTrees = (root) => parseWorktrees(git(["worktree", "list", "--porcelain"], root));
 
 class Exit extends Error {
@@ -176,7 +182,8 @@ async function devStop(dir, servers, port) {
     else console.error(`worktree: pid ${pid} in the pid file is not this worktree's server any more; not killed`);
   }
   // Before the launchers die and take their path with them.
-  const owned = new Map(targets.map((s) => [s.port, [undefined, ...launchers].flatMap((pid) => ownedListeners(s.port, dir, { table }, pid))]));
+  const listeners = mine.map((s) => s.listener).filter((l) => l && ownsPid(l.pid, dir, table, l.startedAt)).map((l) => l.pid);
+  const owned = new Map(targets.map((s) => [s.port, [undefined, ...launchers, ...listeners].flatMap((pid) => ownedListeners(s.port, dir, { table }, pid))]));
   for (const pid of launchers) killTree(pid);
 
   const survivors = [];
@@ -209,8 +216,14 @@ async function devStart(dir, servers, port) {
   const say = (list, note = "") => {
     for (const s of list) console.log(`up: ${s.name ? `${s.name} ` : ""}http://localhost:${s.port}${note}`);
   };
-  const mine = readServers(dir);
+  let mine = readServers(dir);
+  if (mine.length && !mine.some((s) => isAlive(s.pid)) && (await heldPorts(mine, 0)).length) {
+    // The command is gone and something still holds a port of it. If that is its server, a new record would orphan it.
+    await devStop(dir, servers);
+    mine = [];
+  }
   let services;
+  let started = false;
   if (mine.some((s) => isAlive(s.pid))) {
     // Never overwrite the only record of a live server: that would orphan it.
     const running = mine.map((s) => s.port).join(", ");
@@ -220,14 +233,25 @@ async function devStart(dir, servers, port) {
     if ((await waitHealthy(services, { tries: 1 })).length === 0) return say(services, " (already running for this worktree)");
   } else {
     services = await startServers(root, dir, servers, port);
+    started = true;
   }
 
   // Gate on the response code, not the port: a listening socket proves nothing.
   const down = await waitHealthy(services);
+  if (started) recordListeners(dir);
   say(services.filter((s) => !down.includes(s)));
   if (down.length === 0) return;
   for (const s of down) console.error(`worktree: started but not answering ${s.expect} on :${portLabel(s)}; see ${path.join(dir, LOG_FILE)}`);
   throw new Exit(1);
+}
+
+/** Add to the record who holds each port, now that the servers are up: once the command is gone nothing else may tell whose they are. */
+function recordListeners(dir) {
+  const table = processTable();
+  writeServers(dir, readServers(dir).map((s) => {
+    const [pid] = ownedListeners(s.port, dir, { table }, s.pid);
+    return pid === undefined ? s : { ...s, listener: { pid, startedAt: table.get(pid)?.started } };
+  }));
 }
 
 /** Launch the command on ports nobody holds, and record it. Returns the services with the ports they got. */
@@ -238,10 +262,9 @@ async function startServers(root, dir, { command, services: configured }, port) 
   const append = port !== undefined && port !== first.port && !takes;
   if (append && first.name) die(`the port of ${first.name} is fixed: put {port} in the devServers command to choose it`, 2);
   const asked = port === undefined ? configured : [{ ...first, port }];
-  const others = listTrees(root).map((t) => t.path).filter((t) => path.resolve(t) !== dir);
+  const others = listTrees(root).map((t) => t.path).filter((t) => !sameDir(t, dir));
   const claimed = claimedPorts(others);
-  // A port asked for by number is that one or none, so it is not looked for with the placeholder.
-  const { services, taken } = await pickPorts({ command: port === undefined ? command : [], services: asked }, claimed);
+  const { services, taken } = await pickPorts({ command, services: asked }, claimed, { exact: port !== undefined });
   if (taken) {
     // Occupied means bound, whatever it answers: a 404 or 500 still owns the port.
     const fixed = taken.name && !takesPort(command, taken);
@@ -282,12 +305,17 @@ async function env(action, dirArg) {
   try {
     status = await startEnvironment(environment, dir);
   } catch (e) {
-    for (const o of others) console.error(`worktree: up in ${o.dir}: ${o.services.map((s) => s.url ?? s.name).join(", ")}`);
+    // Two fixed ports usually clash here, in the repo's own command, which names the port and not who has it.
+    for (const o of others) console.error(`worktree: up in ${o.dir}: ${o.services.map((s) => (s.url ? `${s.name} ${s.url}` : s.name)).join(", ")}`);
     die(e.message);
   }
   const clash = clashes(status.services, others);
-  for (const c of clash) console.error(`worktree: ${c.name} is at ${c.url}, and so is the environment of worktree ${c.dir}. Stop one: node scripts/worktree.mjs env stop <worktree>`);
-  if (clash.length) throw new Exit(3);
+  for (const c of clash) console.error(`worktree: ${c.name} is at ${c.url}, and so is the environment of worktree ${c.dir}. To free it: node scripts/worktree.mjs env stop "${c.dir}"`);
+  if (clash.length) {
+    const problem = await stopEnvironment(environment, dir);
+    console.error(`worktree: the environment of ${dir} was ${problem ? `not stopped again: ${problem}` : "stopped again"}`);
+    throw new Exit(3);
+  }
   if (!status.up) die(`environment.start ended well, but environment.status says the environment of ${dir} is not up`);
   const bad = status.services.filter((s) => ["unhealthy", "starting"].includes(s.health));
   for (const s of status.services) if (!bad.includes(s)) console.log(`up: ${s.name}${s.url ? ` ${s.url}` : ""} (${s.health})`);
@@ -295,9 +323,9 @@ async function env(action, dirArg) {
   if (bad.length) throw new Exit(1);
 }
 
-/** The environments the engine started in other worktrees that are up now. The record alone may be of one stopped by hand. */
+/** The environments that are up in other worktrees, whoever started them: only the repo's status command knows. */
 async function environmentsElsewhere(root, environment, dir) {
-  const dirs = listTrees(root).map((t) => path.resolve(t.path)).filter((d) => d !== dir && fs.existsSync(d) && wasStarted(d));
+  const dirs = listTrees(root).map((t) => path.resolve(t.path)).filter((d) => fs.existsSync(d) && !sameDir(d, dir));
   const found = await Promise.all(dirs.map(async (d) => {
     try {
       return { dir: d, ...(await readStatus(environment, d)) };
@@ -334,9 +362,9 @@ function reportHolders(port, root) {
   for (const line of holderLines(port, root)) console.error(`worktree:   ${line}`);
 }
 
-/** The configured dev ports, and which of them are held. */
-async function heldPorts(services) {
-  const free = await Promise.all(services.map((s) => waitPortFree(s.port, 5000)));
+/** Which of the services' ports are held, after `timeoutMs` for a server that is just ending. */
+async function heldPorts(services, timeoutMs = 5000) {
+  const free = await Promise.all(services.map((s) => waitPortFree(s.port, timeoutMs)));
   return services.filter((_, i) => !free[i]);
 }
 
@@ -712,7 +740,14 @@ function finishEnv(root, cfg) {
     ports: async () => {
       const services = serversOf(cfg)?.services ?? [];
       const held = await heldPorts(services);
-      return services.map((s) => ({ label: portLabel(s), free: !held.includes(s), detail: held.includes(s) ? holderLines(s.port, root).join(" ") : "" }));
+      const holder = (s) => {
+        try {
+          return holderLines(s.port, root).join(" ");
+        } catch (e) {
+          return `could not read who holds it (${failure(e)})`; // the PR is landed, so this is a note
+        }
+      };
+      return services.map((s) => (held.includes(s) ? { label: portLabel(s), free: false, detail: holder(s) } : { label: portLabel(s), free: true, detail: "" }));
     },
   };
 }

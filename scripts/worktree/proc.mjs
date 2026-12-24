@@ -1,6 +1,6 @@
 // Process helpers shared by worktree.mjs and boot-check.mjs.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import net from "node:net";
 
 /** True when something answers `expect` (default 200) on http://localhost:<port><route>. */
@@ -243,4 +243,81 @@ export async function freePort(port, dir, { timeoutMs = 10000, kill = killTree, 
   const free = await waitPortFree(port, timeoutMs);
   const foreign = free ? [] : holdersOf(port, deps);
   return { killed, foreign, free };
+}
+
+// ---- Running one of the repo's own commands to its end -------------------------------------
+
+/** What a killed command, or a pipe one of its children still holds, gets to close. */
+const GRACE_MS = 3000;
+
+/**
+ * Run a command to its end, or to `limit` ms, when it and all it started are killed.
+ * Its output goes to stderr as it comes, but with "capture" its stdout is returned instead. "inherit" is for a command that may
+ * leave a process running in the background: that one keeps its output, which a pipe to this process would break.
+ * @param {{ cwd: string, limit: number, output?: "show" | "capture" | "inherit" }} options
+ * @returns {Promise<{ ok: boolean, stdout: string, problem: string }>} `problem` is one line: the command, how it failed and,
+ *   unless its output is inherited, the last it said
+ */
+export function runCommand(command, { cwd, limit, output = "show" }) {
+  const shell = process.platform === "win32"; // it finds pnpm.cmd and the like
+  const [cmd, args] = shell ? [command.join(" "), []] : [command[0], command.slice(1)];
+  return new Promise((resolve) => {
+    // Its own process group on POSIX, so that the whole of it can be killed.
+    const child = spawn(cmd, args, { cwd, shell, detached: !shell, windowsHide: true, stdio: output === "inherit" ? ["ignore", 2, 2] : ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let last = "";
+    let timedOut = false;
+    let grace;
+    const show = (text) => {
+      process.stderr.write(text);
+      last = (last + text).slice(-4000);
+    };
+    child.stdout?.setEncoding("utf8").on("data", (d) => {
+      if (output === "capture") stdout += d;
+      else show(d);
+    });
+    child.stderr?.setEncoding("utf8").on("data", show);
+
+    const signalGroup = (signal) => {
+      try {
+        process.kill(-child.pid, signal);
+      } catch {
+        /* it has ended */
+      }
+    };
+    // In a group of its own it does not get the terminal's Ctrl-C, and would run on with nobody to end it.
+    const signals = shell ? [] : ["SIGINT", "SIGTERM", "SIGHUP"];
+    for (const signal of signals) process.on(signal, signalGroup);
+
+    const finish = (how) => {
+      clearTimeout(timer);
+      clearTimeout(grace);
+      for (const signal of signals) process.off(signal, signalGroup);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      const said = last.trim().split(/\r?\n/).at(-1).trim();
+      resolve({ ok: how === null, stdout, problem: how === null ? "" : `\`${command.join(" ")}\` ${how}${said ? `: ${said}` : ""}` });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child.pid);
+      // The command's own end says nothing about its children, so what is left of the group is killed outright.
+      grace = setTimeout(() => {
+        if (!shell) signalGroup("SIGKILL");
+        finish(`did not end within ${limit / 60_000} minutes and was killed`);
+      }, GRACE_MS);
+    }, limit);
+    const ended = (code, signal) => {
+      if (!timedOut) finish(code === 0 ? null : `failed (${code === null ? signal : `exit ${code}`})`);
+    };
+    child.once("error", (e) => finish(`could not run (${e.message})`));
+    child.once("close", ended);
+    // A process left running in the background can hold the pipes, and `close` waits for them.
+    child.once("exit", (code, signal) => {
+      if (timedOut) return;
+      clearTimeout(timer);
+      grace = setTimeout(() => ended(code, signal), GRACE_MS);
+    });
+  });
 }

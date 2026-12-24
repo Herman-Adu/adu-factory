@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
-import { parseStatus, runCommand } from "./environment.mjs";
+import { parseStatus, stopEnvironment, wasStarted } from "./environment.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
 
@@ -91,9 +91,46 @@ act[process.argv[2]]();`);
     expect(res.status).toBe(3);
     expect(res.stderr).toContain("web is at http://localhost:4300");
     expect(res.stderr.replaceAll("\\", "/")).toContain(one.replaceAll("\\", "/"));
+    expect([isUp(one), isUp(two)]).toEqual([true, false]);
     // One stopped by hand holds nothing any more, whatever is on record.
     fs.rmSync(stack(one));
     expect(run("env", "start", two).status).toBe(0);
+  });
+
+  it("sees a clash with an environment that was started by hand", () => {
+    configure({ host: "localhost:4300" });
+    fs.writeFileSync(stack(one), "");
+    expect(run("env", "start", two).status).toBe(3);
+  });
+
+  it("a start that fails on a clash of its own names what is up elsewhere", () => {
+    run("env", "start", one);
+    engineOff(true);
+    const res = run("env", "start", two);
+    expect(res.status).toBe(1);
+    expect(res.stderr.replaceAll("\\", "/")).toContain(`up in ${one.replaceAll("\\", "/")}: web http://web.feat-1-x.localhost:4300`);
+  });
+
+  it("does not clash with itself when its path is spelled another way", { skip: process.platform !== "win32" }, () => {
+    configure({ host: "localhost:4300" });
+    expect(run("env", "start", one).status).toBe(0);
+    expect(run("env", "start", one[0].toLowerCase() + one.slice(1).toUpperCase()).status).toBe(0);
+  });
+
+  it("shows what status printed when it is not JSON", () => {
+    fs.writeFileSync(path.join(base, "stack.mjs"), 'console.log("Docker is not running")');
+    for (const verb of ["status", "start"]) {
+      const res = run("env", verb, one);
+      expect(res.status).toBe(1);
+      expect(res.stderr).toMatch(/not valid JSON; it printed: Docker is not running/);
+    }
+  });
+
+  it("a stop that runs over its limit is a failed one: it stays on record as ours", async () => {
+    run("env", "start", one);
+    const problem = await stopEnvironment({ stop: ["node", "-e", "setInterval(Date,1000)"] }, one, 500);
+    expect(problem).toContain("did not end within");
+    expect(wasStarted(one)).toBe(true);
   });
 
   it("an unhealthy service fails the start, by name", () => {
@@ -173,28 +210,5 @@ describe("parseStatus", () => {
 
   it("takes a service with no address, and leaves out what it does not know", () => {
     expect(parseStatus(JSON.stringify({ up: true, extra: 1, services: [{ name: "db", health: "starting", image: "pg" }] }))).toEqual({ up: true, services: [{ name: "db", url: null, health: "starting" }] });
-  });
-});
-
-describe("runCommand", { timeout: 60_000 }, () => {
-  it("ends a command at its own limit, with everything it started", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "env-run-"));
-    const child = path.join(dir, "child.mjs");
-    const beat = path.join(dir, "beat");
-    fs.writeFileSync(child, `import fs from "node:fs"; setInterval(() => fs.writeFileSync(${JSON.stringify(beat)}, String(Date.now())), 50);`);
-    fs.writeFileSync(path.join(dir, "parent.mjs"), `import { spawn } from "node:child_process"; spawn(process.execPath, [${JSON.stringify(child)}], { stdio: "inherit" });`);
-    const res = await runCommand(["node", path.join(dir, "parent.mjs")], { cwd: dir, limit: 1500 });
-    expect(res.ok).toBe(false);
-    expect(res.problem).toContain("did not end within");
-    const last = fs.readFileSync(beat, "utf8");
-    await new Promise((r) => setTimeout(r, 500));
-    expect(fs.readFileSync(beat, "utf8")).toBe(last);
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  });
-
-  it("names a command that does not exist", async () => {
-    const res = await runCommand(["no-such-command-196", "down"], { cwd: os.tmpdir(), limit: 10_000 });
-    expect(res.ok).toBe(false);
-    expect(res.problem).toContain("no-such-command-196 down");
   });
 });

@@ -73,18 +73,23 @@ function parseReview(review = "copilot") {
   return review;
 }
 
-const isPort = (v) => Number.isInteger(v) && v >= 1024 && v <= 65535;
-const isRoute = (v) => isString(v) && v.startsWith("/");
+/** Where a server answers, and with what. */
+function parseAddress(who, { port, health = "/", expect = 200 }) {
+  const isPort = Number.isInteger(port) && port >= 1024 && port <= 65535;
+  if (!isPort || !isString(health) || !health.startsWith("/") || !Number.isInteger(expect)) {
+    fail(`${who} needs an integer port from 1024 to 65535, and optional health (a path starting with "/") and expect`);
+  }
+  return { port, health, expect };
+}
 
 function parseDevServer(s) {
   if (s === undefined || s === null) return null;
-  const { command, port, health = "/", expect = 200 } = s;
-  if (!isCommand(command) || !isPort(port) || !isRoute(health) || !Number.isInteger(expect)) {
-    fail(`"devServer" needs a command array, an integer port from 1024 to 65535, and optional health (a path starting with "/") and expect`);
-  }
+  const { command } = s;
+  if (!isCommand(command)) fail(`"devServer" needs a command array`);
+  const address = parseAddress(`"devServer"`, s);
   refuseUnknown("devServer.", s, ["command", "port", "health", "expect"]);
-  refuseUnfillable("devServer", command, [{ port }]);
-  return { command, port, health, expect };
+  refuseUnfillable("devServer", command, [address]);
+  return { command, ...address };
 }
 
 /** One command that starts several services. */
@@ -105,13 +110,11 @@ function parseDevServers(s) {
 }
 
 function parseService(s) {
-  const { name, port, health = "/", expect = 200 } = s ?? {};
+  const { name } = s ?? {};
   if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) fail(`"devServers.services" has a service with no usable name (letters, digits, "-" and "_"), got ${JSON.stringify(name)}`);
-  if (!isPort(port) || !isRoute(health) || !Number.isInteger(expect)) {
-    fail(`service ${JSON.stringify(name)} needs an integer port from 1024 to 65535, and optional health (a path starting with "/") and expect`);
-  }
+  const address = parseAddress(`service ${JSON.stringify(name)}`, s);
   refuseUnknown("devServers.services.", s, ["name", "port", "health", "expect"]);
-  return { name, port, health, expect };
+  return { name, ...address };
 }
 
 /** A port placeholder that stands for no one service would reach the command unfilled, or filled with a guess. */

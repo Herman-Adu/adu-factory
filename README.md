@@ -79,7 +79,7 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 
 `health` is `healthy`, `starting`, `unhealthy` or `none` (running, with no check); `url` is null or left out for a service with no address; other keys are ignored. A stack that is not up is `{ "up": false, "services": [] }`. Output of any other shape is an error that shows it. The JSON counts, not the exit code.
 
-- `node scripts/worktree.mjs env start <worktree>` starts it, waits while a service is `starting` (5 minutes at most) and prints each address. It refuses (exit 3) when another worktree's environment is up at the same address, naming the service and that worktree. `env status` prints the JSON, `env stop` stops it.
+- `node scripts/worktree.mjs env start <worktree>` starts it, waits while a service is `starting` (5 minutes at most) and prints each address. When another worktree's environment is up at the same address, it stops the one it just started and refuses (exit 3), naming the service and that worktree. A clash can also make the repo's own `start` fail first, on a fixed container port: that is exit 1, with the command's output and what is up in the other worktrees. `env status` prints the JSON, `env stop` stops it.
 - Removing a worktree, by `finish` or by job cleanup, runs `stop` first. When the engine started the environment and `stop` fails, the worktree is kept and the command can be re-run. When it did not, it warns with the stop command and goes on: the command may fail only because the container engine is off.
 - `start` may take 20 minutes, `stop` 10 and `status` 1. A command that runs over is killed and counts as failed.
 

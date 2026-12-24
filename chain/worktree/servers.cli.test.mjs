@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { listenersOn, processTable } from "./proc.mjs";
 import { waitHealthy } from "./servers.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -112,6 +113,46 @@ describe("worktree.mjs dev with several servers", { timeout: 180_000 }, () => {
     expect(res.stderr.replaceAll("\\", "/")).toContain(one.replaceAll("\\", "/"));
     expect(await answers(other)).toBe(0);
     expect(fs.existsSync(path.join(two, ".dev-server.json"))).toBe(false);
+  });
+
+  it("a server whose launcher died is found again: by a start, and by a removal", async () => {
+    const [web, api] = await freePorts(2);
+    configure(web, api, ["{port:web}", "{port:api}"]);
+    // The launcher starts the servers as a child that outlives it (Windows ends one that is not detached), and nothing on the command line names the worktree.
+    const file = path.join(repo, "worktree.config.json");
+    const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(path.join(base, "launch.mjs"), `import { spawn } from "node:child_process"; spawn(process.execPath, process.argv.slice(2), { stdio: "inherit", detached: true }); setInterval(() => {}, 1000);`);
+    cfg.devServers.command = ["node", path.join(base, "launch.mjs"), ...cfg.devServers.command.slice(1)];
+    fs.writeFileSync(file, JSON.stringify(cfg));
+    const orphan = () => {
+      const { ppid } = processTable().get(listenersOn(web)[0]);
+      const { pid } = JSON.parse(fs.readFileSync(path.join(one, ".dev-server.json"), "utf8")).servers[0];
+      for (const p of new Set([ppid, pid])) process.kill(p, "SIGKILL");
+    };
+
+    expect(run("dev", "start", one).status).toBe(0);
+    orphan();
+    expect(await answers(web)).toBe(200);
+    expect(run("dev", "start", one).stdout).toContain(`up: web http://localhost:${web}`);
+    orphan();
+    expect(run("remove", "feat/1-x").status).toBe(0);
+    expect([await answers(web), await answers(api)]).toEqual([0, 0]);
+  });
+
+  it("{port} alone is enough for one service, also with --port and in a devServer", async () => {
+    const [port, other] = await freePorts(2);
+    const script = path.join(base, "one.mjs");
+    fs.writeFileSync(script, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(Number(process.argv[2]));`);
+    const command = ["node", script, "{port}"];
+    const write = (over) => fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, ...over, verify: { steps: ["test"] } }));
+    write({ devServers: { command, services: [{ name: "web", port }] } });
+    expect(run("dev", "start", one, "--port", String(other)).stdout).toContain(`up: web http://localhost:${other}`);
+    expect(run("dev", "stop", one).status).toBe(0);
+    write({ devServer: { command, port } });
+    expect(run("dev", "start", one).stdout).toContain(`up: http://localhost:${port}`);
+    const second = run("dev", "start", two);
+    expect(second.status).toBe(0);
+    expect(second.stdout).not.toContain(`:${port}\n`);
   });
 
   it("refuses --port, which can move only one server", async () => {

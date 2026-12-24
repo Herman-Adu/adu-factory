@@ -2,20 +2,17 @@
 // repo's start, stop and status commands in the worktree and reads what status prints. It never touches
 // a container, and the repo allocates the ports.
 
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import { git } from "./git.mjs";
-import { killTree } from "./proc.mjs";
+import { runCommand } from "./proc.mjs";
 
 const MINUTE = 60_000;
 /** How long each command may run, and how long services may stay `starting` after a start. Killing a stop
  * half-way leaves containers behind, so it gets far longer than it should need. */
 export const LIMITS = { start: 20 * MINUTE, stop: 10 * MINUTE, status: MINUTE, starting: 5 * MINUTE };
 const POLL_MS = 2000;
-/** What a killed command, or a pipe one of its children still holds, gets to close. */
-const GRACE_MS = 3000;
 
 /** The words Docker has for a container's health; `none` is running with no health check. */
 const HEALTH = ["healthy", "starting", "unhealthy", "none"];
@@ -35,70 +32,6 @@ function recordedStop(dir) {
   } catch {
     return undefined;
   }
-}
-
-// ---- Running a command --------------------------------------------------------------------
-
-/**
- * Run one of the repo's commands to its end, or to `limit` ms, when it and all it started are killed.
- * Its output goes to stderr as it comes, but with "capture" its stdout is returned instead. "inherit" is for a command that may
- * leave a process running in the background: that one keeps its output, which a pipe to this process would break.
- * @param {{ cwd: string, limit: number, output?: "show" | "capture" | "inherit" }} options
- * @returns {Promise<{ ok: boolean, stdout: string, problem: string }>} `problem` is one line: the command, how it failed and the last it said
- */
-export function runCommand(command, { cwd, limit, output = "show" }) {
-  const shell = process.platform === "win32"; // it finds pnpm.cmd and the like
-  const [cmd, args] = shell ? [command.join(" "), []] : [command[0], command.slice(1)];
-  return new Promise((resolve) => {
-    // Its own process group on POSIX, so that the whole of it can be killed.
-    const child = spawn(cmd, args, { cwd, shell, detached: !shell, windowsHide: true, stdio: output === "inherit" ? ["ignore", 2, 2] : ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let last = "";
-    let timedOut = false;
-    let grace;
-    const lastLine = (text) => {
-      last = (last + text).slice(-4000);
-    };
-    child.stdout?.setEncoding("utf8").on("data", (d) => {
-      if (output === "capture") stdout += d;
-      else {
-        process.stderr.write(d);
-        lastLine(d);
-      }
-    });
-    child.stderr?.setEncoding("utf8").on("data", (d) => {
-      process.stderr.write(d);
-      lastLine(d);
-    });
-    const finish = (how) => {
-      clearTimeout(timer);
-      clearTimeout(grace);
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      child.unref();
-      const said = last.trim().split(/\r?\n/).at(-1).trim();
-      resolve({ ok: how === null, stdout, problem: how === null ? "" : `\`${command.join(" ")}\` ${how}${said ? `: ${said}` : ""}` });
-    };
-    const outcome = (code, signal) => (timedOut ? `did not end within ${limit / MINUTE} minutes and was killed` : code === 0 ? null : `failed (${code === null ? signal : `exit ${code}`})`);
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killTree(child.pid);
-      grace = setTimeout(() => {
-        try {
-          if (!shell) process.kill(-child.pid, "SIGKILL");
-        } catch {
-          /* it ended meanwhile */
-        }
-        finish(outcome());
-      }, GRACE_MS);
-    }, limit);
-    child.once("error", (e) => finish(`could not run (${e.message})`));
-    child.once("close", (code, signal) => finish(outcome(code, signal)));
-    // A process left running in the background can hold the pipes, and `close` waits for them.
-    child.once("exit", (code, signal) => {
-      if (!timedOut) grace = setTimeout(() => finish(outcome(code, signal)), GRACE_MS);
-    });
-  });
 }
 
 // ---- Status -------------------------------------------------------------------------------
@@ -157,10 +90,10 @@ export async function startEnvironment(environment, dir) {
 }
 
 /** Stop it with the config's command, else the one on record. Returns null when it stopped or there is none, else why it did not. */
-export async function stopEnvironment(environment, dir) {
+export async function stopEnvironment(environment, dir, limit = LIMITS.stop) {
   const stop = environment?.stop ?? recordedStop(dir);
   if (!stop) return wasStarted(dir) ? "the engine started it, but neither worktree.config.json nor the record says how to stop it" : null;
-  const res = await runCommand(stop, { cwd: dir, limit: LIMITS.stop });
+  const res = await runCommand(stop, { cwd: dir, limit });
   if (!res.ok) return res.problem;
   fs.rmSync(recordPath(dir), { force: true });
   return null;

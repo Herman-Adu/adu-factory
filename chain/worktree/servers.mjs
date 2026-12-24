@@ -39,11 +39,12 @@ export function fillPorts(command, services) {
  * The ports to start on. Fixed ones stay as configured. The others move together, PORT_STEP at a time, to the first
  * set that is free and in no other worktree's record: its server may not have bound its port yet.
  * @param {number[]} claimed
+ * @param {{ exact?: boolean }} [options]  `exact`: these ports or none, whatever the command takes
  * @returns {Promise<{ services: object[], taken: object | null }>} `taken` is the service whose port cannot be had
  */
-export async function pickPorts({ command, services }, claimed) {
+export async function pickPorts({ command, services }, claimed, { exact = false } = {}) {
   const free = async (port) => !claimed.includes(port) && (await isPortFree(port));
-  const movable = services.filter((s) => takesPort(command, s));
+  const movable = exact ? [] : services.filter((s) => takesPort(command, s));
   const fixed = services.filter((s) => !movable.includes(s));
   for (const s of fixed) if (!(await free(s.port))) return { services, taken: s };
   let taken = null;
@@ -58,7 +59,11 @@ export async function pickPorts({ command, services }, claimed) {
   return { services, taken };
 }
 
-/** What was started for the worktree `dir`: `{ name, port, pid, startedAt }` for each service, or [] when nothing is on record. */
+/**
+ * What was started for the worktree `dir`: `{ name, port, pid, startedAt, listener }` for each service, or [] when nothing is
+ * on record. `pid` is the command that was run; `listener` is the process that then held the port, `{ pid, startedAt }`,
+ * which can outlive the command and need not name the worktree.
+ */
 export function readServers(dir) {
   try {
     const record = JSON.parse(fs.readFileSync(path.join(dir, RECORD), "utf8"));

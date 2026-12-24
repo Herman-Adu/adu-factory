@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "../test-kit.mjs";
 
-import { chainOf, descendantsOf, freePort, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, parseListeners, processTable, waitPortFree } from "./proc.mjs";
+import { chainOf, descendantsOf, freePort, isAlive, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, parseListeners, processTable, runCommand, waitPortFree } from "./proc.mjs";
 
 describe("mentionsDir", () => {
   it("matches a whole path, either slash", () => {
@@ -201,5 +201,41 @@ describe("freePort", () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-stale-"));
     const port = await freeTcpPort();
     expect(await freePort(port, tmp, { timeoutMs: 300 })).toEqual({ killed: [], foreign: [], free: true });
+  });
+});
+
+describe("runCommand", { timeout: 60_000 }, () => {
+  it("ends a command at its own limit, with everything it started", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "env-run-"));
+    const child = path.join(dir, "child.mjs");
+    const beat = path.join(dir, "beat");
+    fs.writeFileSync(child, `import fs from "node:fs"; setInterval(() => fs.writeFileSync(${JSON.stringify(beat)}, String(Date.now())), 50);`);
+    fs.writeFileSync(path.join(dir, "parent.mjs"), `import { spawn } from "node:child_process"; spawn(process.execPath, [${JSON.stringify(child)}], { stdio: "inherit" });`);
+    const res = await runCommand(["node", path.join(dir, "parent.mjs")], { cwd: dir, limit: 1500 });
+    expect(res.ok).toBe(false);
+    expect(res.problem).toContain("did not end within");
+    const last = fs.readFileSync(beat, "utf8");
+    await new Promise((r) => setTimeout(r, 500));
+    expect(fs.readFileSync(beat, "utf8")).toBe(last);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  // Windows kills outright, so nothing can ignore it there.
+  it("also ends a child that ignores the first signal, when nothing pipes its output", { skip: process.platform === "win32" }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "env-run-"));
+    const pidFile = path.join(dir, "pid");
+    const child = `process.on("SIGTERM", () => {}); require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
+    const parent = `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore" }); setInterval(() => {}, 1000);`;
+    const res = await runCommand([process.execPath, "-e", parent], { cwd: dir, limit: 1500, output: "inherit" });
+    expect(res.ok).toBe(false);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(isAlive(Number(fs.readFileSync(pidFile, "utf8")))).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("names a command that does not exist", async () => {
+    const res = await runCommand(["no-such-command-196", "down"], { cwd: os.tmpdir(), limit: 10_000 });
+    expect(res.ok).toBe(false);
+    expect(res.problem).toContain("no-such-command-196 down");
   });
 });
