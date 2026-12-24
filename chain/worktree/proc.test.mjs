@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "../test-kit.mjs";
 
-import { chainOf, descendantsOf, freePort, listenersOn, mentionsDir, ownerOf, ownsPid, parseListeners, processTable, waitPortFree } from "./proc.mjs";
+import { chainOf, descendantsOf, freePort, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, parseListeners, processTable, waitPortFree } from "./proc.mjs";
 
 describe("mentionsDir", () => {
   it("matches a whole path, either slash", () => {
@@ -46,17 +46,37 @@ describe("ownsPid", () => {
   it("refuses a recycled pid that belongs to another program", () => {
     expect(ownsPid(20, "C:/w/a", table)).toBe(false);
   });
-  it("takes a pathless process that was already running when it was recorded, and no younger one", () => {
+  it("takes a pathless process that started when it was recorded, and none that started at another time", () => {
     const at = Date.parse("2026-12-24T10:00:00Z");
     const started = (ms) => new Map([[30, { ppid: 1, cmd: "node server.mjs", started: at + ms }]]);
     expect(ownsPid(30, "C:/w/a", started(-500), at)).toBe(true);
     expect(ownsPid(30, "C:/w/a", started(60_000), at)).toBe(false);
+    expect(ownsPid(30, "C:/w/a", started(-60_000), at)).toBe(false); // the clock was set back since
     expect(ownsPid(30, "C:/w/a", started(-500))).toBe(false); // a record from before start times were kept
     expect(ownsPid(30, "C:/w/a", new Map([[30, { ppid: 1, cmd: "node server.mjs", started: NaN }]]), at)).toBe(false);
   });
   it("reads when a real process started", () => {
     const started = processTable().get(process.pid).started;
     expect(Math.abs(started - (Date.now() - process.uptime() * 1000))).toBeLessThan(5000);
+  });
+  it("reads a path that is not ASCII as it is", { skip: process.platform === "win32" }, async () => {
+    const before = process.env.LC_ALL;
+    process.env.LC_ALL = "C.UTF-8";
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "/home/josé/wt"], { stdio: "ignore" });
+    try {
+      await new Promise((resolve) => child.once("spawn", resolve));
+      expect(processTable().get(child.pid).cmd).toContain("/home/josé/wt");
+    } finally {
+      child.kill();
+      if (before === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = before;
+    }
+  });
+  it("counts a pathless listener beneath the recorded launcher as ours, so one that survives the kill fails the stop", () => {
+    const pathless = new Map([[10, { ppid: 1, cmd: "sh -c serve" }], [11, { ppid: 10, cmd: "node server.mjs" }], [12, { ppid: 1, cmd: "node other.mjs" }]]);
+    const deps = { table: pathless, listeners: [11, 12] };
+    expect(ownedListeners(3000, "C:/w/a", deps, 10)).toEqual([11]);
+    expect(ownedListeners(3000, "C:/w/a", deps)).toEqual([]);
   });
   it("refuses when the process table could not be read", () => {
     expect(ownsPid(10, "C:/w/a", new Map())).toBe(false);

@@ -27,7 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
+import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, processTable, waitPortFree } from "./worktree/proc.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
@@ -167,8 +167,9 @@ async function dev(action, dirArg, ...flags) {
     // A recorded pid may have been recycled by an unrelated process: kill it only while it is
     // provably the one recorded (`ownsPid`). The port scan below catches the rest.
     const recorded = Boolean(mine && isAlive(mine.pid));
-    const hadPid = recorded && ownsPid(mine.pid, dir, undefined, mine.startedAt);
-    const owned = ownedListeners(s.port, dir); // before the launcher dies and takes its path with it
+    const table = processTable();
+    const hadPid = recorded && ownsPid(mine.pid, dir, table, mine.startedAt);
+    const owned = ownedListeners(s.port, dir, { table }, hadPid ? mine.pid : undefined); // before the launcher dies and takes its path with it
     if (hadPid) killTree(mine.pid);
     else if (recorded) console.error(`worktree: pid ${mine.pid} in the pid file is not this worktree's server any more; not killed`);
     fs.rmSync(pidFile, { force: true });

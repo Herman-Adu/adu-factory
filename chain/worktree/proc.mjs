@@ -108,15 +108,18 @@ export function descendantsOf(pid, table) {
   return out;
 }
 
-/** `ps` gives start times in whole seconds and derives them from the boot time, so allow for its error. */
-const START_ERROR_MS = 2000;
+/** True when a process that started at `started` is the one recorded, right after its spawn, at `recordedAt`.
+ * `ps` gives whole seconds derived from the boot time, so it can read late; Windows is exact. NaN or undefined says no. */
+const RECORD_MS = 2000;
+const LATE_MS = process.platform === "win32" ? 0 : 2000;
+const isRecorded = (started, recordedAt) => started >= recordedAt - RECORD_MS && started <= recordedAt + LATE_MS;
 
-/** True when `pid` is still this worktree's server and not a recycled number: it was already running
- * when it was recorded (`recordedAt`, ms), so nothing else can have had the number since, or it or a
- * process beneath it has `dir` in its command line. An unreadable table says no. */
+/** True when `pid` is still this worktree's server and not a recycled number: it started when the record
+ * was made (`recordedAt`, ms), or it or a process beneath it has `dir` in its command line. An unreadable
+ * table says no. */
 export function ownsPid(pid, dir, table = processTable(), recordedAt = undefined) {
   if (!table.has(pid)) return false;
-  if (table.get(pid).started <= recordedAt + START_ERROR_MS) return true; // false when either is unknown
+  if (isRecorded(table.get(pid).started, recordedAt)) return true;
   return descendantsOf(pid, table).some((p) => mentionsDir(table.get(p).cmd, dir));
 }
 
@@ -131,6 +134,22 @@ export function parseListeners(netstat, port) {
   return [...pids].filter((n) => n > 0);
 }
 
+// pid, ppid, then `Thu Dec 24 10:00:00 2026` where ps has it, then the command line.
+const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(?:([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+)?(.*)$/;
+
+/** What `ps` prints. English dates in UTC, so they parse and no hour comes twice; the character set stays
+ * the user's, or a path that is not ASCII would be garbled and never match. */
+function listProcesses() {
+  const { LC_ALL, ...rest } = process.env;
+  const env = { ...rest, ...(LC_ALL ? { LC_CTYPE: LC_ALL } : {}), LC_TIME: "C", TZ: "UTC" };
+  const ps = (columns) => execFileSync("ps", ["-eo", columns], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env });
+  try {
+    return ps("pid=,ppid=,lstart=,args=");
+  } catch {
+    return ps("pid=,ppid=,args="); // a ps without start times: only a command line can prove a process ours
+  }
+}
+
 /** Map pid -> { ppid, cmd, started } for every process; `started` is in ms, NaN when unknown. Empty when the table cannot be read. */
 export function processTable() {
   const table = new Map();
@@ -143,10 +162,9 @@ export function processTable() {
       );
       for (const p of [].concat(JSON.parse(out))) table.set(p.ProcessId, { ppid: p.ParentProcessId, cmd: p.CommandLine ?? "", started: p.Started ?? NaN });
     } else {
-      const out = execFileSync("ps", ["-eo", "pid=,ppid=,lstart=,args="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LC_ALL: "C" } });
-      for (const line of out.split("\n")) {
-        const m = /^\s*(\d+)\s+(\d+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line); // lstart: `Thu Dec 24 10:00:00 2026`
-        if (m) table.set(Number(m[1]), { ppid: Number(m[2]), cmd: m[4], started: Date.parse(m[3]) });
+      for (const line of listProcesses().split("\n")) {
+        const m = PS_LINE.exec(line);
+        if (m) table.set(Number(m[1]), { ppid: Number(m[2]), cmd: m[4], started: m[3] ? Date.parse(`${m[3]} UTC`) : NaN });
       }
     }
   } catch {
@@ -201,10 +219,10 @@ export async function waitPortFree(port, timeoutMs = 10000, intervalMs = 250) {
   }
 }
 
-/** Pids listening on `port` that belong to `dir` now. Capture these before killing the launcher:
+/** Pids listening on `port` that belong to `dir` now, or run beneath `launcher`, a pid known to be its server. Capture these before killing the launcher:
  * a listener whose own command line lacks the path loses its path-bearing ancestor with it. */
-export function ownedListeners(port, dir, deps) {
-  return holdersOf(port, deps).filter((h) => h.chain.some((c) => mentionsDir(c.cmd, dir))).map((h) => h.pid);
+export function ownedListeners(port, dir, deps, launcher) {
+  return holdersOf(port, deps).filter((h) => h.chain.some((c) => c.pid === launcher || mentionsDir(c.cmd, dir))).map((h) => h.pid);
 }
 
 /**
