@@ -3,7 +3,7 @@
 import { ownWords, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 
 /** Flags whose value is the next word, so that it is not read as the subcommand. */
-const TAKES_VALUE = new Set(["-C", "--dir", "-F", "--filter", "--reporter", "--loglevel", "--workspace-concurrency", "--cwd", "--cache-folder", "--network-timeout", "--mutex"]);
+const TAKES_VALUE = new Set(["-C", "--dir", "-F", "--filter", "--reporter", "--loglevel", "--workspace-concurrency", "--store-dir", "--cwd", "--cache-folder", "--network-timeout", "--mutex"]);
 
 export function installsAndVerifies(workflow: string, pm: PackageManager): boolean {
   // What the doctor has always asked of an npm repo: the two commands, anywhere in the text.
@@ -73,8 +73,8 @@ function runsVerify({ args }: Call): boolean {
 
 /** pnpm's own actions can run the install: `pnpm/setup` unless told not to, the older `pnpm/action-setup` when told to. */
 function pnpmActionInstalls(workflow: string): boolean {
-  if (/--no-frozen-lockfile/.test(workflow)) return false; // `run_install` takes arguments
-  return workflow.split(/^(?=[ \t]*- )/m).some((step) =>
+  // Split at the steps, not at a list inside one: `run_install` can be a list, with arguments.
+  return workflow.split(/^(?=[ \t]*- +(?:\{|(?:uses|name|id|if|with|env|run):))/m).some((step) => !/--no-frozen-lockfile/.test(step) && (
     (/uses:\s*["']?pnpm\/setup@/.test(step) && !/(?<![\w-])install:\s*["']?false\b/.test(step))
-    || (/uses:\s*["']?pnpm\/action-setup@/.test(step) && /run_install:[ \t]*(?!["']?(?:false|null|~))\S/.test(step)));
+    || (/uses:\s*["']?pnpm\/action-setup@/.test(step) && /run_install:[ \t]*(?!["']?(?:false|null|~))\S/.test(step))));
 }
