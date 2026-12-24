@@ -147,7 +147,7 @@ describe("the GitHub readers", () => {
     assert.deepEqual(toCheckStates(runs, []), { verify: "cancelled", conventions: "cancelled" });
   });
 
-  it("picks the same deciding run as finish does, for every pair of rows in either order", () => {
+  it("picks the same deciding run as finish does, for every pair of rows, listed either way round", () => {
     const rows = [
       { status: "completed", conclusion: "success" },
       { status: "completed", conclusion: "failure" },
@@ -155,13 +155,17 @@ describe("the GitHub readers", () => {
       { status: "completed", conclusion: "skipped" },
       { status: "in_progress", conclusion: null },
     ];
-    // finish has no re-run, so a cancelled check is a failure there.
+    // Two verdicts differ on purpose: finish has no re-run, so a cancelled check fails there, and it takes
+    // only `success`, so `neutral` (a pass here) is left out of the rows.
     const asFinish: Record<CheckState, string> = { pass: "ok", pending: "wait", fail: "fail", cancelled: "fail" };
     const conventions = { id: 9, name: "conventions", status: "completed", conclusion: "success" };
     for (const older of rows) for (const newer of rows) {
       const verify = [{ id: 1, name: "verify", ...older }, { id: 2, name: "verify", ...newer }];
       const ours = toCheckStates(verify, [])["verify"] as CheckState;
-      assert.equal(checksVerdict([...verify, conventions]).state, asFinish[ours], `${older.conclusion} then ${newer.conclusion}`);
+      const label = `${older.conclusion} then ${newer.conclusion}`;
+      assert.equal(toCheckStates(verify.toReversed(), [])["verify"], ours, `${label}, reversed`);
+      assert.equal(checksVerdict([...verify, conventions]).state, asFinish[ours], label);
+      assert.equal(checksVerdict([conventions, ...verify.toReversed()]).state, asFinish[ours], `${label}, reversed`);
     }
   });
 
