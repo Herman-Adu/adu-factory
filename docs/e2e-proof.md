@@ -125,7 +125,7 @@ included Actions usage. On what was read, neither earlier concern (rulesets, Act
 | S4 kill and resume | #33, #34 | `autoMerge: true` | `/factory run`; close the terminal mid-step (after both jobs left `queued`); open a new session, `/factory run` | every job resumes from the stage recorded before the kill (compare `job list` before and after) and ends `merged`; a dead lock is taken over |
 | S5 needs-info | #30 | any | `/factory run`; `/factory` with your answer; `/factory run 30` | intake parks the job in `needs-info`, the answer is posted on the issue by the spine, the job resumes and proceeds |
 | S6a feedback | #31 | any | `/factory run`; `/factory` with feedback on #31; `/factory run 31` | builder returns ESCALATE (recorded as BLOCKED; protected path), job in `needs-human`, and S10's first attempt (#42) ended the same way; the feedback is saved as `feedback-<k>.md` and a new round starts |
-| S6b reject | #32, #41 (the PR-less proof) | any | `/factory run`; `/factory` rejecting #32 | job in `needs-human`, then `rejected`: reason on the issue, PR (if any) closed. Proved without a PR (#32, #41). **Closing a PR on reject is not proved live**: no ticket forces a job to `needs-human` with a PR, so it is unit-tested only |
+| S6b reject | #32, #41 (the PR-less proof) | any | `/factory run`; `/factory` rejecting #32 | job in `needs-human`, then `rejected`: reason on the issue, PR (if any) closed. Proved without a PR (#32, #41) and with one (#98, 2026-12-24: a ticket that adds a dependency makes the approver ESCALATE, which leaves a PR) |
 | S8 UI surface (v2 002) | #40 | `autoMerge: true` | `/factory run 40` | `job show 40` history lists `reviewer-spec`, `reviewer-standards`, **`reviewer-ui` and `reviewer-ux`**, each with a verdict, then approver and merge. Fail if either UI reviewer is absent |
 | S9 oversized (v2 003) | #41 | any | `/factory run 41` | intake returns NEEDS-INFO, not PROCEED; the comment on the issue asks the author to split it (record whether it names the parts: the CLI, the docs site, the translations; intake is only required to ask for the split); no branch or PR is created. Fail if the job reaches `building` |
 | S10 rounds exhausted (v2 003) | #42, #91 | `autoMerge: true`, `maxRounds: 2` | `/factory run 42` | **Not provoked in two attempts.** #42: the builder returns ESCALATE (recorded as BLOCKED) in round 1, which is S6a again. #91: a spec that needs a protected path is refused by intake before build, which v2 does not do (v2's intake ACCEPTed and the conflict surfaced after three rounds). A ticket cannot force a failing gate: with S3 that is three attempts and $1.59. The original pass condition (the gate fails twice, `needs-human` with `round: 2` and both `round-<n>-gate.md` kept) stays the definition of the event, and it is unit-tested only |
@@ -204,7 +204,7 @@ These totals are the proof's own: the merge-path re-proof of job #94 came after 
 - #144: `merged` and `finishedAt` are 20:43:37.000Z, equal to GitHub's `merged_at` (on S2's #78 the stamp was 55 s late)
 - #145: `ready-for-factory` is gone from #94; the issue timeline shows it removed at 20:49:03Z, after the merge, so it was there until `reconcile`
 - #154: it changes only the line `job merge` prints (`mergeLine`), and with `autoMerge: false` this run never calls `job merge`, so it could not show it. `job reconcile`'s own `, #94 closed` line is older (#145) and was not read either: the skill ran the command in the background and reported from `job report`
-- not shown: the `job merge` side of #144, #145 and #154 (`runMerge`) has not run since those fixes; unit tests only
+- not shown: the `job merge` side of #144, #145 and #154 (`runMerge`) had not run since those fixes; it did on 2026-12-24 (see the #173 run)
 - cost: $0.72 (job.json: $0.0534 + $0.2775 + $0.1115 + $0.1854 + $0.0941)
 - wall time: about 3 min 5 s to the `approve` stage (measured as for #78); 11 min 44 s to `merged`, including the wait for the person
 - hand-edits or hand-typed job commands: none; the merge is the designed manual step
@@ -260,7 +260,7 @@ Re-run (2026-12-17, template `197e870`):
 - #32 (2026-12-17, `197e870` by the lock history): intake NEEDS-INFO ($0.05), a person rejected at `needs-info` with a reason; `pr: null`. PASS on the human path
 - #66 (2026-12-17): intake PROCEED, builder ESCALATE (`.github/SECURITY.md` is protected), a person rejected; `pr: null`; $0.12
 - #41 (2026-12-21, `ac078a4`): `reject 41 (too large ...)`; the skill read `job show 41` (stage `needs-info`), then ran `job reject 41` with the words on stdin. History: `needs-info` (2026-12-17) then `rejected` by `herma` 17:29:40Z, `reason` verbatim, `pr: null`, `rejection.md` written; the comment on #41 (17:29:42Z) says the issue is left open. #41 carried no queue label and the command printed no "do it by hand" line, so `removeLabel` on an absent label did not fail (#134). Cost $0
-- result: **PASS, one part not proved: closing a PR on reject.** A job reaches `needs-human` with a PR only through an approver ESCALATE, a builder BLOCKED after a PR exists, or spent rounds, none of which a ticket forces honestly (see S3 and S10). Unit-tested only
+- result: **PASS, one part not proved: closing a PR on reject.** A job reaches `needs-human` with a PR only through an approver ESCALATE, a builder BLOCKED after a PR exists, or spent rounds, none of which a ticket forced at the time (see S3 and S10). Proved on 2026-12-24 with #98 (see the #173 run)
 - hand-edits or hand-typed job commands: none
 - findings: #121 (a BLOCKED build lost its PR; fixed), #134 (reject left the queue label; fixed)
 - source: #99 comment of 2026-12-21 17:33
@@ -321,16 +321,39 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - 2026-12-18, `118221a`, jobs #76 (PR #80, $0.73) and #77 (PR #81, $0.60), total $1.33, 6 min 44 s from `create` to the last merge: both `merging` at 16:06:58 and 16:07:00, #76 merged 16:07:57; #77 got a plain-push sync commit `factory-fixture@9470aac` (two parents) at 16:08:11, then merged 16:09:17 with no `needs-human`. **#137 CI layer proved live**: the draft-time `CI` run was `skipped` and the real run finished `success` on attempt 1, not cancelled. **#137 re-run layer not exercised** (nothing was cancelled). #119's outcome held, but there is no lock log, so the lock itself is not shown
 - findings: `ci.yml` is not in `chain-manifest.mjs`, so the installer does not ship the #137 CI fix and the fixture needed it by hand (fixture#75); the skill stated intake verdicts it had not read, which became #139 (fixed, proved on #83)
 
+### #173 autoMerge run on the current template: `job merge`, #150 and #156 live (2026-12-24)
+- template sha / fixture sha / autoMerge: `f31a9be` / `factory-fixture@c1914c5` / `true` (re-installed and flipped by fixture#96, PR fixture#99; `doctor` all `ok`)
+- tickets and jobs: #97 `last(items)` (PR #100, merge `factory-fixture@111f303`), #98 `displayWidth(text)`, which adds the `string-width` dependency (PR #101). Both ran in the same `/factory run`. Neither ticket said what it was meant to prove
+- result: **PASS on both.** #97 was merged by `job merge`; #98 was escalated by the approver for its new dependency
+- operator: an agent, not a person, ran each `/factory ...` line as a headless `claude -p` session. No `job` command was typed by hand and no job was edited. The run took three sessions, see findings
+- stages reached, rounds, verdicts: #97 queued 12:58:46, intake, build, gate, review, approve, merging 13:02:24, merged 13:02:55, one round, every verdict PROCEED or APPROVE. #98 the same to approve, gate passed and both reviewers APPROVE, then approver ESCALATE at 13:02:10 and `needs-human`
+- #150: the approver's question names the entry and the file: "This change adds a new runtime dependency in `package.json`: `string-width` ^9.0.0 ... Do you accept adding it to the project?" Its summary adds that the ticket asking for the package "does not settle it". The PR was marked ready and the question posted on it. First approver ESCALATE in 20 live approver runs
+- #144 on the `job merge` path: `merged` and `finishedAt` are 13:02:55.000Z, equal to GitHub's `merged_at`; `merging` was 30 s earlier
+- #145 on the `job merge` path: the issue timeline shows `ready-for-factory` removed at 13:02:58Z, after the merge
+- #154: `job merge` printed `issue-97: merged, #97 closed`, and #97 is closed. The line for a close that **fails** is still unit-tested only
+- #156: intake's input file was written at 12:58:57 and its verdict and stage move are stamped 12:59:11.950, after the agent returned (#98: 12:58:58 and 12:59:14.671)
+- S6b's open part, a reject that closes a PR: `/factory reject 98: ...` moved the job to `rejected`, closed PR #101 unmerged at 13:04:14Z, removed the queue label the issue carried, posted the reason and left the issue open. Worktree and branches gone. The reason was written by the agent; the job records the operator's login, `herma`
+- #176: the re-install updated the five untouched `docs/agents/*` files by itself and named `CLAUDE.md`, which this repo had edited, with the diff to bring over
+- Stop hook (#160, #170): seen in the `/implement` session that did this work, not in the fixture. The hook ran at five turn ends where a background task was still running and let each one end without the rung block. The queued-report case of #170 was not isolated
+- which rules the agents run under: a probe of `claude -p` with and without `--restricted` in the fixture (Claude Code 2.1.358, one run each, the model's own report) listed no `CLAUDE.md` with it, and both the operator's global file and the repo's without it. So the operator's global rules do not reach the factory's agents, and the repo's reach the builder and reviewers only because their prompts tell them to read the file. The intake and approver prompts do not
+- cost: #97 $0.72, #98 $0.89, total $1.61. The operator sessions are not in `job summary`: $1.25 for the four, $0.26 of it the failed launch
+- wall time: #97 4 min 9 s, #98 3 min 21 s to `needs-human`, both including about 35 s between two sessions
+- findings:
+  - #203 (open): the skill's `allowed-tools` grant ends with the turn that invoked it, so the first unattended session stopped after intake, refused `job report`. The next one was given the same list with `--allowedTools` and resumed both jobs from `build`
+  - fixed with #173: `finish` waited on the green PR fixture#99. It was marked ready seconds after it opened, so the draft's skipped `verify` row got a higher check-run id than the real run, and `checks.mjs` took the highest id as the newest. A re-run of the CI job unblocked it. `job merge` already ignored the skipped row (#137)
+  - launching from Git Bash: `claude -p "/factory run"` arrives as a Windows path and the skill does not load. Pass the line on stdin
+  - the last session said it had seen "fake completion notices" in its own messages. Its log holds no such text; unexplained, and it changed nothing
+
 ## Findings
 
-One line each. Open means the issue is open at the time of writing (2026-12-21).
+One line each. Open means the issue is open at the time of writing (2026-12-24).
 
 - **#137 (fixed, `118221a`).** A sync push on a draft PR cancelled the real `ready_for_review` run, so the merge was refused on correct code. `ci.yml` keeps draft state in the group name and `waitForChecks` re-runs a `cancelled` required check once. CI layer proved live on #77; the re-run layer is unit-tested only. `ci.yml` itself is not in `chain-manifest.mjs`, so the installer does not ship it.
 - **#139 (fixed).** The skill stated verdicts it had not read; `job report` prints only recorded lines. Proved live on #83, #78, #86 and #91.
-- **#144 (fixed, `a510208`, PR #152).** `merged` was stamped with the merge start (or reconcile's own run time), not GitHub's `merged_at`: #83, #76, #77, #86 on the merge path, #78 on the reconcile path. It now takes the host's `merged_at`. Re-proved live on the `job reconcile` path (#94); the `job merge` path is unit-tested only. The other runs above record what happened before the fix.
-- **#145 (fixed, `e32fc38`, PR #153).** A merged job's issue kept `ready-for-factory` (reproduced on #83, #76, #77, #86 and #78). `runMerge` and `reconcileJob` now remove it. Re-proved live on the `job reconcile` path (#94); the `job merge` path is unit-tested only.
-- **#154 (fixed, `467e4d2`, PR #155; unit-tested, output not read live).** `job merge` printed `, #n closed` when the close had failed.
-- **#156 (fixed, PR #168; unit-tested, not shown live).** `runIntake` stamped the intake verdict and the stage move with the time before the agent ran. It now reads a required `clock` after the agent returns, so a comment posted while intake ran no longer counts as a reply.
+- **#144 (fixed, `a510208`, PR #152).** `merged` was stamped with the merge start (or reconcile's own run time), not GitHub's `merged_at`: #83, #76, #77, #86 on the merge path, #78 on the reconcile path. It now takes the host's `merged_at`. Re-proved live on the `job reconcile` path (#94) and the `job merge` path (#97). The other runs above record what happened before the fix.
+- **#145 (fixed, `e32fc38`, PR #153).** A merged job's issue kept `ready-for-factory` (reproduced on #83, #76, #77, #86 and #78). `runMerge` and `reconcileJob` now remove it. Re-proved live on the `job reconcile` path (#94) and the `job merge` path (#97).
+- **#154 (fixed, `467e4d2`, PR #155).** `job merge` printed `, #n closed` when the close had failed. The line for a close that succeeded was read live on #97; a failing close is unit-tested only.
+- **#156 (fixed, PR #168; shown live on #97 and #98).** `runIntake` stamped the intake verdict and the stage move with the time before the agent ran. It now reads a required `clock` after the agent returns, so a comment posted while intake ran no longer counts as a reply.
 - **#157 (fixed, `2987af8`, PR #169; a refactor, unit-tested).** Merge-path cleanup from the same reviews: one `Clock` shape, one `attempt` helper, and the job read-back that the already-merged failing-close test of #154 was missing.
 - **#146 (open).** `reviewer-ui` and `reviewer-ux` read the diff only, not the running page.
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
@@ -339,11 +362,11 @@ One line each. Open means the issue is open at the time of writing (2026-12-21).
 - **#116 (open).** Intake's surface-mismatch question should name both surfaces (#27).
 - **#114 (closed).** Recording S1; superseded by this document.
 - **#119, #120, #121, #122 with #115, #123, #134, #140 (fixed).** The merge race (not shown by a lock log), reconcile at any stage, a BLOCKED build's PR, cleanup on finish, the builder's `git fetch` and `git merge`, the reject label, the installer's doctor.
-- **Gap: `job merge` has not run live since #144, #145 and #154** (the re-proof used `autoMerge: false`). The path itself ran live before them (S1, S8, #76 and #77).
-- **Gap: the #156 intake stamp is not shown live**; it is unit-tested (`intake-run.test.ts`).
+- **#150 (fixed, PR #191).** The approver's always-escalate list. Shown live on #98 for a new dependency; the other entries are not.
+- **#203 (open).** An unattended `/factory run` stops after its first step: the skill's tool grant ends with the turn.
+- **#204 (open).** The approver's turn cap is 1.4 times the largest live run, not the documented two.
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
-- **Gap: closing a PR on reject** is unit-tested only.
 - **Gap: UI and UX reviewers read the diff only** (#146).
 - **Gap: `job summary` has no per-agent split and cannot count a job whose record a person deleted** (#91's $0.13 left the total after an `rm` of its folder; no factory code removes a record). Retire a waiting job with `job reject`, not `rm`. Not filed.
 - **Gap: no `needs-info` label is applied while a job waits** (v2 applies one). An owner decision, not filed.
