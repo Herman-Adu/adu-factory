@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 
 import { loadAgents, modelFor } from "../src/agents.ts";
 import { buildRefusal, closesIssue, parseBuildMd, type BuildFacts } from "../src/build.ts";
-import { packageManagerOf } from "../../scripts/worktree/package-manager.mjs";
+import { npm, pnpm, yarn1, yarn4 } from "./package-managers.ts";
 import { BUILD_MAX_BUDGET_USD, BUILD_MAX_TURNS, buildArgs, buildPrompt, feedbackFiles } from "../src/build-launch.ts";
 import { runBuild, type BuildRunDeps } from "../src/build-run.ts";
 import { gateReport, protectedViolations, writeGateReport } from "../src/gate.ts";
@@ -164,9 +164,8 @@ function promptInput(over: Record<string, unknown> = {}) {
 }
 
 describe("the launch", () => {
-  const usedBy = (files: Record<string, string>) => packageManagerOf((rel) => files[rel] ?? null);
   const agent = loadAgents(path.join(factoryDir, "agents")).find((a) => a.name === "builder");
-  const args = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x", base: "main", packageManager: usedBy({}) });
+  const args = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x", base: "main", packageManager: npm });
   const after = (flag: string) => args[args.indexOf(flag) + 1];
   it("carries the turn and budget caps", () => {
     assert.equal(after("--max-turns"), String(BUILD_MAX_TURNS));
@@ -184,13 +183,13 @@ describe("the launch", () => {
     assert.ok(!/(^|,)Bash(,|$)/.test(allowed), "bare Bash would allow everything");
   });
   it("allows the repo's own package manager and no other", () => {
-    const tools = (files: Record<string, string>) => {
-      const a = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x", base: "main", packageManager: usedBy(files) });
+    const tools = (packageManager: typeof npm) => {
+      const a = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x", base: "main", packageManager });
       return (a[a.indexOf("--allowedTools") + 1] ?? "").split(",").filter((r) => !/^Bash\((git|gh) /.test(r) && r.startsWith("Bash("));
     };
-    assert.deepEqual(tools({}), ["Bash(npm:*)", "Bash(npx:*)", "Bash(node:*)"]);
-    assert.deepEqual(tools({ "pnpm-lock.yaml": "" }), ["Bash(pnpm:*)", "Bash(node:*)"]);
-    assert.deepEqual(tools({ "yarn.lock": "" }), ["Bash(yarn:*)", "Bash(node:*)"]);
+    assert.deepEqual(tools(npm), ["Bash(npm:*)", "Bash(npx:*)", "Bash(node:*)"]);
+    assert.deepEqual(tools(pnpm), ["Bash(pnpm:*)", "Bash(node:*)"]);
+    for (const yarn of [yarn1, yarn4]) assert.deepEqual(tools(yarn), ["Bash(yarn:*)", "Bash(node:*)"]);
   });
   describe("a conflict round", () => {
     const rules = (flag: string) => (after(flag) ?? "").split(",");
@@ -235,7 +234,7 @@ describe("the launch", () => {
       ]) assert.ok(denied.some((r) => matches(r, c)), c);
     });
     it("names the base from the job, not a fixed main", () => {
-      const other = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x", base: "develop", packageManager: usedBy({}) });
+      const other = buildArgs({ agent: agent as NonNullable<typeof agent>, agentsFile: "/a.json", jobDir: "/j", branch: "feat/7-x", base: "develop", packageManager: npm });
       const list = other[other.indexOf("--allowedTools") + 1] ?? "";
       assert.match(list, /Bash\(git merge --no-edit origin\/develop\)/);
       assert.ok(!list.includes("origin/main"));

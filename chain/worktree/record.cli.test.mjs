@@ -67,6 +67,8 @@ describe("the implement rung follows the record for the head", () => {
   it("names verify as the worktree's own package manager runs it", () => {
     commit("pnpm-lock.yaml");
     expect(implementLine()).toContain("(not recorded for the head: pnpm run verify; /code-review");
+    commit("yarn.lock");
+    expect(implementLine()).toContain("the verify script, which cannot run yet: cannot tell which package manager this repo uses");
   });
 
   it("un-ticked with commits and no record, ticked with one, un-ticked by the next commit", () => {

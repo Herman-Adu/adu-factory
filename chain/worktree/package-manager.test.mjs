@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { describe, expect, it } from "../test-kit.mjs";
-import { packageManagerOf, readPackageManager, runScript, withArgs } from "./package-manager.mjs";
+import { ownWords, packageManagerOf, readPackageManager, runScript, strayLockfiles, withArgs } from "./package-manager.mjs";
 
 /** The package manager of a repo with these files. */
 const of = (files) => packageManagerOf((rel) => files[rel] ?? null);
@@ -29,7 +29,16 @@ describe("which package manager a repo uses", () => {
   });
 
   it("refuses to guess between two lockfiles, and names both", () => {
-    expect(() => of({ "package-lock.json": "{}", "pnpm-lock.yaml": "" })).toThrow(/package-lock\.json.*pnpm-lock\.yaml.*"packageManager"/);
+    expect(() => of({ "pnpm-lock.yaml": "", "yarn.lock": YARN_1 })).toThrow(/pnpm-lock\.yaml and yarn\.lock.*"packageManager"/);
+  });
+
+  it("an npm repo with another's lockfile left in it stays npm, and that lockfile can be named", () => {
+    const stray = (files) => strayLockfiles((rel) => files[rel] ?? null);
+    const files = { "package-lock.json": "{}", "yarn.lock": YARN_1 };
+    expect(of(files).name).toBe("npm");
+    expect(stray(files)).toEqual(["yarn.lock"]);
+    expect(stray({ ...files, ...field("npm@11.0.0") })).toEqual([]);
+    expect(stray({ "pnpm-lock.yaml": "" })).toEqual([]);
   });
 
   it.each(["bun@1.3.0", "npmx@1.0.0", "", 7])("refuses the packageManager %s by name", (value) => {
@@ -74,6 +83,15 @@ describe("the commands of each", () => {
   it("adds no `--` when there is nothing to pass, and no second one", () => {
     expect(runScript(of({}), "test")).toEqual(["npm", "run", "test"]);
     expect(withArgs(["npm", "run", "dev", "--", "--turbo"], ["-p", "1"])).toEqual(["npm", "run", "dev", "--", "--turbo", "-p", "1"]);
+  });
+
+  it.each([["corepack", "pnpm"], ["pnpm.exe"], ["C:\\\\bin\\\\yarn.cmd"], ["corepack", "yarn@4.5.0"]])("sees the package manager behind %s", (tool) => {
+    expect(withArgs([...tool, "run", "dev"], ["-p", "1"])).toEqual([...tool, "run", "dev", "-p", "1"]);
+  });
+
+  it("reads a command from its tool on", () => {
+    expect(ownWords(["CI=1", "A=b", "npm", "test"])).toEqual(["npm", "test"]);
+    expect(ownWords([])).toEqual([]);
   });
 
   it("a command that is no package manager's keeps the `--` it always got", () => {

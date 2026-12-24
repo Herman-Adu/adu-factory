@@ -11,7 +11,7 @@ import {
   checkAddenda, checkChainEdited, checkCiContract, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
-import { packageManagerOf } from "../../scripts/worktree/package-manager.mjs";
+import { npm, pnpm, yarn1, yarn2, yarn4 } from "./package-managers.ts";
 import { ensureGitignore, ensureLabels, setupTarget } from "../src/setup.ts";
 import { diagnose, realProbe } from "../src/doctor-run.ts";
 
@@ -24,12 +24,6 @@ function probe(files: Record<string, string>, gh: (p: string) => unknown = () =>
   return { repo: "o/r", read: (rel) => files[rel] ?? null, list, gh, ignored: () => ignored };
 }
 const lock = (extra: object = {}) => JSON.stringify({ schemaVersion: 1, template: "T/t", sha: "a".repeat(40), installedAt: "x", ...extra });
-
-const usedBy = (files: Record<string, string>) => packageManagerOf((rel) => files[rel] ?? null);
-const npm = usedBy({});
-const pnpm = usedBy({ "pnpm-lock.yaml": "" });
-const yarn1 = usedBy({ "yarn.lock": "# yarn lockfile v1\n" });
-const yarn4 = usedBy({ "yarn.lock": "__metadata:\n  version: 8\n" });
 
 describe("ci contract", () => {
   it("fails the ci.yml as it was at 197e870 and says why", () => {
@@ -63,6 +57,12 @@ describe("ci contract", () => {
   const passes = [
     ["npm", npm, "- run: npm ci", "- run: npm run verify"],
     ["npm on one line", npm, "- run: npm ci --prefer-offline && npm run verify"],
+    ["npm in every form it always took", npm, "- run: (npm ci)", "- run: npm run verify>out.log"],
+    ["npm in a flow mapping, and a longer script name", npm, "- {run: npm ci}", "- run: npm run verify:ci"],
+    ["pnpm behind flags with values", pnpm, "- run: pnpm -C . --reporter append-only install", "- run: pnpm -w run verify > out.log"],
+    ["yarn 1 behind a flag with a value", yarn1, "- run: yarn --frozen-lockfile --cache-folder .c", "- run: yarn verify"],
+    ["yarn 4 behind a variable and Corepack", yarn4, "- run: CI=1 corepack yarn", "- run: (corepack yarn verify)"],
+    ["yarn 2 told to be immutable", yarn2, "- run: yarn install --immutable", "- run: yarn verify"],
     ["pnpm", pnpm, "- run: pnpm install --frozen-lockfile", "- run: pnpm run verify"],
     ["pnpm, short forms", pnpm, "- run: pnpm i", '- run: "pnpm verify"'],
     ["pnpm ci in a block", pnpm, "- run: |", "    pnpm ci", "    pnpm --silent run verify"],
@@ -81,6 +81,11 @@ describe("ci contract", () => {
     ["an install that may change the lockfile", pnpm, /does not run/, "- run: pnpm install --no-frozen-lockfile", "- run: pnpm verify"],
     ["a Yarn 1 install that may", yarn1, /`yarn install --frozen-lockfile` then `yarn run verify`/, "- run: yarn install", "- run: yarn verify"],
     ["no install: a step's name and `cache: yarn` are not one", yarn4, /`yarn install --immutable` then `yarn run verify`/, "- name: Set up yarn", "  run: corepack enable", "- run: yarn verify"],
+    ["a Yarn 2 install that may: it is not the default there", yarn2, /does not run/, "- run: yarn install", "- run: yarn verify"],
+    ["a global install", pnpm, /does not run/, "- run: pnpm install -g turbo", "- run: pnpm verify"],
+    ["an install that only writes the lockfile", pnpm, /does not run/, "- run: pnpm install --lockfile-only", "- run: pnpm verify"],
+    ["steps only named so", pnpm, /does not run/, "- name: pnpm install", "  run: make", "- name: pnpm verify", "  run: make"],
+    ["an action told to install without the lockfile", pnpm, /does not run/, "- uses: pnpm/action-setup@v4", "  with:", "    run_install: |", "      - args: [--no-frozen-lockfile]", "- run: pnpm verify"],
     ["no verify", pnpm, /does not run/, "- run: pnpm install", "- run: pnpm run verify:fast"],
     ["pnpm's actions when they do not install", pnpm, /does not run/, "- uses: pnpm/setup@v3", "  with:", "    install: false", "- uses: pnpm/action-setup@v4", "  with:", "    run_install: false", "- run: pnpm verify"],
   ] as const;
@@ -98,12 +103,20 @@ describe("package manager", () => {
     assert.equal(check({}).level, "ok");
   });
   it("fails a check the builder would be denied, and names it", () => {
-    const f = check({ "pnpm-lock.yaml": "", "factory/checks.json": checks("pnpm test", "pnpm build && npm run typecheck") });
+    const f = check({ "pnpm-lock.yaml": "", "factory/checks.json": checks("pnpm test", "pnpm build && npm run typecheck", "CI=1 npm test", "corepack pnpm test") });
     assert.equal(f.level, "fail");
-    assert.match(f.message, /uses pnpm, so the builder cannot run: c1 \(pnpm build && npm run typecheck\)$/);
+    assert.match(f.message, /uses pnpm, so the builder cannot run: c1 \(pnpm build && npm run typecheck\), c2 \(CI=1 npm test\), c3 \(corepack pnpm test\)$/);
+  });
+  it("fails a checks.json it cannot read, which would stop every job", () => {
+    assert.match(check({ "factory/checks.json": "{" }).message, /not a valid list of checks/);
+  });
+  it("warns about another manager's lockfile in an npm repo", () => {
+    const f = check({ "package-lock.json": "{}", "yarn.lock": "" });
+    assert.equal(f.level, "warn");
+    assert.match(f.message, /also has yarn\.lock$/);
   });
   it("fails a repo that does not tell which it uses", () => {
-    const f = check({ "pnpm-lock.yaml": "", "package-lock.json": "{}" });
+    const f = check({ "pnpm-lock.yaml": "", "yarn.lock": "" });
     assert.equal(f.level, "fail");
     assert.match(f.fix ?? "", /packageManager/);
   });

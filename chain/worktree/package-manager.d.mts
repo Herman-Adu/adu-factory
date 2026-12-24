@@ -14,6 +14,12 @@ export interface PackageManager {
 }
 /** Reads files through `read`, null when absent. Throws an Error that says what to set when the repo does not tell. */
 export function packageManagerOf(read: (rel: string) => string | null): PackageManager;
+/** The lockfiles of other managers in a repo that was taken for npm by its lockfile alone. */
+export function strayLockfiles(read: (rel: string) => string | null): string[];
+/** Every command that belongs to one of them. */
+export const MANAGER_TOOLS: string[];
+/** A command's words from its tool on: no variables before it, no Corepack, and the tool's bare name. */
+export function ownWords(words: string[]): string[];
 /** The same for a directory. */
 export function readPackageManager(dir: string): PackageManager;
 /** The command that runs a package.json script, `args` reaching the script as they are. */

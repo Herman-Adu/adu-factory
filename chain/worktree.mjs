@@ -487,7 +487,7 @@ function rungsText(issue) {
   try {
     state.verifyCommand = runScript(readPackageManager(tree?.path ?? root), "verify").join(" ");
   } catch (e) {
-    console.error(`worktree: ${failure(e)}`);
+    state.verifyCommand = `the verify script, which cannot run yet: ${failure(e)}`;
   }
   if (tree) {
     try {

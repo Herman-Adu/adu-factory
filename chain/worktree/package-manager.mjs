@@ -18,12 +18,17 @@ const PNPM = {
 };
 const YARN = { name: "yarn", add: ["yarn", "add"], tools: ["yarn"] };
 const YARN_CLASSIC = { ...YARN, install: ["yarn", "install", "--frozen-lockfile"], setup: ["yarn", "install", "--frozen-lockfile", "--prefer-offline"], ciFreezes: false };
-// Yarn 2 and later: the flag has another name, and the cache is always used first.
+// Yarn 2 and later: the flag has another name, and the cache is always used first. It is the default in CI since 3.0.0.
 const YARN_BERRY = { ...YARN, install: ["yarn", "install", "--immutable"], setup: ["yarn", "install", "--immutable"], ciFreezes: true };
+const YARN_2 = { ...YARN_BERRY, ciFreezes: false };
+
+/** Every command that belongs to one of them. */
+export const MANAGER_TOOLS = [...NPM.tools, ...PNPM.tools, "pnpx", ...YARN.tools];
 
 /**
- * `packageManager` in package.json, else the lockfile, else npm. Throws an Error that says what to set when
- * the field names another manager or the lockfiles are of more than one.
+ * `packageManager` in package.json, else the lockfile, else npm. With npm's lockfile beside another's it is npm, as it was
+ * before this was read at all (`strayLockfiles` tells). Throws an Error that says what to set when the field names
+ * another manager, or there is both a pnpm and a yarn lockfile and none of npm's.
  * @param {(rel: string) => string | null} read text of a file in the repo's root, null when it is absent
  */
 export function packageManagerOf(read) {
@@ -31,7 +36,7 @@ export function packageManagerOf(read) {
   const name = declared === null ? fromLockfile(read) : SUPPORTED.exec(declared)[1];
   if (name === "npm") return NPM;
   if (name === "pnpm") return PNPM;
-  return isBerry(declared, read) ? YARN_BERRY : YARN_CLASSIC;
+  return yarnOf(declared, read);
 }
 
 /** The same for a directory. */
@@ -58,17 +63,31 @@ function declaredIn(text) {
   return value;
 }
 
+const lockfilesIn = (read) => Object.keys(LOCKFILES).filter((f) => read(f) !== null);
+
 function fromLockfile(read) {
-  const found = Object.keys(LOCKFILES).filter((f) => read(f) !== null);
+  const found = lockfilesIn(read);
   const names = [...new Set(found.map((f) => LOCKFILES[f]))];
-  if (names.length > 1) throw new Error(`cannot tell which package manager this repo uses: it has ${found.join(" and ")}. Set "packageManager" in package.json, or delete the lockfile that is not used`);
-  return names[0] ?? "npm";
+  if (names.length > 1 && !names.includes("npm")) throw new Error(`cannot tell which package manager this repo uses: it has ${found.join(" and ")}. Set "packageManager" in package.json, or delete the lockfile that is not used`);
+  return names.includes("npm") ? "npm" : (names[0] ?? "npm");
 }
 
-/** Yarn 2 and later, by the declared version, else by the lockfile: only theirs has a `__metadata` entry. */
-function isBerry(declared, read) {
+/** The lockfiles of other managers in a repo that was taken for npm by its lockfile alone. */
+export const strayLockfiles = (read) =>
+  declaredIn(read("package.json")) === null && packageManagerOf(read).name === "npm" ? lockfilesIn(read).filter((f) => LOCKFILES[f] !== "npm") : [];
+
+/** By the declared version, else by the lockfile: only Yarn 2 and later write a `__metadata` entry. */
+function yarnOf(declared, read) {
   const major = /^yarn@[\^~>=v]*(\d+)/.exec(declared ?? "")?.[1];
-  return major === undefined ? /^__metadata:/m.test(read("yarn.lock") ?? "") : Number(major) >= 2;
+  if (major === undefined) return /^__metadata:/m.test(read("yarn.lock") ?? "") ? YARN_BERRY : YARN_CLASSIC;
+  return Number(major) < 2 ? YARN_CLASSIC : Number(major) === 2 ? YARN_2 : YARN_BERRY;
+}
+
+/** A command's words from its tool on: without variables set before it, and with Corepack and a path, version or extension taken off. */
+export function ownWords(words) {
+  const own = words.slice(words.findIndex((w) => !/^\w+=/.test(w)));
+  if (own[0] === "corepack") own.shift();
+  return own.length === 0 ? own : [own[0].replace(/^.*[\\/]/, "").replace(/@.*$/, "").replace(/\.(cmd|exe)$/i, ""), ...own.slice(1)];
 }
 
 /** The command that runs a package.json script, `args` reaching the script as they are. */
@@ -80,6 +99,6 @@ export const runScript = (pm, script, args = []) => withArgs([pm.name, "run", sc
  */
 export function withArgs(command, args) {
   if (args.length === 0) return [...command];
-  const separator = /^(pnpm|yarn)(\.cmd)?$/.test(command[0]) || command.includes("--") ? [] : ["--"];
+  const separator = ["pnpm", "yarn"].includes(ownWords(command)[0]) || command.includes("--") ? [] : ["--"];
   return [...command, ...separator, ...args];
 }

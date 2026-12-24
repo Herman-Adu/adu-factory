@@ -2,9 +2,10 @@
 // returns a finding (ok, warn or fail, with the one-line fix). Nothing here writes, and nothing here
 // calls the network: `gh` and the filesystem reach a check only through `Probe`, so a test hands it
 // a fake. `bin/doctor.ts` builds the real probe.
-import { packageManagerOf, runScript, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
+import { MANAGER_TOOLS, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { hashText } from "./agents.ts";
+import { installsAndVerifies } from "./ci-commands.ts";
 import { ChecksSchema, FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
 import { toRequiredContexts } from "./github.ts";
 
@@ -102,9 +103,6 @@ export function checkAddenda(probe: Probe, lock: Lock | null = readLock(probe)):
   return ok(name, count === 0 ? `no project addenda in ${ADDENDA_DIR}` : `${count} project addend${count === 1 ? "um matches" : "a match"} the lock`);
 }
 
-/** The commands that belong to one package manager or another. */
-const MANAGER_TOOLS = ["npm", "npx", "pnpm", "pnpx", "yarn"];
-
 /** Which package manager the repo uses, and that its checks run no other: the builder has to run them, and is allowed only that one. */
 export function checkPackageManager(probe: Probe): { finding: Finding; pm: PackageManager | null } {
   const name = "package-manager";
@@ -114,57 +112,28 @@ export function checkPackageManager(probe: Probe): { finding: Finding; pm: Packa
   } catch (e) {
     return { finding: fail(name, reason(e), 'name it in package.json, for example "packageManager": "pnpm@10.0.0"'), pm: null };
   }
-  const checks = ChecksSchema.safeParse(parseJson(probe.read("factory/checks.json")));
-  const foreign = (checks.success ? checks.data.checks : []).filter((c) =>
-    c.command.split(/[&|;]+/).some((part) => {
-      const tool = part.trim().split(/\s+/)[0] ?? "";
-      return MANAGER_TOOLS.includes(tool) && !pm.tools.includes(tool);
-    }));
-  const finding = foreign.length === 0
-    ? ok(name, `the repo uses ${pm.name}`)
-    : fail(name, `the repo uses ${pm.name}, so the builder cannot run: ${foreign.map((c) => `${c.name} (${c.command})`).join(", ")}`, `use ${pm.name} in factory/checks.json, for example \`${runScript(pm, "test").join(" ")}\``);
-  return { finding, pm };
+  return { finding: judgeChecks(probe, pm), pm };
 }
 
-/** What follows each call of `tool` in the workflow, as words. */
-const callsOf = (workflow: string, tool: string): string[][] =>
-  [...workflow.matchAll(new RegExp(`(?<![\\w./@-])${tool}[ \\t]+([^\\n;&|]*)`, "g"))].map((m) => (m[1] as string).replace(/["']/g, "").trim().split(/\s+/));
-
-/** The flags of each command that is `yarn` and flags only, which installs. Whole commands, so `cache: yarn` is not one. */
-const bareYarn = (workflow: string): string[][] =>
-  workflow.split("\n")
-    .flatMap((line) => line.replace(/^\s*(?:- +)?(?:run:)?/, "").replace(/["']/g, "").split(/[;&|]+/))
-    .map((command) => command.trim().split(/\s+/))
-    .filter(([tool, ...words]) => tool === "yarn" && words.every((w) => w.startsWith("-")))
-    .map(([, ...words]) => words);
-
-const positional = (words: string[]) => words.filter((w) => !w.startsWith("-"));
-
-/** An install that fails rather than change the lockfile. */
-function installsFrozen(workflow: string, pm: PackageManager): boolean {
-  const calls = callsOf(workflow, pm.name);
-  if (calls.some((words) => positional(words)[0] === "ci") && pm.name !== "yarn") return true;
-  if (pm.name === "npm") return false;
-  const frozen = (words: string[]) => !words.some((w) => /^--no-(frozen-lockfile|immutable)$/.test(w) || /^--(frozen-lockfile|immutable)=false$/.test(w))
-    && (pm.ciFreezes || words.includes("--frozen-lockfile"));
-  const installs = calls.filter((words) => ["install", "i"].includes(positional(words)[0] ?? ""));
-  if (pm.name === "yarn") installs.push(...bareYarn(workflow));
-  return installs.some(frozen) || (pm.name === "pnpm" && pnpmActionInstalls(workflow));
-}
-
-/** pnpm's own actions can run the install: `pnpm/setup` unless told not to, the older `pnpm/action-setup` when told to. */
-function pnpmActionInstalls(workflow: string): boolean {
-  return workflow.split(/^(?=[ \t]*- )/m).some((step) =>
-    (/uses:\s*["']?pnpm\/setup@/.test(step) && !/(?<![\w-])install:\s*["']?false\b/.test(step))
-    || (/uses:\s*["']?pnpm\/action-setup@/.test(step) && /run_install:[ \t]*(?!["']?(?:false|null|~))\S/.test(step)));
-}
-
-/** `run verify`, and for pnpm and yarn the short form without `run`. */
-const runsVerify = (workflow: string, pm: PackageManager): boolean =>
-  callsOf(workflow, pm.name).some((words) => {
-    const [first, second] = positional(words);
-    return (first === "run" && second === "verify") || (pm.name !== "npm" && first === "verify");
+function judgeChecks(probe: Probe, pm: PackageManager): Finding {
+  const name = "package-manager";
+  const text = probe.read("factory/checks.json");
+  const parsed = ChecksSchema.safeParse(parseJson(text));
+  if (text !== null && !parsed.success) return fail(name, "factory/checks.json is not a valid list of checks, so no job can run", "fix it; the template's factory/checks.json shows the shape");
+  // Corepack counts as foreign: the builder's allowed commands start with the package manager itself.
+  const denied = (command: string) => command.split(/[&|;()]+/).some((part) => {
+    const tool = part.trim().split(/\s+/).find((w) => !/^\w+=/.test(w)) ?? "";
+    return tool === "corepack" || (MANAGER_TOOLS.includes(tool) && !pm.tools.includes(tool));
   });
+  const foreign = (parsed.success ? parsed.data.checks : []).filter((c) => denied(c.command));
+  if (foreign.length > 0) {
+    return fail(name, `the repo uses ${pm.name}, so the builder cannot run: ${foreign.map((c) => `${c.name} (${c.command})`).join(", ")}`, `use ${pm.name} in factory/checks.json, for example \`${runScript(pm, "test").join(" ")}\``);
+  }
+  const stray = strayLockfiles(probe.read);
+  return stray.length === 0
+    ? ok(name, `the repo uses ${pm.name}`)
+    : warn(name, `the repo is taken for an npm one, but also has ${stray.join(" and ")}`, 'delete the lockfile that is not used, or set "packageManager" in package.json');
+}
 
 /**
  * The CI workflow is the repo's own file, so it is judged from its text, not by byte equality: the
@@ -186,7 +155,7 @@ export function checkCiContract(workflow: string | null, pm: PackageManager | nu
   const concurrency = /^concurrency:[ \t]*\n((?: +.*\n?)*)/m.exec(workflow)?.[1] ?? "";
   const group = /^ +group:[ \t]*(.+)$/m.exec(concurrency)?.[1] ?? "";
   if (!/pull_request\.draft/.test(group)) problems.push("the concurrency group has no draft state, so a skipped draft run cancels the real `ready_for_review` run (#137)");
-  if (pm !== null && !(installsFrozen(workflow, pm) && runsVerify(workflow, pm))) problems.push(`does not run \`${pm.install.join(" ")}\` then \`${runScript(pm, "verify").join(" ")}\``);
+  if (pm !== null && !installsAndVerifies(workflow, pm)) problems.push(`does not run \`${pm.install.join(" ")}\` then \`${runScript(pm, "verify").join(" ")}\``);
   return problems.length === 0
     ? ok(name, "ci.yml meets the chain's contract")
     : fail(name, problems.join("; "), `${pm?.name === "npm" ? "copy the template's .github/workflows/ci.yml, or " : ""}apply the fix named above to yours`);
