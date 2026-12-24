@@ -26,7 +26,7 @@ const OWNED_DIRS = ["scripts", ".claude/skills", "docs/agents"];
 function expected() {
   const out = new Map();
   for (const f of chainFiles(root)) {
-    if (f.kind === "starter" && !GENERATED_STARTERS.test(f.to)) continue;
+    if (f.kind !== "owned" && !GENERATED_STARTERS.test(f.to)) continue;
     const bytes = fs.readFileSync(path.join(root, f.from));
     out.set(f.to, f.kind === "starter" ? render(bytes, TEMPLATE_REPO) : normalise(bytes).toString("utf8"));
   }

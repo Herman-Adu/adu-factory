@@ -1,15 +1,20 @@
 // Install the work chain into a target repo: the engine, the station skills,
-// Matt's pinned vendored set and the docs/agents starters.
+// Matt's pinned vendored set, the docs/agents starters and the chain's config.
 //
 // What ships, and where it lands, is factory/src/chain-manifest.mjs, the same list that
 // generates the template's own copy. Owned files are replaced and hashed in the
-// lock; starters, and any config the project already has, are never overwritten.
+// lock. A starter is the project's to edit, so it follows the rule dpkg has for a
+// conffile: the lock holds the hash of the template text it was last in line with, a file
+// that still matches it is upgraded, an edited one is kept, and named while it may be
+// behind the template, and a deleted one stays deleted. A config the project already has is never touched.
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { chainFiles, render, settingsText, withStopHook } from "./chain-manifest.mjs";
+import { chainFiles, render, settingsText, shippedBefore, starterRepo, withStopHook } from "./chain-manifest.mjs";
 import { assertRegularPath, lstatOrNull } from "./agents.ts";
+import type { FactoryLock, StarterLock } from "./schemas.ts";
 
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 
@@ -30,18 +35,95 @@ function symlinkIn(root: string, rel: string): string | null {
 export interface ChainInstall {
   /** Owned files written, path to sha256 (goes in the lock). */
   files: Record<string, string>;
-  starters: { written: string[]; kept: string[] };
+  /** What the next install needs to judge each starter by (goes in the lock). */
+  starterLock: Record<string, StarterLock>;
+  /** The name `{{repo}}` was filled with, or null for the placeholder (goes in the lock). */
+  repo: string | null;
+  starters: {
+    written: string[];
+    /** Untouched since an earlier install, so replaced by the template's text. */
+    updated: string[];
+    /** Already the template's text. */
+    current: string[];
+    /** The project's own, and the template has nothing new for it, or the project edited it since that was named. */
+    kept: string[];
+    /** Installed before and deleted by the project, so not brought back. */
+    deleted: string[];
+    /** The project's own, and possibly behind the template: a person has to compare them. */
+    stale: StaleStarter[];
+  };
+  /** worktree.config.json: the project's settings, so only ever written where absent. */
+  config: "written" | "kept";
   /** Files an earlier install shipped that this template no longer does. */
   removed: string[];
   warnings: string[];
   settings: "written" | "merged" | "unchanged";
 }
 
+export interface StaleStarter {
+  to: string;
+  /** Its source in the template. */
+  from: string;
+  /** The template commit it was last known to be in line with, or null when no install has that on record. */
+  since: string | null;
+}
+
+/** What the last install's lock says of the chain; empty with no lock. */
+export type PreviousInstall = Partial<Pick<FactoryLock, "sha" | "chain" | "starters" | "repo">>;
+
 /**
- * @param previous the lock's `chain` section from the last install, if any
- * @param repo `owner/name` of the target, for `{{repo}}` in starters; null leaves a placeholder
+ * What to do with one starter, and what the lock keeps of it: the whole rule, no file access.
+ * The recorded text only moves on when the file is the template's text. While it is behind,
+ * edited, deleted or restored, it is judged by the same starting point.
+ * @param have the project's text, null if absent
+ * @param text the template's text now
+ * @param last what the last install's lock holds, if anything
+ * @param lastSha the template commit of that install, or null
+ * @param everShipped is `have` a text the template once shipped? Asked only when no starting text is on record
  */
-export function installChain(template: string, target: string, previous: Record<string, string> | undefined, repo: string | null): ChainInstall {
+function starterOutcome({ have, text, last, lastSha, everShipped }: {
+  have: string | null;
+  text: string;
+  last: StarterLock | undefined;
+  lastSha: string | null;
+  everShipped: (have: string) => boolean;
+}): { kind: "written" | "updated" | "current" | "kept" | "deleted" | "stale"; entry: StarterLock } {
+  const now = sha256(text);
+  const inLine: StarterLock = { text: now };
+  // The commit of the starting text is the lock's own while in line, so it is only spelled out from here on.
+  const start: StarterLock = last ? { ...last, since: last.since === undefined ? lastSha : last.since } : { text: null, since: null };
+  if (have === null) return last ? { kind: "deleted", entry: start } : { kind: "written", entry: inLine };
+  if (have === text) return { kind: "current", entry: inLine };
+  const file = sha256(have);
+  if (start.text === null ? everShipped(have) : file === start.text) return { kind: "updated", entry: inLine };
+  // From here on it is the project's own text. Nothing to say if the template has not moved, or if it
+  // was already named for this template text and the project has edited it since.
+  const { named } = start;
+  if (named ? named.template === now && named.file !== file : start.text === now) return { kind: "kept", entry: start };
+  return { kind: "stale", entry: { ...start, named: { file, template: now } } };
+}
+
+/**
+ * Every text the template's history holds for `from`, unrendered. For a lock from before starters
+ * were hashed. Empty where history cannot be read (a shallow clone has only part of it): the file
+ * is then named as stale instead of upgraded.
+ */
+export function templateHistory(template: string, from: string): string[] {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: template, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    return git("log", "--format=%H", "--diff-filter=AM", "--", from).split("\n").filter(Boolean).map((sha) => git("show", `${sha}:${from}`));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * @param lock what the last install's lock recorded, if there is one
+ * @param repo `owner/name` of the target, for `{{repo}}` in starters; null uses the last install's name, else a placeholder
+ * @param history the texts the template has shipped for a starter; asked only when the lock has no hash for it
+ */
+export function installChain(template: string, target: string, lock: PreviousInstall | undefined, repo: string | null, history: (from: string) => string[] = () => []): ChainInstall {
+  const previous = lock ?? {};
   const list = chainFiles(template);
   // Everything is checked before anything is written: a symlink must stop the install, not half-apply it.
   for (const f of list) assertRegularPath(template, f.from, { required: true });
@@ -52,7 +134,7 @@ export function installChain(template: string, target: string, previous: Record<
     if (link) throw new Error(`${link} is a symlink; the install writes real files inside the target only. Replace it with a real directory and re-run`);
   }
 
-  const result: ChainInstall = { files: {}, starters: { written: [], kept: [] }, removed: [], warnings: [], settings: "unchanged" };
+  const result: ChainInstall = { files: {}, starterLock: {}, repo: starterRepo(repo, previous.repo), starters: { written: [], updated: [], current: [], kept: [], deleted: [], stale: [] }, config: "kept", removed: [], warnings: [], settings: "unchanged" };
   const write = (rel: string, text: string) => {
     const to = path.join(target, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -65,18 +147,33 @@ export function installChain(template: string, target: string, previous: Record<
       const text = render(bytes);
       write(f.to, text);
       result.files[f.to] = sha256(text);
-    } else if (fs.existsSync(path.join(target, f.to))) {
-      result.starters.kept.push(f.to);
-    } else {
-      write(f.to, render(bytes, repo ?? "<owner>/<repo>"));
-      result.starters.written.push(f.to);
+      continue;
     }
+    const text = render(bytes, result.repo);
+    const at = path.join(target, f.to);
+    const have = fs.existsSync(at) ? render(fs.readFileSync(at)) : null;
+    if (f.kind === "config") {
+      if (have !== null) continue;
+      write(f.to, text);
+      result.config = "written";
+      continue;
+    }
+    const { kind, entry } = starterOutcome({
+      have, text, last: previous.starters?.[f.to], lastSha: previous.sha ?? null,
+      // Filled with this repo's name, or with the placeholder if there was no origin yet.
+      everShipped: (mine) => history(f.from).some((old) => [result.repo, null].some((name) => render(Buffer.from(old), name) === mine)),
+    });
+    result.starterLock[f.to] = entry;
+    if (kind === "written" || kind === "updated") write(f.to, text);
+    if (kind === "stale") result.starters.stale.push({ to: f.to, from: f.from, since: entry.since ?? null });
+    else result.starters[kind].push(f.to);
   }
 
-  // A skill the template dropped must not linger. Only a file still exactly as it was
+  // A skill or doc the template dropped must not linger. Only a file still exactly as it was
   // installed is removed; one the project edited is reported and left.
-  for (const [rel, hash] of Object.entries(previous ?? {})) {
-    if (rel in result.files) continue;
+  const shipped = new Set(list.map((f) => f.to));
+  for (const [rel, hash] of Object.entries(shippedBefore(previous))) {
+    if (shipped.has(rel)) continue;
     // The lock is data in the target: a path that leaves the target is never touched.
     const at = path.resolve(target, rel);
     if (path.isAbsolute(rel) || path.relative(path.resolve(target), at).split(path.sep).includes("..")) {
@@ -122,10 +219,4 @@ export function installChain(template: string, target: string, previous: Record<
     result.settings = "merged";
   }
   return result;
-}
-
-/** `owner/name` from a git remote URL, or null. */
-export function repoOfRemote(url: string): string | null {
-  const m = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url.trim());
-  return m ? `${m[1]}/${m[2]}` : null;
 }

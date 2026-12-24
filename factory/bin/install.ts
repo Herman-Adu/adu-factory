@@ -4,7 +4,9 @@
 // the Stop hook in .claude/settings.json), each chain file hashed in the lock.
 // Never overwritten if present: factory/config.json, checks.json, worktree.json,
 // .github/workflows/conventions.yml (a project often has its own; the template's is
-// written only when there is none), worktree.config.json, CLAUDE.md, docs/agents/* (they are the project's own).
+// written only when there is none), worktree.config.json (they are the project's own).
+// Upgraded only while the project has not edited them: CLAUDE.md, AGENTS.md, docs/agents/*. An edited one is
+// kept, and named while it may be behind the template; a deleted one stays deleted (src/chain.ts).
 // Never written: factory/addenda, what the project adds to an agent's prompt; each file is hashed in the lock.
 // Writes factory.lock.json with the template's commit. The copy is all-or-nothing: if it
 // fails partway, every path it touched is restored and the old lock stays.
@@ -17,15 +19,15 @@ import path from "node:path";
 
 import { ADDENDA_DIR, addendaDrift, assertAddenda, hashAddenda, readAddenda } from "../src/addenda.ts";
 import { assertRegularPath, installAgents, loadAgents, lstatOrNull } from "../src/agents.ts";
-import { installChain, repoOfRemote } from "../src/chain.ts";
+import { installChain, templateHistory } from "../src/chain.ts";
 import { exitCodeOf, formatFindings, reason } from "../src/doctor.ts";
 import { diagnose, ghGet, realProbe } from "../src/doctor-run.ts";
 import { setupTarget } from "../src/setup.ts";
 import { installClaudeVerdict } from "../src/claude-version.ts";
-import { FactoryLockSchema } from "../src/schemas.ts";
+import { FactoryLockSchema, type FactoryLock } from "../src/schemas.ts";
 import { configVersionProblem, loadConfig } from "../src/store.ts";
 import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
-import { chainFiles } from "../src/chain-manifest.mjs";
+import { chainFiles, repoOfRemote, shippedBefore } from "../src/chain-manifest.mjs";
 
 const CONVENTIONS = ".github/workflows/conventions.yml";
 const LOCK = "factory.lock.json";
@@ -85,7 +87,7 @@ const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/wo
 // replaced); the starters and the agents directory are optional.
 for (const rel of refreshed) assertRegularPath(template, rel, { required: true });
 for (const rel of [...keepIfPresent, "factory/agents"]) assertRegularPath(template, rel);
-// A starter is only copied when absent, but a missing template one is still a broken template.
+// The conventions workflow is only copied when absent, but a missing template one is still a broken template.
 assertRegularPath(template, CONVENTIONS, { required: true });
 
 // A symlink at a path the install replaces would carry the delete-and-recreate (and any
@@ -110,22 +112,19 @@ try {
 
 // The previous lock says which files an earlier install shipped, so a skill the template
 // dropped is removed rather than left behind.
-let previousChain: Record<string, string> | undefined;
-let previousAddenda: Record<string, string> | undefined;
+let previous: FactoryLock | undefined;
 try {
-  const previous = FactoryLockSchema.parse(JSON.parse(fs.readFileSync(path.join(target, LOCK), "utf8")));
-  previousChain = previous.chain;
-  previousAddenda = previous.addenda;
+  previous = FactoryLockSchema.parse(JSON.parse(fs.readFileSync(path.join(target, LOCK), "utf8")));
 } catch (e) {
   // No lock, or one from before the chain existed, is normal. A lock that is there but
   // unreadable means orphaned files cannot be found, so say so instead of hiding it.
-  if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn("install: warning: factory.lock.json could not be read, so files an earlier install shipped will not be cleaned up");
+  if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn("install: warning: factory.lock.json could not be read, so files an earlier install shipped will not be cleaned up, and edited starters are told apart by the template's history alone, and a starter the project deleted is written again");
 }
 let remote: string | null = null;
 try {
   remote = repoOfRemote(git(target, "remote", "get-url", "origin"));
 } catch {
-  // No origin: starters keep an <owner>/<repo> placeholder.
+  // No origin: starters keep the name the last install used, or get an <owner>/<repo> placeholder.
 }
 
 // Everything the copy below may create, replace or delete. A path the lock names that
@@ -134,7 +133,7 @@ const inside = (rel: string) => !path.isAbsolute(rel) && !path.relative(target, 
 const touched = [
   ...refreshed, ...keepIfPresent, "factory/agents", SETTINGS, LOCK,
   ...chainFiles(template).map((f) => f.to),
-  ...Object.keys(previousChain ?? {}).filter(inside),
+  ...Object.keys(shippedBefore(previous ?? {})).filter(inside),
 ];
 
 try {
@@ -165,20 +164,31 @@ try {
     // The project's own addenda are only hashed. Pinning one that changed is said out loud, so an edit
     // nobody meant is not accepted in silence.
     const addenda = hashAddenda(target);
-    for (const d of addendaDrift(readAddenda(target), previousAddenda)) console.log(`install: re-pinned ${ADDENDA_DIR}: ${d}`);
+    for (const d of addendaDrift(readAddenda(target), previous?.addenda)) console.log(`install: re-pinned ${ADDENDA_DIR}: ${d}`);
     console.log(Object.keys(addenda).length > 0
       ? `install: kept ${ADDENDA_DIR} (the project's own, ${Object.keys(addenda).length} file(s), hashed in the lock)`
       : `install: no ${ADDENDA_DIR}: to name changes this project never wants merged without a person, see factory/agents/README.md, "Project addenda"`);
 
-    const chain = installChain(template, target, previousChain, remote);
+    const chain = installChain(template, target, previous, remote, (from) => templateHistory(template, from));
     console.log(`install: wrote the work chain (${Object.keys(chain.files).length} file(s), hashed in the lock)`);
     for (const rel of chain.starters.written) console.log(`install: wrote ${rel} (starter, edit it for this project)`);
-    for (const rel of chain.starters.kept) console.log(`install: kept ${rel} (the project's own)`);
+    for (const rel of chain.starters.updated) console.log(`install: updated ${rel} (a starter as the template once shipped it, so with no edits of this project)`);
+    for (const rel of chain.starters.current) console.log(`install: ${rel} is already the template's text`);
+    for (const rel of chain.starters.kept) console.log(`install: kept ${rel} (the project's own${chain.starterLock[rel]?.named ? ", edited since it was named as possibly stale" : ""})`);
+    for (const rel of chain.starters.deleted) console.log(`install: left ${rel} deleted, as the project has it (the template still ships it)`);
+    for (const s of chain.starters.stale) {
+      const why = s.since === null ? "it differs from the template's text and no install has on record what it started from" : "the template's text has changed since the version it was last known to be in line with (an empty diff means only this repo's name changed, or the template took a change back: check the file does not still hold it)";
+      const compare = s.since === null
+        ? `git diff --no-index "${path.join(target, s.to)}" "${path.join(template, s.from)}"`
+        : `git -C "${template}" diff ${s.since} ${sha} -- ${s.from}`;
+      console.warn(`install: warning: ${s.to} may be stale: kept as the project's own, but ${why}. Bring over what applies: ${compare}`);
+    }
+    console.log(chain.config === "written" ? "install: wrote worktree.config.json (settings, edit them for this project)" : "install: kept worktree.config.json (the project's own)");
     for (const rel of chain.removed) console.log(`install: removed ${rel} (no longer shipped)`);
     for (const w of chain.warnings) console.warn(`install: warning: ${w}`);
     if (chain.settings !== "unchanged") console.log(`install: ${chain.settings} the Stop hook in .claude/settings.json`);
 
-    const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, addenda, chain: chain.files };
+    const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, addenda, chain: chain.files, starters: chain.starterLock, repo: chain.repo };
     fs.writeFileSync(path.join(target, LOCK), `${JSON.stringify(lock, null, 2)}\n`);
     console.log(`install: pinned ${sha.slice(0, 12)} in factory.lock.json`);
   });
@@ -199,7 +209,7 @@ try {
 
 console.log("install: next, add `zod` to the target's dependencies and run its Node on the .nvmrc major.");
 console.log('install: the chain also needs these package.json scripts: "verify": "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull"; list the verify steps in worktree.config.json.');
-console.log("install: then, or the chain will not work: (1) the CI job `verify` skips drafts, runs on `ready_for_review` and runs `npm ci` then `npm run verify`; (2) the branch ruleset has Copilot review of draft pull requests turned on; (3) CLAUDE.md and docs/agents/rungs.md (kept if present) describe the chain as the template does. Details: the template's README, \"Steps in each installed repo\".");
+console.log("install: then, or the chain will not work: (1) the CI job `verify` skips drafts, runs on `ready_for_review` and runs `npm ci` then `npm run verify`; (2) the branch ruleset has Copilot review of draft pull requests turned on; (3) each file named above as possibly stale is brought into line with the template. Details: the template's README, \"Steps in each installed repo\".");
 
 // The doctor ends the install: a broken install says so, and the files stay (the copy is already atomic).
 console.log("\ninstall: doctor");

@@ -1,7 +1,7 @@
 # Domain Docs
 
 How the engineering skills consume this repo's documentation when exploring.
-Edit this file to match the repo: it is a starter, and install never overwrites it.
+Edit this file to match the repo: it is a starter, and install never overwrites your edits.
 
 ## Before exploring, read these
 

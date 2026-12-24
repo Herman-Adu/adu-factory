@@ -24,7 +24,7 @@ chain/
   sync.mjs                  generates this repo's own scripts/, .claude/ and docs/agents/ from chain/; --check fails on drift
   skills-vendor.mjs         check/pull for the vendored set
   vendor/skills/            Matt Pocock's skills at a pinned release (vendor.lock.json, licence)
-  docs-agents/ templates/   starters install writes only where absent (docs/agents/*, CLAUDE.md, worktree.config.json)
+  docs-agents/ templates/   starters (docs/agents/*, CLAUDE.md, AGENTS.md: upgraded until the project edits them) and worktree.config.json (settings: written only where absent)
 scripts/ .claude/ docs/agents/   GENERATED from chain/ by `npm run chain:sync`; never edited by hand
 worktree.config.json        this repo's chain config (schemaVersion 1)
 ```
@@ -60,7 +60,7 @@ The skills and the runner name their files as they sit in an installed repo (`sc
 
 ### Install
 
-`node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook (merged into `.claude/settings.json`), and every chain file hashed under `chain` in `factory.lock.json`, so a later install removes a file the template dropped (unless it was edited locally). `worktree.config.json`, `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` are starters, written only where absent. `factory/addenda/` is never written, only hashed: it holds what the project adds to an agent's prompt, such as the changes it never wants merged without a person (`factory/agents/README.md`, "Project addenda"). Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
+`node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook (merged into `.claude/settings.json`), and every chain file hashed under `chain` in `factory.lock.json`, so a later install removes a file the template dropped (unless it was edited locally). `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` are starters: the lock keeps the hash of the template text each was last in line with (`starters`), so a re-install upgrades one with no edits, leaves a deleted one deleted, removes an unedited one the template retired, and keeps an edited one. When the template's text for an edited one has changed since, or no install has its starting text on record, it warns that the file may be stale and prints a `git diff` command. The warning repeats on every install until the project edits the file, and returns, with the same starting point, if the template's text changes again before the file matches it. For a lock from before those hashes, the template's git history (a full clone) tells an old template text from an edit; a starter the project had deleted cannot be recognised there, so it is written once more. That history is not in the lock, so `node scripts/worktree.mjs reinstall` cannot verify a starter upgraded that way, and the PR gets a normal review. `worktree.config.json` is written only where absent. `factory/addenda/` is never written, only hashed: it holds what the project adds to an agent's prompt, such as the changes it never wants merged without a person (`factory/agents/README.md`, "Project addenda"). Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
 
 #### Steps in each installed repo
 
@@ -87,7 +87,7 @@ The installer cannot do these, and the chain does not work without them. Land th
 
    Every step in `verify.steps` now runs on a GitHub Linux runner, including any that only ran on a developer's machine before (a boot check, say). Try the list there before relying on it.
 2. **Branch ruleset (repo owner, on GitHub).** Turn on Copilot review of draft pull requests (`review_draft_pull_requests: true`). Without it a draft gets no review, and `finish-work` refuses an unreviewed head.
-3. **Repo-owned docs.** `CLAUDE.md` and `docs/agents/rungs.md` are starters, so a re-install keeps the old ones. Bring their work chain text into line with `chain/templates/CLAUDE.md` and `chain/docs-agents/rungs.md`.
+3. **Repo-owned docs.** A re-install upgrades `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` only where the project has not edited them. For each one it warns "may be stale", run the `git diff` it prints and bring over what applies. Do it in the same PR.
 
 The executor's own `factory/worktree.json` (Zod, `WorktreeConfigSchema`) uses the same names and types for `base`, `copy`, `postSetup` and `devServer` (it requires `health` and `expect` where the chain config defaults them to `/` and `200`), and has no `schemaVersion` or `verify` yet. They are still two files: merging them means changing the executor and the installer, which is future work.
 

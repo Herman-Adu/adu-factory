@@ -13,8 +13,8 @@
 //   chain/verify.mjs, rungs-stop-hook.mjs, skills-vendor.mjs -> scripts/
 //   chain/skills/<station>/          -> .claude/skills/<station>/
 //   chain/vendor/skills/**           -> .claude/skills/**   (Matt's set, vendor.lock.json, licence)
-//   chain/docs-agents/*              -> docs/agents/*       (starter: never overwritten)
-//   chain/templates/*                -> CLAUDE.md, AGENTS.md, worktree.config.json (starter)
+//   chain/docs-agents/*              -> docs/agents/*       (starter)
+//   chain/templates/*                -> CLAUDE.md, AGENTS.md (starter), worktree.config.json (config)
 import fs from "node:fs";
 import path from "node:path";
 
@@ -40,10 +40,11 @@ function walk(root, rel) {
 
 /**
  * Every file the chain owns. `owned` files are replaced on install and generated
- * by sync; `starter` files are written only where absent. `{{repo}}` in a
+ * by sync; `starter` files are the project's to edit, so install upgrades one only
+ * while it is untouched; `config` files are written only where absent. `{{repo}}` in a
  * starter's text is replaced by the repo's `owner/name`.
  * @param {string} root the template checkout
- * @returns {{ from: string, to: string, kind: "owned" | "starter" }[]}
+ * @returns {{ from: string, to: string, kind: "owned" | "starter" | "config" }[]}
  */
 export function chainFiles(root) {
   const files = [];
@@ -57,7 +58,7 @@ export function chainFiles(root) {
   for (const f of walk(root, "chain/docs-agents")) starter(f, f.replace(/^chain\/docs-agents\//, "docs/agents/"));
   starter("chain/templates/CLAUDE.md", "CLAUDE.md");
   starter("chain/templates/AGENTS.md", "AGENTS.md");
-  starter("chain/templates/worktree.config.json", "worktree.config.json");
+  files.push({ from: "chain/templates/worktree.config.json", to: "worktree.config.json", kind: "config" });
   return files;
 }
 
@@ -83,8 +84,29 @@ export const settingsText = (settings) => `${JSON.stringify(settings, null, 2)}\
 /** Bytes as a text file compares across platforms: CRLF read as LF. */
 export const normalise = (buf) => Buffer.from(buf.toString("utf8").replace(/\r\n/g, "\n"));
 
-/** The text a file gets at its destination. */
+/** What `{{repo}}` becomes in a target with no GitHub origin. */
+const REPO_PLACEHOLDER = "<owner>/<repo>";
+
+/** `owner/name` from a git remote URL, or null. */
+export function repoOfRemote(url) {
+  const m = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url.trim());
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/**
+ * Every chain file a lock says was installed, path to the sha256 it has while unedited. A starter with
+ * no text on record gets "", which matches no file, so it counts as edited.
+ */
+export const shippedBefore = (lock) => ({
+  ...lock.chain,
+  ...Object.fromEntries(Object.entries(lock.starters ?? {}).map(([rel, s]) => [rel, s.text ?? ""])),
+});
+
+/** The name starters are filled with: the origin's, else the one the last install used, else null. */
+export const starterRepo = (origin, last) => origin ?? last ?? null;
+
+/** The text a file gets at its destination. No `repo` leaves `{{repo}}` alone; null fills in the placeholder. */
 export function render(buf, repo) {
   const text = normalise(buf).toString("utf8");
-  return repo === undefined ? text : text.replaceAll("{{repo}}", repo);
+  return repo === undefined ? text : text.replaceAll("{{repo}}", repo ?? REPO_PLACEHOLDER);
 }

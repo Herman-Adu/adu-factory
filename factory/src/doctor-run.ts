@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { lstatOrNull } from "./agents.ts";
-import { repoOfRemote } from "./chain.ts";
+import { repoOfRemote } from "./chain-manifest.mjs";
 import { runDoctor, type Finding, type Probe } from "./doctor.ts";
 import { loadConfig } from "./store.ts";
 

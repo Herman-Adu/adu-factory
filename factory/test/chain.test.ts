@@ -7,8 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { chainFiles } from "../src/chain-manifest.mjs";
-import { installChain, repoOfRemote } from "../src/chain.ts";
+import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
+import { type PreviousInstall, installChain } from "../src/chain.ts";
 import { CHAIN_REQUIRED_CHECKS } from "../src/doctor.ts";
 import { BRANCH, TITLE, TYPES, branchFromIssue, checkConventions } from "../src/conventions.ts";
 
@@ -118,9 +118,165 @@ describe("installChain", () => {
     assert.equal(read(target, "CLAUDE.md"), "mine\n");
     assert.equal(read(target, "worktree.config.json"), "{\"mine\":true}\n");
     assert.equal(read(target, "docs/agents/domain.md"), "mine\n");
-    assert.deepEqual([...r.starters.kept].sort(), ["CLAUDE.md", "docs/agents/domain.md", "worktree.config.json"]);
+    assert.equal(r.config, "kept");
+    assert.deepEqual(r.starters.stale, [
+      { to: "docs/agents/domain.md", from: "chain/docs-agents/domain.md", since: null },
+      { to: "CLAUDE.md", from: "chain/templates/CLAUDE.md", since: null },
+    ]);
     assert.ok(r.starters.written.includes("AGENTS.md"));
     assert.ok(r.starters.written.includes("docs/agents/rungs.md"));
+  });
+
+  describe("a re-install over older starters", () => {
+    const RUNGS = "docs/agents/rungs.md";
+    const FROM = "chain/docs-agents/rungs.md";
+    let mini: string;
+    let lock: PreviousInstall | undefined;
+    let commit = 0;
+    const put = (root: string, rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+    };
+    beforeEach(() => {
+      mini = fs.mkdtempSync(path.join(os.tmpdir(), "chain-template-"));
+      lock = undefined;
+      commit = 0;
+      for (const f of ["worktree.mjs", "verify.mjs", "rungs-stop-hook.mjs", "skills-vendor.mjs"]) put(mini, `chain/${f}`, "x\n");
+      for (const f of ["CLAUDE.md", "AGENTS.md", "worktree.config.json"]) put(mini, `chain/templates/${f}`, `${f} 1\n`);
+    });
+    afterEach(() => fs.rmSync(mini, { recursive: true, force: true }));
+
+    const project = (text: string) => put(target, RUNGS, text);
+    const doc = () => (fs.existsSync(path.join(target, RUNGS)) ? read(target, RUNGS) : null);
+    const remove = () => fs.rmSync(path.join(target, RUNGS));
+    /** Install the template with this text for rungs.md, as commit "1", "2", ... and carry the lock over. */
+    const install = (text: string, repo: string | null = "o/r", history?: (from: string) => string[]) => {
+      put(mini, FROM, text);
+      const r = installChain(mini, target, lock, repo, history);
+      lock = { sha: String(++commit), chain: r.files, starters: r.starterLock, repo: r.repo };
+      const outcome = (["written", "updated", "current", "kept", "deleted"] as const).find((k) => r.starters[k].includes(RUNGS));
+      const stale = r.starters.stale.find((x) => x.to === RUNGS);
+      return stale ? `stale since ${stale.since}` : outcome;
+    };
+
+    it("upgrades one the project never touched, CRLF checkout or not", () => {
+      assert.equal(install("a\n"), "written");
+      assert.equal(install("a\n"), "current");
+      project("a\r\n");
+      assert.equal(install("b\n"), "updated");
+      assert.equal(doc(), "b\n");
+    });
+
+    it("upgrades CLAUDE.md and AGENTS.md the same way, but never worktree.config.json: it is settings, not a doc", () => {
+      install("a\n");
+      for (const f of ["CLAUDE.md", "AGENTS.md", "worktree.config.json"]) put(mini, `chain/templates/${f}`, `${f} 2\n`);
+      install("a\n");
+      assert.equal(read(target, "CLAUDE.md"), "CLAUDE.md 2\n");
+      assert.equal(read(target, "AGENTS.md"), "AGENTS.md 2\n");
+      assert.equal(read(target, "worktree.config.json"), "worktree.config.json 1\n");
+    });
+
+    it("keeps an edited one, and names it only once the template has moved", () => {
+      install("a\n");
+      project("a, ours\n");
+      assert.equal(install("a\n"), "kept");
+      assert.equal(install("b\n"), "stale since 1");
+      assert.equal(doc(), "a, ours\n");
+    });
+
+    it("names it on every install until the project edits it, and from the same start when the template moves again", () => {
+      install("a\n");
+      project("a, ours\n");
+      install("b\n");
+      assert.equal(install("b\n"), "stale since 1");
+      project("a, ours, unrelated\n");
+      assert.equal(install("b\n"), "kept");
+      assert.equal(install("b\n"), "kept");
+      assert.equal(install("c\n"), "stale since 1", "nothing shows that the edit was the merge");
+    });
+
+    it("starts afresh once the file is the template's text", () => {
+      install("a\n");
+      project("a, ours\n");
+      install("b\n");
+      project("b\n");
+      assert.equal(install("b\n"), "current");
+      assert.equal(install("c\n"), "updated");
+      project("c, ours\n");
+      assert.equal(install("d\n"), "stale since 4");
+    });
+
+    it("names one that may hold template text since taken back", () => {
+      install("a\n");
+      project("a, ours\n");
+      install("b\n");
+      project("b, ours\n");
+      assert.equal(install("b\n"), "kept");
+      assert.equal(install("a\n"), "stale since 1");
+    });
+
+    it("upgrades one put back to the text it started from", () => {
+      install("a\n");
+      project("a, ours\n");
+      install("b\n");
+      project("a\n");
+      assert.equal(install("b\n"), "updated");
+    });
+
+    it("leaves a deleted one deleted, and judges it as before if it is restored", () => {
+      install("a\n");
+      remove();
+      assert.equal(install("b\n"), "deleted");
+      assert.equal(install("b\n"), "deleted");
+      assert.equal(doc(), null);
+      project("a, ours\n");
+      assert.equal(install("b\n"), "stale since 1");
+      remove();
+      install("b\n");
+      project("a, ours\n");
+      assert.equal(install("b\n"), "stale since 1");
+      remove();
+      install("b\n");
+      project("a\n");
+      assert.equal(install("b\n"), "updated", "restored unedited");
+    });
+
+    it("keeps the repo name an earlier install used when this checkout has no GitHub origin", () => {
+      assert.equal(install("on {{repo}}\n", "acme/widgets"), "written");
+      assert.equal(install("on {{repo}}\n", null), "current");
+      assert.equal(install("on {{repo}}, more\n", null), "updated");
+      assert.equal(doc(), "on acme/widgets, more\n");
+    });
+
+    it("with nothing in the lock, upgrades any text the template once shipped, whichever name filled it", () => {
+      const history = () => ["newer {{repo}}\r\n", "oldest {{repo}}\n"];
+      for (const [text, want] of [["oldest o/r\n", "updated"], ["newer <owner>/<repo>\n", "updated"], ["oldest o/r, ours\n", "stale since null"]] as const) {
+        lock = undefined;
+        project(text);
+        assert.equal(install("now {{repo}}\n", "o/r", history), want, text);
+      }
+      assert.equal(doc(), "oldest o/r, ours\n");
+      assert.equal(install("now {{repo}}\n", "o/r", history), "stale since null", "and names the edited one again");
+    });
+
+    it("trusts the lock over history: a project that went back to an older text chose it", () => {
+      install("b\n");
+      project("a\n");
+      assert.equal(install("c\n", "o/r", () => ["a\n"]), "stale since 1");
+    });
+
+    it("removes one the template retired, unless it was edited", () => {
+      put(mini, "chain/docs-agents/gone.md", "x\n");
+      put(mini, "chain/docs-agents/edited.md", "x\n");
+      install("a\n");
+      put(target, "docs/agents/edited.md", "ours\n");
+      fs.rmSync(path.join(mini, "chain/docs-agents/gone.md"));
+      fs.rmSync(path.join(mini, "chain/docs-agents/edited.md"));
+      const r = installChain(mini, target, lock, "o/r");
+      assert.deepEqual(r.removed, ["docs/agents/gone.md"]);
+      assert.equal(read(target, "docs/agents/edited.md"), "ours\n");
+      assert.match(r.warnings.join("\n"), /docs\/agents\/edited\.md.*edited locally/);
+    });
   });
 
   it("fills {{repo}} in a starter from the target's remote, else leaves a placeholder", () => {
@@ -163,7 +319,7 @@ describe("installChain", () => {
     const outside = path.join(path.dirname(target), `outside-${path.basename(target)}`);
     fs.writeFileSync(outside, "keep\n");
     try {
-      const r = installChain(template, target, { [`../${path.basename(outside)}`]: sha256("keep\n") }, null);
+      const r = installChain(template, target, { chain: { [`../${path.basename(outside)}`]: sha256("keep\n") } }, null);
       assert.equal(fs.readFileSync(outside, "utf8"), "keep\n");
       assert.match(r.warnings.join("\n"), /outside the target/);
     } finally {
@@ -198,7 +354,7 @@ describe("installChain", () => {
       } catch {
         return ctx.skip("cannot create a symlink here");
       }
-      const r = installChain(template, target, { "scripts/retired/helper.mjs": sha256("keep\n") }, null);
+      const r = installChain(template, target, { chain: { "scripts/retired/helper.mjs": sha256("keep\n") } }, null);
       assert.equal(fs.readFileSync(path.join(outside, "helper.mjs"), "utf8"), "keep\n");
       assert.match(r.warnings.join("\n"), /symlink/);
     } finally {
@@ -210,7 +366,7 @@ describe("installChain", () => {
     fs.mkdirSync(path.join(target, "scripts"), { recursive: true });
     fs.writeFileSync(path.join(target, "scripts/gone.mjs"), "old\n");
     fs.writeFileSync(path.join(target, "scripts/edited.mjs"), "local edit\n");
-    const r = installChain(template, target, { "scripts/gone.mjs": sha256("old\n"), "scripts/edited.mjs": sha256("old\n") }, null);
+    const r = installChain(template, target, { chain: { "scripts/gone.mjs": sha256("old\n"), "scripts/edited.mjs": sha256("old\n") } }, null);
     assert.deepEqual(r.removed, ["scripts/gone.mjs"]);
     assert.ok(!fs.existsSync(path.join(target, "scripts/gone.mjs")));
     assert.ok(fs.existsSync(path.join(target, "scripts/edited.mjs")));

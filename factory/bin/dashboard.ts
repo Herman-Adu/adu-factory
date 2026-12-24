@@ -6,7 +6,7 @@
 // job file and never calls bin/job. Open the printed URL, then move a job from another terminal.
 import { execFileSync } from "node:child_process";
 
-import { repoOfRemote } from "../src/chain.ts";
+import { repoOfRemote } from "../src/chain-manifest.mjs";
 import { loadConfig, mainRoot } from "../src/store.ts";
 import { startDashboard } from "../dashboard/server.ts";
 
