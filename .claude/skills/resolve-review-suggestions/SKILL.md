@@ -126,7 +126,8 @@ URL and a one-line reason.
 ## Phase 5 — Implement
 
 Keep edits tightly scoped to the feedback. Then run the narrowest useful
-check:
+check (in a pnpm or yarn repo, read `pnpm run` or `yarn run` for `npm run`
+throughout this skill):
 
 ```bash
 npm run typecheck

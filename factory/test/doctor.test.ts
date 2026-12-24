@@ -8,9 +8,10 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  checkAddenda, checkChainEdited, checkCiContract, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkRequiredChecks,
+  checkAddenda, checkChainEdited, checkCiContract, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
+import { npm, pnpm, yarn1, yarn2, yarn4 } from "./package-managers.ts";
 import { ensureGitignore, ensureLabels, setupTarget } from "../src/setup.ts";
 import { diagnose, realProbe } from "../src/doctor-run.ts";
 
@@ -26,27 +27,112 @@ const lock = (extra: object = {}) => JSON.stringify({ schemaVersion: 1, template
 
 describe("ci contract", () => {
   it("fails the ci.yml as it was at 197e870 and says why", () => {
-    const f = checkCiContract(fixture("ci-197e870.yml"));
+    const f = checkCiContract(fixture("ci-197e870.yml"), npm);
     assert.equal(f.level, "fail");
     assert.match(f.message, /concurrency group has no draft state/);
     assert.doesNotMatch(f.message, /; /, "only the one problem is reported");
   });
-  it("passes the current ci.yml", () => assert.equal(checkCiContract(currentCi).level, "ok"));
+  it("passes the current ci.yml", () => assert.equal(checkCiContract(currentCi, npm).level, "ok"));
   it("is not satisfied by the words in comments", () => {
-    const f = checkCiContract("# ready_for_review, npm ci, npm run verify, pull_request.draft\non:\n  pull_request:\n    types: [opened]\njobs:\n  verify:\n    steps: []\n");
+    const f = checkCiContract("# ready_for_review, npm ci, npm run verify, pull_request.draft\non:\n  pull_request:\n    types: [opened]\njobs:\n  verify:\n    steps: []\n", npm);
     assert.equal(f.level, "fail");
     assert.match(f.message, /ready_for_review/);
+    assert.match(f.message, /does not run `npm ci` then `npm run verify`/);
   });
   it("does not borrow another job's `if` or a group from outside `concurrency`", () => {
     const wf = "on:\n  pull_request:\n    types: [ready_for_review]\njobs:\n  verify:\n    runs-on: x\n    steps:\n      - run: npm ci\n      - run: npm run verify\n  other:\n    if: github.event.pull_request.draft\n    runs-on: x\n";
-    const f = checkCiContract(wf);
+    const f = checkCiContract(wf, npm);
     assert.match(f.message, /does not skip drafts/);
   });
   it("fails a missing file, and a workflow with no verify job or no ready_for_review", () => {
-    assert.equal(checkCiContract(null).level, "fail");
-    const f = checkCiContract("on:\n  pull_request:\n    types: [opened]\njobs:\n  build:\n    steps: []\n");
+    assert.equal(checkCiContract(null, npm).level, "fail");
+    const f = checkCiContract("on:\n  pull_request:\n    types: [opened]\njobs:\n  build:\n    steps: []\n", npm);
     assert.match(f.message, /no job named `verify`/);
     assert.match(f.message, /ready_for_review/);
+  });
+
+  /** The current workflow with these lines where it installs and verifies. */
+  const ci = (...steps: string[]) =>
+    currentCi.replace(/^ +- run: npm ci$/m, "").replace("cache: npm", "cache: yarn").replace(/^ +- run: npm run verify$/m, steps.map((s) => `      ${s}`).join("\n"));
+  const passes = [
+    ["npm", npm, "- run: npm ci", "- run: npm run verify"],
+    ["npm on one line", npm, "- run: npm ci --prefer-offline && npm run verify"],
+    ["npm in every form it always took", npm, "- run: (npm ci)", "- run: npm run verify>out.log"],
+    ["npm in a flow mapping, and a longer script name", npm, "- {run: npm ci}", "- run: npm run verify:ci"],
+    ["pnpm behind flags with values", pnpm, "- run: pnpm -C . --reporter append-only install", "- run: pnpm -w run verify > out.log"],
+    ["pnpm behind a wrapper", pnpm, "- run: if [ -f x ]; then pnpm install; fi", "- run: xvfb-run -a pnpm run verify"],
+    ["pnpm in a flow mapping, behind a quoted variable", pnpm, "- { name: Install, run: pnpm install }", '- run: NODE_OPTIONS="--a --b" pnpm -r --workspace-concurrency 1 run verify'],
+    ["yarn 1 folded over lines", yarn1, "- run: >-", "    yarn install", "    --frozen-lockfile", "- run: yarn verify"],
+    ["pnpm in an action's inputs", pnpm, "- uses: cypress-io/github-action@v6", "  with:", "    install-command: pnpm install --frozen-lockfile", "- uses: devcontainers/ci@v0.3", "  with:", "    runCmd: pnpm verify"],
+    ["yarn 1 folded, with a key after it", yarn1, "- run: >-", "    yarn", "    --frozen-lockfile", "  env:", "    A: b", "- run: yarn verify"],
+    ["yarn 4 in a condition, and a folded retry", yarn4, "- run: if [ -z x ]; then yarn; fi", "- uses: nick-fields/retry@v3", "  with:", "    command: >-", "      yarn run", "      verify"],
+    ["pnpm/action-setup beside a step that may change the lockfile", pnpm, "- uses: pnpm/action-setup@v4", "  with:", "    run_install: true", "- run: pnpm -C docs install --no-frozen-lockfile", "- run: pnpm verify"],
+    ["pnpm behind --store-dir", pnpm, "- run: pnpm --store-dir .s install", "- run: pnpm verify"],
+    ["yarn 1 after a variable that ends in its name", yarn1, "- run: YARN_CACHE_FOLDER=/tmp/yarn yarn install --frozen-lockfile", "- run: yarn verify"],
+    ["pnpm after a path that ends in its name, and in a script input", pnpm, "- run: docker run -v ~/.cache/pnpm:/pnpm app pnpm install", "- uses: reactivecircus/android-emulator-runner@v2", "  with:", "    script: pnpm verify"],
+    ["yarn 1 behind a flag with a value", yarn1, "- run: yarn --frozen-lockfile --cache-folder .c", "- run: yarn verify"],
+    ["yarn 4 behind a variable and Corepack", yarn4, "- run: CI=1 corepack yarn", "- run: (corepack yarn verify)"],
+    ["yarn 2 told to be immutable", yarn2, "- run: yarn install --immutable", "- run: yarn verify"],
+    ["pnpm", pnpm, "- run: pnpm install --frozen-lockfile", "- run: pnpm run verify"],
+    ["pnpm, short forms", pnpm, "- run: pnpm i", '- run: "pnpm verify"'],
+    ["pnpm ci in a block", pnpm, "- run: |", "    pnpm ci", "    pnpm --silent run verify"],
+    ["pnpm/setup, which installs", pnpm, "- uses: pnpm/setup@fa36a5e", "  with:", "    cache: true", "- run: pnpm verify"],
+    ["pnpm/action-setup told to install", pnpm, "- uses: pnpm/action-setup@v4", "  with:", "    run_install: true", "- run: pnpm verify"],
+    ["yarn 1", yarn1, "- run: yarn install --frozen-lockfile", "- run: yarn run verify"],
+    ["yarn 1, bare", yarn1, "- run: yarn --frozen-lockfile && yarn verify"],
+    ["yarn 4", yarn4, "- run: yarn install --immutable", "- run: yarn run verify"],
+    ["yarn 4, bare", yarn4, "- run: |", "    corepack enable && yarn", "    yarn verify"],
+  ] as const;
+  for (const [name, pm, ...steps] of passes) it(`accepts ${name}`, () => assert.deepEqual(checkCiContract(ci(...steps), pm).message, "ci.yml meets the chain's contract"));
+
+  const refused = [
+    ["another manager's commands in a pnpm repo", pnpm, /`pnpm install --frozen-lockfile` then `pnpm run verify`/, "- run: npm ci", "- run: npm run verify"],
+    ["pnpm's commands in an npm repo", npm, /`npm ci` then `npm run verify`/, "- run: pnpm ci", "- run: pnpm run verify"],
+    ["an install that may change the lockfile", pnpm, /does not run/, "- run: pnpm install --no-frozen-lockfile", "- run: pnpm verify"],
+    ["a Yarn 1 install that may", yarn1, /`yarn install --frozen-lockfile` then `yarn run verify`/, "- run: yarn install", "- run: yarn verify"],
+    ["no install: a step's name and `cache: yarn` are not one", yarn4, /`yarn install --immutable` then `yarn run verify`/, "- name: Set up yarn", "  run: corepack enable", "- run: yarn verify"],
+    ["a Yarn 2 install that may: it is not the default there", yarn2, /does not run/, "- run: yarn install", "- run: yarn verify"],
+    ["yarn only enabled", yarn4, /does not run/, "- run: corepack enable yarn", "- run: npm install -g yarn", "- run: yarn verify"],
+    ["an install that is only printed", pnpm, /does not run/, "- run: git diff --exit-code pnpm-lock.yaml || echo 'run pnpm install'", "- run: pnpm verify"],
+    ["a verify that is only printed", pnpm, /does not run/, "- run: pnpm install", '- run: echo "::error::run pnpm verify"'],
+    ["yarn's version and its cache path", yarn4, /does not run/, "- run: yarn -v", "- with:", "    path: |", "      ~/.cache/yarn", "- run: yarn verify"],
+    ["a global install", pnpm, /does not run/, "- run: pnpm install -g turbo", "- run: pnpm verify"],
+    ["an install that only writes the lockfile", pnpm, /does not run/, "- run: pnpm install --lockfile-only", "- run: pnpm verify"],
+    ["steps only named so", pnpm, /does not run/, "- name: pnpm install", "  run: make", "- name: pnpm verify", "  run: make"],
+    ["an action told to install without the lockfile", pnpm, /does not run/, "- uses: pnpm/action-setup@v4", "  with:", "    run_install: |", "      - args: [--no-frozen-lockfile]", "- run: pnpm verify"],
+    ["no verify", pnpm, /does not run/, "- run: pnpm install", "- run: pnpm run verify:fast"],
+    ["pnpm's actions when they do not install", pnpm, /does not run/, "- uses: pnpm/setup@v3", "  with:", "    install: false", "- uses: pnpm/action-setup@v4", "  with:", "    run_install: false", "- run: pnpm verify"],
+  ] as const;
+  for (const [name, pm, why, ...steps] of refused) it(`refuses ${name}`, () => assert.match(checkCiContract(ci(...steps), pm).message, why));
+
+  it("does not judge the commands while the package manager is unknown", () => assert.equal(checkCiContract(ci("- run: make"), null).level, "ok"));
+});
+
+describe("package manager", () => {
+  const checks = (...commands: string[]) => JSON.stringify({ schemaVersion: 1, checks: commands.map((command, i) => ({ name: `c${i}`, command, timeoutSeconds: 1 })) });
+  const check = (files: Record<string, string>) => checkPackageManager(probe(files)).finding;
+  it("is ok when the checks use the repo's own, or none", () => {
+    assert.equal(check({ "factory/checks.json": checks("npm test", "npx tsc && node x.mjs") }).level, "ok");
+    assert.equal(check({ "pnpm-lock.yaml": "", "factory/checks.json": checks("pnpm run test", "make lint") }).level, "ok");
+    assert.equal(check({}).level, "ok");
+  });
+  it("fails a check the builder would be denied, and names it", () => {
+    const f = check({ "pnpm-lock.yaml": "", "factory/checks.json": checks("pnpm test", "pnpm build && npm run typecheck", "CI=1 npm.cmd test", "corepack pnpm test") });
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /uses pnpm, so the builder cannot run: c1 \(pnpm build && npm run typecheck\), c2 \(CI=1 npm\.cmd test\), c3 \(corepack pnpm test\)$/);
+  });
+  it("fails a checks.json it cannot read, which no job could be gated with", () => {
+    assert.match(check({ "factory/checks.json": "{" }).message, /not a valid list of checks/);
+  });
+  it("warns about another manager's lockfile in an npm repo", () => {
+    const f = check({ "package-lock.json": "{}", "yarn.lock": "" });
+    assert.equal(f.level, "warn");
+    assert.match(f.message, /also has yarn\.lock$/);
+  });
+  it("fails a repo that does not tell which it uses", () => {
+    const f = check({ "pnpm-lock.yaml": "", "yarn.lock": "" });
+    assert.equal(f.level, "fail");
+    assert.match(f.fix ?? "", /packageManager/);
   });
 });
 
@@ -79,15 +165,20 @@ describe("chain edited", () => {
 describe("package", () => {
   const scripts = { verify: "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull" };
   it("is ok with the scripts, zod and .nvmrc", () => {
-    const f = checkPackage(probe({ "package.json": JSON.stringify({ scripts, dependencies: { zod: "^4" } }), ".nvmrc": "26" }));
+    const f = checkPackage(probe({ "package.json": JSON.stringify({ scripts, dependencies: { zod: "^4" } }), ".nvmrc": "26" }), npm);
     assert.deepEqual(f.map((x) => x.level), ["ok", "ok", "ok"]);
   });
   it("fails each of: a missing script, no zod, no .nvmrc", () => {
-    const f = checkPackage(probe({ "package.json": JSON.stringify({ scripts: { verify: "node scripts/verify.mjs" } }) }));
+    const f = checkPackage(probe({ "package.json": JSON.stringify({ scripts: { verify: "node scripts/verify.mjs" } }) }), npm);
     assert.deepEqual(f.map((x) => x.level), ["fail", "fail", "fail"]);
     assert.match(f[0]!.message, /skills:check/);
+    assert.equal(f[1]!.fix, "npm install zod");
   });
-  it("fails without package.json", () => assert.equal(checkPackage(probe({}))[0]!.level, "fail"));
+  it("says how to add zod with the repo's package manager", () => {
+    const fix = (pm: typeof npm) => checkPackage(probe({ "package.json": "{}" }), pm)[1]!.fix;
+    assert.deepEqual([pnpm, yarn1, yarn4].map(fix), ["pnpm add zod", "yarn add zod", "yarn add zod"]);
+  });
+  it("fails without package.json", () => assert.equal(checkPackage(probe({}), npm)[0]!.level, "fail"));
 });
 
 describe("labels, ignore, ruleset, merge method", () => {
@@ -163,7 +254,7 @@ describe("runDoctor", () => {
       return { ahead_by: 0 };
     };
     const findings = runDoctor(probe({ "factory.lock.json": lock(), ".gitignore": "factory/jobs/\n", ".github/workflows/ci.yml": currentCi }, gh), config, ["verify"]);
-    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "ci-contract", "package-json", "gitignore", "labels", "merge-method", "required-checks"]);
+    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "package-manager", "ci-contract", "package-json", "gitignore", "labels", "merge-method", "required-checks"]);
     assert.equal(worst(findings), "fail");
     assert.ok(calls.every((c) => c.startsWith("repos/")));
   });

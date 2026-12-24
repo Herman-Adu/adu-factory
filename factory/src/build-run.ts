@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { readPackageManager, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { loadProjectAgents } from "./addenda.ts";
 import { BUILD_FILE, parseBuildMd, type BuildFacts } from "./build.ts";
 import { buildArgs, buildPrompt, feedbackFiles, type WorktreeInfo } from "./build-launch.ts";
@@ -69,12 +70,15 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
     const inputFile = path.join(jobDir, INPUT_FILE);
     if (!fs.existsSync(inputFile)) return { ok: false, reason: `${inputFile} is missing: the ticket the builder reads is written by the intake run` };
 
+    // From the main checkout, like the checks: a branch cannot widen what its builder may run.
+    let packageManager: PackageManager;
+    try { packageManager = readPackageManager(root); } catch (e) { return { ok: false, reason: e instanceof Error ? e.message : String(e) }; }
     let wt: WorktreeInfo;
     try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${e instanceof Error ? e.message : String(e)}` }; }
 
     const agentsFile = path.join(work, "agents.json");
     fs.writeFileSync(agentsFile, agentsJson(agent, config));
-    const args = buildArgs({ agent, agentsFile, jobDir, branch: wt.branch, base: wt.base });
+    const args = buildArgs({ agent, agentsFile, jobDir, branch: wt.branch, base: wt.base, packageManager });
     const restoreRecords = guardRecords(jobDir);
     let stdout: string | null = null;
     const launch = launchAgent({ readVersion: deps.readVersion, spawn: () => {

@@ -25,7 +25,7 @@ too large to summarise with confidence.
 ## 2. Local gate before pushing
 
 Commit any pending changes first (§3), then run `node scripts/worktree.mjs cleared` in the
-worktree. Exit `0` means `npm run verify` and the review are both on record for this
+worktree. (In a pnpm or yarn repo, read `pnpm run` or `yarn run` for `npm run` in this skill.) Exit `0` means `npm run verify` and the review are both on record for this
 exact head: go to §4. Otherwise run only what it prints as `missing`, as below, and
 run it again if more commits land before the push. Whatever the exit code, when it prints
 `review: recorded (verified template re-install)`, say so in the PR body ("Code review

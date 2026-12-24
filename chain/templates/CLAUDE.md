@@ -9,7 +9,8 @@ checkout, never from inside the worktree it removes. The PR stays a draft until
 `finish-work` marks it ready, which starts the `verify` check on GitHub. It is
 `node scripts/worktree.mjs finish <n>`, which also runs from a plain terminal.
 Mechanics are `scripts/worktree.mjs`, configured by `worktree.config.json`;
-`npm run verify` runs the steps that file lists.
+`npm run verify` runs the steps that file lists. Where these rules or the station
+skills say `npm run`, use this repo's own package manager (`pnpm run`, `yarn run`).
 
 **Every station ends with the rung block** (`docs/agents/rungs.md`): each
 station runs in its own terminal and the user never returns to a finished one.

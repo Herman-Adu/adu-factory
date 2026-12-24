@@ -2,9 +2,11 @@
 // returns a finding (ok, warn or fail, with the one-line fix). Nothing here writes, and nothing here
 // calls the network: `gh` and the filesystem reach a check only through `Probe`, so a test hands it
 // a fake. `bin/doctor.ts` builds the real probe.
+import { MANAGER_TOOLS, ownWords, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { hashText } from "./agents.ts";
-import { FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
+import { installsAndVerifies } from "./ci-commands.ts";
+import { ChecksSchema, FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
 import { toRequiredContexts } from "./github.ts";
 
 export type Level = "ok" | "warn" | "fail";
@@ -101,14 +103,47 @@ export function checkAddenda(probe: Probe, lock: Lock | null = readLock(probe)):
   return ok(name, count === 0 ? `no project addenda in ${ADDENDA_DIR}` : `${count} project addend${count === 1 ? "um matches" : "a match"} the lock`);
 }
 
+/** Which package manager the repo uses, and that its checks run no other: the builder has to run them, and is allowed only that one. */
+export function checkPackageManager(probe: Probe): { finding: Finding; pm: PackageManager | null } {
+  const name = "package-manager";
+  let pm: PackageManager;
+  try {
+    pm = packageManagerOf(probe.read);
+  } catch (e) {
+    return { finding: fail(name, reason(e), 'name it in package.json, for example "packageManager": "pnpm@10.0.0"'), pm: null };
+  }
+  return { finding: judgeChecks(probe, pm), pm };
+}
+
+function judgeChecks(probe: Probe, pm: PackageManager): Finding {
+  const name = "package-manager";
+  const text = probe.read("factory/checks.json");
+  const parsed = ChecksSchema.safeParse(parseJson(text));
+  if (text !== null && !parsed.success) return fail(name, "factory/checks.json is not a valid list of checks, so no job can be built or gated", "fix it; the template's factory/checks.json shows the shape");
+  // Corepack counts as foreign: the builder's allowed commands start with the package manager itself.
+  const denied = (command: string) => command.split(/[&|;()]+/).some((part) => {
+    const [tool = ""] = ownWords(part.trim().split(/\s+/));
+    return /^(\w+=\S*\s+)*corepack\s/.test(part.trim()) || (MANAGER_TOOLS.includes(tool) && !pm.tools.includes(tool));
+  });
+  const foreign = (parsed.success ? parsed.data.checks : []).filter((c) => denied(c.command));
+  if (foreign.length > 0) {
+    return fail(name, `the repo uses ${pm.name}, so the builder cannot run: ${foreign.map((c) => `${c.name} (${c.command})`).join(", ")}`, `use ${pm.name} in factory/checks.json, for example \`${runScript(pm, "test").join(" ")}\``);
+  }
+  const stray = strayLockfiles(probe.read);
+  return stray.length === 0
+    ? ok(name, `the repo uses ${pm.name}`)
+    : warn(name, `the repo is taken for an npm one, but also has ${stray.join(" and ")}`, 'delete the lockfile that is not used, or set "packageManager" in package.json');
+}
+
 /**
  * The CI workflow is the repo's own file, so it is judged from its text, not by byte equality: the
  * contract is what the chain depends on (see the README, "Steps in each installed repo").
+ * @param pm the repo's package manager; null when that is not known, and its commands are then not judged
  */
-export function checkCiContract(workflow: string | null): Finding {
+export function checkCiContract(workflow: string | null, pm: PackageManager | null): Finding {
   const name = "ci-contract";
   if (workflow === null) return fail(name, ".github/workflows/ci.yml is missing", "add a workflow with a `verify` job; see the template's .github/workflows/ci.yml");
-  // Comments are dropped first: the workflow's own comments name ready_for_review and npm, and must not satisfy the contract.
+  // Comments are dropped first: the workflow's own comments name ready_for_review and the commands, and must not satisfy the contract.
   workflow = workflow.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).map((l) => l.replace(/\s+#.*$/, "")).join("\n");
   const problems: string[] = [];
   if (!/^ {2}verify:/m.test(workflow)) problems.push("no job named `verify`");
@@ -120,10 +155,10 @@ export function checkCiContract(workflow: string | null): Finding {
   const concurrency = /^concurrency:[ \t]*\n((?: +.*\n?)*)/m.exec(workflow)?.[1] ?? "";
   const group = /^ +group:[ \t]*(.+)$/m.exec(concurrency)?.[1] ?? "";
   if (!/pull_request\.draft/.test(group)) problems.push("the concurrency group has no draft state, so a skipped draft run cancels the real `ready_for_review` run (#137)");
-  if (!/npm ci/.test(workflow) || !/npm run verify/.test(workflow)) problems.push("does not run `npm ci` then `npm run verify`");
+  if (pm !== null && !installsAndVerifies(workflow, pm)) problems.push(`does not run \`${pm.install.join(" ")}\` then \`${runScript(pm, "verify").join(" ")}\``);
   return problems.length === 0
     ? ok(name, "ci.yml meets the chain's contract")
-    : fail(name, problems.join("; "), "copy the template's .github/workflows/ci.yml, or apply the fix named above to yours");
+    : fail(name, problems.join("; "), `${pm?.name === "npm" ? "copy the template's .github/workflows/ci.yml, or " : ""}apply the fix named above to yours`);
 }
 
 /**
@@ -136,13 +171,13 @@ export const CHAIN_REQUIRED_CHECKS = ["verify", "conventions"];
 const SCRIPTS = { verify: "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull" };
 
 /** The `package.json` scripts the chain calls, `zod`, and the `.nvmrc` CI reads. */
-export function checkPackage(probe: Probe): Finding[] {
+export function checkPackage(probe: Probe, pm: PackageManager | null): Finding[] {
   const pkg = parseJson(probe.read("package.json")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> } | undefined;
   if (pkg === undefined) return [fail("package-json", "package.json is missing or unreadable", "add one with the scripts and `zod` the install printed")];
   const out: Finding[] = [];
   const missing = Object.entries(SCRIPTS).filter(([k, v]) => pkg.scripts?.[k] !== v).map(([k, v]) => `"${k}": "${v}"`);
   out.push(missing.length === 0 ? ok("package-scripts", "the chain's package.json scripts are present") : fail("package-scripts", `missing or different: ${missing.join(", ")}`, "add them to package.json `scripts`"));
-  out.push(pkg.dependencies?.["zod"] !== undefined || pkg.devDependencies?.["zod"] !== undefined ? ok("zod", "zod is a dependency") : fail("zod", "zod is not a dependency", "npm install zod"));
+  out.push(pkg.dependencies?.["zod"] !== undefined || pkg.devDependencies?.["zod"] !== undefined ? ok("zod", "zod is a dependency") : fail("zod", "zod is not a dependency", pm === null ? "add zod to package.json `dependencies`" : [...pm.add, "zod"].join(" ")));
   out.push(probe.read(".nvmrc") !== null ? ok("nvmrc", ".nvmrc is present") : fail("nvmrc", ".nvmrc is missing; CI's setup-node reads it", "add .nvmrc with Node's major (24 or later)"));
   return out;
 }
@@ -185,7 +220,8 @@ export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Find
 /** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash. */
 export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod">, required: string[] = CHAIN_REQUIRED_CHECKS): Finding[] {
   const lock = readLock(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), checkCiContract(probe.read(".github/workflows/ci.yml")), ...checkPackage(probe), checkIgnore(probe)];
+  const { finding: packageManager, pm } = checkPackageManager(probe);
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm), ...checkPackage(probe, pm), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding) => {
     if (probe.repo === null) return out.push(warn(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {

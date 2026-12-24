@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { fakeBin } from "../fake-bin.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { recordedGates } from "./record.mjs";
 
@@ -64,6 +65,43 @@ describe("chain/verify.mjs", () => {
     const res = run();
     expect(res.status).toBe(2);
     expect(res.stderr).toMatch(/schemaVersion/);
+  });
+});
+
+describe("chain/verify.mjs runs the steps with the repo's own package manager", () => {
+  const LOG = "require('fs').appendFileSync('ran.log', process.argv.slice(2).join(' ') + '\\n')";
+  /** What was run for steps a and b, in a repo with `files`, when `npm_execpath` says who started it. */
+  const ran = (files, npm_execpath = "") => {
+    const env = fakeBin(path.join(repo, "bin"), ["npm", "pnpm", "yarn"], LOG);
+    makeRepo(["a", "b:c"], {});
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(repo, name), text);
+    const res = spawnSync(process.execPath, [CLI], { cwd: path.join(repo, "sub"), encoding: "utf8", env: { ...env, npm_execpath } });
+    expect(res.status).toBe(0);
+    return fs.readFileSync(path.join(repo, "ran.log"), "utf8").trim().split("\n");
+  };
+
+  it.each([
+    { pm: "npm", files: {} },
+    { pm: "npm", files: { "package-lock.json": "{}" } },
+    { pm: "pnpm", files: { "pnpm-lock.yaml": "" } },
+    { pm: "yarn", files: { "yarn.lock": "" } },
+    { pm: "pnpm", files: { "package.json": '{"packageManager":"pnpm@10.0.0"}', "yarn.lock": "" } },
+  ])("$pm", ({ pm, files }) => expect(ran(files)).toEqual([`${pm} run a`, `${pm} run b:c`]));
+
+  it("also when another one started it: the repo decides, not npm_execpath", () => {
+    expect(ran({ "pnpm-lock.yaml": "" }, "/x/npm/bin/npm-cli.js")).toEqual(["pnpm run a", "pnpm run b:c"]);
+  });
+  it("an npm repo started by another one runs npm", () => {
+    expect(ran({}, "/tmp/xfs-1/yarn")).toEqual(["npm run a", "npm run b:c"]);
+  });
+
+  it("a repo that does not tell is refused with exit 2, before anything runs", () => {
+    makeRepo(["a"], { a: node("") });
+    fs.writeFileSync(path.join(repo, "pnpm-lock.yaml"), "");
+    fs.writeFileSync(path.join(repo, "yarn.lock"), "");
+    const res = run();
+    expect(res.status).toBe(2);
+    expect(res.stderr).toMatch(/pnpm-lock\.yaml and yarn\.lock/);
   });
 });
 

@@ -9,6 +9,7 @@
  * @property {string} root             Canonical repo root.
  * @property {number} commitsAhead     Commits on the branch ahead of origin/<base>.
  * @property {{ verify: boolean, review: boolean }} gates  Which gates are on record for the branch as it stands (record.mjs).
+ * @property {string} [verifyCommand]  How this repo runs its verify script. Default `npm run verify`.
  * @property {boolean} [dirty]      The worktree has uncommitted changes, which no record covers.
  * @property {boolean} [behindPr]   The PR head is not in the worktree, so no record here covers it; needs headSha.
  * @property {number|null} pr          PR number for the branch, null before make-pr.
@@ -39,11 +40,11 @@ function finishLines(s, hasPr) {
 }
 
 /** What still has to happen before the head counts as cleared, as the commands that do it; null when nothing is missing. */
-function missingEvidence({ dirty, behindPr, headSha, gates: { verify, review } }) {
+function missingEvidence({ dirty, behindPr, headSha, verifyCommand = "npm run verify", gates: { verify, review } }) {
   if (dirty) return "(uncommitted changes: commit them, then verify and review the new head)";
   if (behindPr) return `(the PR head ${headSha.slice(0, 7)} is not in the worktree: pull it, then verify and review the new head)`;
   const run = [];
-  if (!verify) run.push("npm run verify");
+  if (!verify) run.push(verifyCommand);
   if (!review) run.push("/code-review and any review skill CLAUDE.md names, then node scripts/worktree.mjs reviewed <head sha>");
   return run.length > 0 ? `(not recorded for the head: ${run.join("; ")})` : null;
 }

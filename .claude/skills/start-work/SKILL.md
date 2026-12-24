@@ -51,7 +51,7 @@ Cuts from `origin/<base>` (`base` in `worktree.config.json`, `main` by default; 
 branch), places the tree at
 `<repo-parent>/worktrees/<type>-<n>-<slug>`, refuses to nest, copies
 the config's `copy` files if present and runs its `postSetup` commands (for example
-`npm ci`). The last stdout line is the
+`npm ci` or `pnpm install --frozen-lockfile`). The last stdout line is the
 absolute path. Do not `cd` there: a `cd` does not persist between tool calls,
 so every later station addresses the worktree by absolute path.
 

@@ -47,7 +47,7 @@ once a PR is open, below).
 
 | Gate | Recorded by | Not recorded when |
 |---|---|---|
-| verify | `npm run verify` itself, when every step passes | the tree has uncommitted changes, or `HEAD` moved during the run. Each run first drops the previous record, so a failing re-run un-ticks the rung |
+| verify | `npm run verify` itself (`pnpm run` or `yarn run` in a repo that uses it), when every step passes | the tree has uncommitted changes, or `HEAD` moved during the run. Each run first drops the previous record, so a failing re-run un-ticks the rung |
 | review | `node scripts/worktree.mjs reviewed <head sha>`, run in the worktree by the agent once `/code-review`, and any repo-specific review skill `CLAUDE.md` names, has covered that commit and every finding is settled | the sha is not `HEAD`, or the tree has uncommitted changes |
 
 A fix commit made after a review is itself unreviewed: review it (the range since the

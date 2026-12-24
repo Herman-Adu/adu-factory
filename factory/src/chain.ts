@@ -12,9 +12,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { readPackageManager, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { chainFiles, render, settingsText, shippedBefore, starterRepo, withStopHook } from "./chain-manifest.mjs";
 import { assertRegularPath, lstatOrNull } from "./agents.ts";
 import type { FactoryLock, StarterLock } from "./schemas.ts";
+import { worktreeConfigStarter } from "./starters.ts";
 
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 
@@ -121,8 +123,9 @@ export function templateHistory(template: string, from: string): string[] {
  * @param lock what the last install's lock recorded, if there is one
  * @param repo `owner/name` of the target, for `{{repo}}` in starters; null uses the last install's name, else a placeholder
  * @param history the texts the template has shipped for a starter; asked only when the lock has no hash for it
+ * @param pm the target's package manager, for the commands in worktree.config.json
  */
-export function installChain(template: string, target: string, lock: PreviousInstall | undefined, repo: string | null, history: (from: string) => string[] = () => []): ChainInstall {
+export function installChain(template: string, target: string, lock: PreviousInstall | undefined, repo: string | null, history: (from: string) => string[] = () => [], pm: PackageManager = readPackageManager(target)): ChainInstall {
   const previous = lock ?? {};
   const list = chainFiles(template);
   // Everything is checked before anything is written: a symlink must stop the install, not half-apply it.
@@ -154,7 +157,7 @@ export function installChain(template: string, target: string, lock: PreviousIns
     const have = fs.existsSync(at) ? render(fs.readFileSync(at)) : null;
     if (f.kind === "config") {
       if (have !== null) continue;
-      write(f.to, text);
+      write(f.to, worktreeConfigStarter(text, pm));
       result.config = "written";
       continue;
     }
