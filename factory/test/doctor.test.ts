@@ -63,6 +63,9 @@ describe("ci contract", () => {
     ["pnpm behind a wrapper", pnpm, "- run: if [ -f x ]; then pnpm install; fi", "- run: xvfb-run -a pnpm run verify"],
     ["pnpm in a flow mapping, behind a quoted variable", pnpm, "- { name: Install, run: pnpm install }", '- run: NODE_OPTIONS="--a --b" pnpm -r --workspace-concurrency 1 run verify'],
     ["yarn 1 folded over lines", yarn1, "- run: >-", "    yarn install", "    --frozen-lockfile", "- run: yarn verify"],
+    ["pnpm in an action's inputs", pnpm, "- uses: cypress-io/github-action@v6", "  with:", "    install-command: pnpm install --frozen-lockfile", "- uses: devcontainers/ci@v0.3", "  with:", "    runCmd: pnpm verify"],
+    ["yarn 1 folded, with a key after it", yarn1, "- run: >-", "    yarn", "    --frozen-lockfile", "  env:", "    A: b", "- run: yarn verify"],
+    ["yarn 4 in a condition, and a folded retry", yarn4, "- run: if [ -z x ]; then yarn; fi", "- uses: nick-fields/retry@v3", "  with:", "    command: >-", "      yarn run", "      verify"],
     ["yarn 1 behind a flag with a value", yarn1, "- run: yarn --frozen-lockfile --cache-folder .c", "- run: yarn verify"],
     ["yarn 4 behind a variable and Corepack", yarn4, "- run: CI=1 corepack yarn", "- run: (corepack yarn verify)"],
     ["yarn 2 told to be immutable", yarn2, "- run: yarn install --immutable", "- run: yarn verify"],
@@ -86,6 +89,9 @@ describe("ci contract", () => {
     ["no install: a step's name and `cache: yarn` are not one", yarn4, /`yarn install --immutable` then `yarn run verify`/, "- name: Set up yarn", "  run: corepack enable", "- run: yarn verify"],
     ["a Yarn 2 install that may: it is not the default there", yarn2, /does not run/, "- run: yarn install", "- run: yarn verify"],
     ["yarn only enabled", yarn4, /does not run/, "- run: corepack enable yarn", "- run: npm install -g yarn", "- run: yarn verify"],
+    ["an install that is only printed", pnpm, /does not run/, "- run: git diff --exit-code pnpm-lock.yaml || echo 'run pnpm install'", "- run: pnpm verify"],
+    ["a verify that is only printed", pnpm, /does not run/, "- run: pnpm install", '- run: echo "::error::run pnpm verify"'],
+    ["yarn's version and its cache path", yarn4, /does not run/, "- run: yarn -v", "- with:", "    path: |", "      ~/.cache/yarn", "- run: yarn verify"],
     ["a global install", pnpm, /does not run/, "- run: pnpm install -g turbo", "- run: pnpm verify"],
     ["an install that only writes the lockfile", pnpm, /does not run/, "- run: pnpm install --lockfile-only", "- run: pnpm verify"],
     ["steps only named so", pnpm, /does not run/, "- name: pnpm install", "  run: make", "- name: pnpm verify", "  run: make"],
@@ -111,7 +117,7 @@ describe("package manager", () => {
     assert.equal(f.level, "fail");
     assert.match(f.message, /uses pnpm, so the builder cannot run: c1 \(pnpm build && npm run typecheck\), c2 \(CI=1 npm\.cmd test\), c3 \(corepack pnpm test\)$/);
   });
-  it("fails a checks.json it cannot read, which would stop every job", () => {
+  it("fails a checks.json it cannot read, which no job could be gated with", () => {
     assert.match(check({ "factory/checks.json": "{" }).message, /not a valid list of checks/);
   });
   it("warns about another manager's lockfile in an npm repo", () => {

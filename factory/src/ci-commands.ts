@@ -12,39 +12,55 @@ export function installsAndVerifies(workflow: string, pm: PackageManager): boole
   return (calls.some((c) => installsFrozen(c, pm)) || (pm.name === "pnpm" && pnpmActionInstalls(workflow))) && calls.some(runsVerify);
 }
 
-/** One call of the package manager: what follows it, and whether anything but variables and Corepack came before it. */
-interface Call { args: string[]; wrapped: boolean }
+/** One call of the package manager: what follows it, and whether it is the command itself, not a word behind another one. */
+interface Call { args: string[]; first: boolean }
 
-/** Each call of `tool` in what the workflow runs, behind a wrapper such as `xvfb-run` too. */
+/** Each call of `tool` in what the workflow runs, behind a wrapper such as `xvfb-run` too, but not one that is only printed. */
 function callsOf(workflow: string, tool: string): Call[] {
   return shellLines(workflow)
     .flatMap((line) => line.replace(/["']/g, "").split(/[;&|(){}]+/))
     .flatMap((command) => {
-      const words = command.replace(/\d?>.*$/, "").trim().split(/\s+/);
+      const words = command.replace(/\d?>.*$/, "").trim().replace(/^(?:(?:then|do|else|time) +)+/, "").split(/\s+/);
+      if (words[0] === "echo" || words[0] === "printf") return [];
       const at = words.findIndex((w) => ownWords([w])[0] === tool);
-      return at === -1 ? [] : [{ args: words.slice(at + 1), wrapped: ownWords(words)[0] !== tool }];
+      return at === -1 ? [] : [{ args: words.slice(at + 1), first: ownWords(words)[0] === tool && !words[at]?.includes("/") }];
     });
 }
 
-/** The lines a shell gets: the value of a `run` (or a retry action's `command`), and any line that is no other YAML key. */
+/** A YAML key whose value is a command: `run`, and action inputs such as `command`, `install-command` and `runCmd`. */
+const COMMAND_KEY = "[\\w-]*(?:run|command|cmd)";
+const FOLDED = new RegExp(`^(\\s*(?:- +)?)${COMMAND_KEY}: *>[-+]?\\s*$`, "i");
+const INLINE = new RegExp(`(?:^|[\\s{,])${COMMAND_KEY}: +(.*)$`, "i");
+const OTHER_KEY = /^\s*(?:- +)?[\w-]+:(?:\s|$)/;
+
+/** The lines a shell gets: the value of a command key, and any line that is no other YAML key. */
 function shellLines(workflow: string): string[] {
-  return workflow
-    .replace(/\\\n/g, " ")
-    // `run: >` folds its lines into one.
-    .replace(/^([ \t]*)(- +)?run: *>[-+]?[ \t]*\n((?:\1[ \t]+.*(?:\n|$))+)/gm, (_all, indent: string, dash: string | undefined, body: string) => `${indent}${dash ?? ""}run: ${body.trim().replace(/\s*\n\s*/g, " ")}\n`)
-    .split("\n")
-    .map((line) => /(?:^|[\s{,])(?:run|command): *(.*)$/.exec(line)?.[1] ?? (/^\s*(?:- +)?[\w-]+:(?:\s|$)/.test(line) ? "" : line));
+  const lines = workflow.replace(/\\\n/g, " ").split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] as string;
+    const column = FOLDED.exec(line)?.[1]?.length;
+    if (column === undefined) {
+      out.push(INLINE.exec(line)?.[1] ?? (OTHER_KEY.test(line) ? "" : line));
+      continue;
+    }
+    // `>` makes one line of those indented deeper than its key.
+    const body: string[] = [];
+    while (i + 1 < lines.length && (lines[i + 1] as string).search(/\S/) > column) body.push((lines[++i] as string).trim());
+    out.push(body.join(" "));
+  }
+  return out;
 }
 
 const positional = (args: string[]) => args.filter((w, i) => !w.startsWith("-") && !TAKES_VALUE.has(args[i - 1] ?? ""));
 
 /** An install of the repo that fails rather than change the lockfile. */
-function installsFrozen({ args, wrapped }: Call, pm: PackageManager): boolean {
+function installsFrozen({ args, first }: Call, pm: PackageManager): boolean {
   const command = positional(args)[0];
   if (pm.name === "pnpm" && command === "ci") return true;
   // `yarn` alone installs, but not as the last word of `corepack enable yarn`; `pnpm` alone prints its help.
-  if (!(command === "install" || (pm.name === "pnpm" ? command === "i" : command === undefined && !wrapped))) return false;
-  if (args.some((w) => /^(-g|--global|--lockfile-only|--mode=update-lockfile|--no-(frozen-lockfile|immutable)|--(frozen-lockfile|immutable)=false|--version|--help)$/.test(w))) return false;
+  if (!(command === "install" || (pm.name === "pnpm" ? command === "i" : command === undefined && first))) return false;
+  if (args.some((w) => /^(-g|--global|--lockfile-only|--mode=update-lockfile|--no-(frozen-lockfile|immutable)|--(frozen-lockfile|immutable)=false|-v|--version|-h|--help)$/.test(w))) return false;
   return pm.ciFreezes || args.includes(pm.install.at(-1) as string);
 }
 
