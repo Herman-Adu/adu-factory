@@ -61,7 +61,7 @@ describe("gitCleanupDeps: against a real repository and remote", { timeout: 120_
 
   function repo() {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cleanup-test-")));
-    undo.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+    undo.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const remote = path.join(dir, "remote.git");
     const root = path.join(dir, "repo");
     git(dir, "init", "--bare", "-b", "main", remote);
@@ -85,12 +85,12 @@ describe("gitCleanupDeps: against a real repository and remote", { timeout: 120_
       s.close(() => resolve(port));
     });
   });
-  /** A dev server whose command line names the worktree, as a real one's does. */
-  async function withDevServer({ dir, root, wt }: ReturnType<typeof repo>): Promise<number> {
+  /** A dev server whose command line does not name the worktree: only the engine's record says whose it is. */
+  async function withDevServer({ dir, root }: ReturnType<typeof repo>): Promise<number> {
     const port = await freeTcpPort();
     const server = path.join(dir, "server.mjs");
     fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});`);
-    const config = { schemaVersion: 1, devServer: { command: ["node", server, wt], port }, verify: { steps: ["test"] } };
+    const config = { schemaVersion: 1, devServer: { command: ["node", server], port }, verify: { steps: ["test"] } };
     fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify(config));
     return port;
   }
@@ -147,7 +147,7 @@ describe("gitCleanupDeps: against a real repository and remote", { timeout: 120_
     const port = await withDevServer(r);
     const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     undo.push(() => other.kill());
-    fs.writeFileSync(path.join(r.wt, ".dev-server.json"), JSON.stringify({ pid: other.pid, port }));
+    fs.writeFileSync(path.join(r.wt, ".dev-server.json"), JSON.stringify({ pid: other.pid, port, startedAt: Date.now() - 60_000 }));
     assert.deepEqual(cleanupJob(7, gitCleanupDeps(r.root)), []);
     assert.ok(process.kill(other.pid as number, 0), "still running");
     assert.ok(!fs.existsSync(r.wt));

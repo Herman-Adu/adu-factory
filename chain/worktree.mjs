@@ -32,7 +32,7 @@ import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
-import { parseConfig } from "./worktree/config.mjs";
+import { readConfig } from "./worktree/config.mjs";
 import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
@@ -63,7 +63,7 @@ function canonicalRoot() {
 
 const loadConfig = (root) => {
   try {
-    return parseConfig(JSON.parse(fs.readFileSync(path.join(root, "worktree.config.json"), "utf8")));
+    return readConfig(path.join(root, "worktree.config.json"));
   } catch (e) {
     die(e.message, 2);
   }
@@ -115,7 +115,8 @@ function create(branch, baseArg) {
   if (nest) die(`refusing to nest: ${nest}`);
   if (fs.existsSync(dir)) die(`${dir} exists but is not a worktree of this repo`);
 
-  git(["fetch", "origin", "--", base], root);
+  // A first fetch of a big repo is slow, and one killed half-way starts from nothing the next time.
+  git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
   git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
   console.error(`worktree: created ${dir} from origin/${base}`);
@@ -149,10 +150,6 @@ async function dev(action, dirArg, ...flags) {
   if (!dirArg) die("usage: dev start|stop <worktree> [--port N]", 2);
   const dir = path.resolve(dirArg);
   const cfgServer = requireDevServer(canonicalRoot());
-  const pi = flags.indexOf("--port");
-  const port = pi >= 0 ? Number(flags[pi + 1]) : cfgServer.port;
-  if (!Number.isInteger(port) || port < 1024) die("--port needs an integer >= 1024", 2);
-  const s = { ...cfgServer, port };
   const pidFile = path.join(dir, PID_FILE);
   let mine = null;
   try {
@@ -160,12 +157,17 @@ async function dev(action, dirArg, ...flags) {
   } catch {
     /* no state file, or unreadable: treat as not running */
   }
+  const pi = flags.indexOf("--port");
+  // A stop goes to the port the server was started on, which need not be the configured one.
+  const port = pi >= 0 ? Number(flags[pi + 1]) : ((action === "stop" ? mine?.port : null) ?? cfgServer.port);
+  if (!Number.isInteger(port) || port < 1024) die("--port needs an integer >= 1024", 2);
+  const s = { ...cfgServer, port };
 
   if (action === "stop") {
-    // A recorded pid may have been recycled by an unrelated process: kill it only while it, or
-    // a child, still carries this worktree's path. The port scan below catches the rest.
+    // A recorded pid may have been recycled by an unrelated process: kill it only while it is
+    // provably the one recorded (`ownsPid`). The port scan below catches the rest.
     const recorded = Boolean(mine && isAlive(mine.pid));
-    const hadPid = recorded && ownsPid(mine.pid, dir);
+    const hadPid = recorded && ownsPid(mine.pid, dir, undefined, mine.startedAt);
     const owned = ownedListeners(s.port, dir); // before the launcher dies and takes its path with it
     if (hadPid) killTree(mine.pid);
     else if (recorded) console.error(`worktree: pid ${mine.pid} in the pid file is not this worktree's server any more; not killed`);
@@ -209,7 +211,7 @@ async function dev(action, dirArg, ...flags) {
     shell: process.platform === "win32", windowsHide: true,
   });
   child.unref();
-  fs.writeFileSync(pidFile, JSON.stringify({ pid: child.pid, port: s.port }));
+  fs.writeFileSync(pidFile, JSON.stringify({ pid: child.pid, port: s.port, startedAt: Date.now() }));
   }
 
   // Gate on the response code, not the port: a listening socket proves nothing.
@@ -247,7 +249,7 @@ async function removeTree(root, branch) {
   const tree = listTrees(root).find((t) => t.branch === branch);
   if (!tree) {
     // A branch made before worktrees existed (or already removed): only the branch is left.
-    console.error(`worktree: no worktree has ${branch}`);
+    console.error(`worktree: no worktree has ${branch}; only the branch is left`);
     // Unregistered is not removed: an earlier cleanup can fail between the two, leaving the directory.
     const left = worktreeDir(root, branch);
     if (fs.existsSync(left)) die(`${left} is still on disk although git no longer lists it; remove it by hand once nothing holds it, then re-run`);

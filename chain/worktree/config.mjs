@@ -2,11 +2,24 @@
 // dependencies, because this directory is copied into repos that may not carry zod. The factory's
 // view of its types is config.d.mts.
 
+import fs from "node:fs";
+
 export const CONFIG_VERSION = 1;
 
 const fail = (msg) => {
   throw new Error(`worktree.config.json: ${msg}`);
 };
+
+/** The config in `file`. Throws an Error that names the file, also when it is missing or not JSON. */
+export function readConfig(file) {
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    fail(e.message);
+  }
+  return parseConfig(raw);
+}
 
 export function parseConfig(raw) {
   if (raw?.schemaVersion !== CONFIG_VERSION) {

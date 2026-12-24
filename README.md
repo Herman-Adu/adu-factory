@@ -9,7 +9,7 @@ Design: `docs/factory/DESIGN.md` in `Herman-Adu/adu-dev`. This repo is the templ
 ```
 factory/
   src/        schemas (Zod, versioned), stage machine, store, frontier, intake, gate, router, stubs
-  bin/        job, gate, agent, check-conventions, install, doctor, dashboard   (run with `node factory/bin/<name>.ts`)
+  bin/        job, gate, agent, check-conventions, install, doctor, dashboard, intake-suite   (run with `node factory/bin/<name>.ts`)
   dashboard/  the live, read-only job board: server (server-sent events), model, markdown, page.html
   test/       node:test, no framework
   config.json checks.json     per-project; install never overwrites them (config.json is schemaVersion 2)

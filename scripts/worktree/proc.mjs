@@ -108,10 +108,16 @@ export function descendantsOf(pid, table) {
   return out;
 }
 
-/** True when `pid`, or a process beneath it, has `dir` in its command line: the recorded pid is
- * still this worktree's server and not a recycled number. An unreadable table says no. */
-export function ownsPid(pid, dir, table = processTable()) {
-  return table.has(pid) && descendantsOf(pid, table).some((p) => mentionsDir(table.get(p).cmd, dir));
+/** `ps` gives start times in whole seconds and derives them from the boot time, so allow for its error. */
+const START_ERROR_MS = 2000;
+
+/** True when `pid` is still this worktree's server and not a recycled number: it was already running
+ * when it was recorded (`recordedAt`, ms), so nothing else can have had the number since, or it or a
+ * process beneath it has `dir` in its command line. An unreadable table says no. */
+export function ownsPid(pid, dir, table = processTable(), recordedAt = undefined) {
+  if (!table.has(pid)) return false;
+  if (table.get(pid).started <= recordedAt + START_ERROR_MS) return true; // false when either is unknown
+  return descendantsOf(pid, table).some((p) => mentionsDir(table.get(p).cmd, dir));
 }
 
 /** Pids in LISTEN state on `port`, from `netstat -ano` output. */
@@ -125,22 +131,22 @@ export function parseListeners(netstat, port) {
   return [...pids].filter((n) => n > 0);
 }
 
-/** Map pid -> { ppid, cmd } for every process. Empty when the table cannot be read. */
+/** Map pid -> { ppid, cmd, started } for every process; `started` is in ms, NaN when unknown. Empty when the table cannot be read. */
 export function processTable() {
   const table = new Map();
   try {
     if (process.platform === "win32") {
       const out = execFileSync(
         "powershell",
-        ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"],
+        ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine,@{n='Started';e={if ($_.CreationDate) {([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}}} | ConvertTo-Json -Compress"],
         { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 },
       );
-      for (const p of [].concat(JSON.parse(out))) table.set(p.ProcessId, { ppid: p.ParentProcessId, cmd: p.CommandLine ?? "" });
+      for (const p of [].concat(JSON.parse(out))) table.set(p.ProcessId, { ppid: p.ParentProcessId, cmd: p.CommandLine ?? "", started: p.Started ?? NaN });
     } else {
-      const out = execFileSync("ps", ["-eo", "pid=,ppid=,args="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      const out = execFileSync("ps", ["-eo", "pid=,ppid=,lstart=,args="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LC_ALL: "C" } });
       for (const line of out.split("\n")) {
-        const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-        if (m) table.set(Number(m[1]), { ppid: Number(m[2]), cmd: m[3] });
+        const m = /^\s*(\d+)\s+(\d+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line); // lstart: `Thu Dec 24 10:00:00 2026`
+        if (m) table.set(Number(m[1]), { ppid: Number(m[2]), cmd: m[4], started: Date.parse(m[3]) });
       }
     }
   } catch {

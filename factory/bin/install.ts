@@ -30,7 +30,7 @@ import { FactoryLockSchema, type FactoryLock } from "../src/schemas.ts";
 import { configVersionProblem, loadConfig } from "../src/store.ts";
 import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
 import { WORKTREE_JSON, retireWorktreeJson, type Retirement } from "../src/worktree-json.ts";
-import { parseConfig } from "../../scripts/worktree/config.mjs";
+import { readConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { chainFiles, repoOfRemote, shippedBefore } from "../src/chain-manifest.mjs";
 
 const CONVENTIONS = ".github/workflows/conventions.yml";
@@ -80,25 +80,31 @@ const sha = git(template, "rev-parse", "HEAD");
 const configProblem = configVersionProblem(path.join(target, "factory/config.json"));
 if (configProblem !== null) fail(configProblem);
 
-// The same for worktree.config.json: the engine being copied refuses a key it does not know.
 const CONFIG = "worktree.config.json";
-let retirement: Retirement | null = null;
-{
-  const own = path.join(target, CONFIG);
-  const file = fs.existsSync(own) ? own : path.join(template, "chain/templates", CONFIG);
-  let config;
+
+/**
+ * The same refusals for worktree.config.json: the engine being copied rejects a key it does not know, and the
+ * retired factory/worktree.json may hold settings that are nowhere else. Null when the project has no such file.
+ */
+function checkWorktreeConfig(project: string): Retirement | null {
+  const own = path.join(project, CONFIG);
+  const hasOwn = fs.existsSync(own);
+  const file = hasOwn ? own : path.join(template, "chain/templates", CONFIG);
+  let config: ChainConfig;
   try {
-    config = parseConfig(JSON.parse(fs.readFileSync(file, "utf8")));
+    config = readConfig(file);
   } catch (e) {
-    const why = (e as Error).message;
-    fail(`${why.startsWith(CONFIG) ? why : `${CONFIG}: ${why}`}. Fix ${file} and re-run; nothing was changed.`);
+    fail(`${(e as Error).message}. Fix ${file} and re-run; nothing was changed.`);
   }
-  const old = path.join(target, WORKTREE_JSON);
-  if (fs.existsSync(old)) retirement = retireWorktreeJson(fs.readFileSync(old, "utf8"), config);
-  if (retirement !== null && !retirement.remove) {
-    fail(`${WORKTREE_JSON} is retired, ${CONFIG} is the only worktree config now, and the two differ${file === own ? "" : ` (this repo has no ${CONFIG}, so it was compared with the one install writes)`}:\n- ${retirement.differences.join("\n- ")}\nPut what still applies in ${CONFIG}, delete ${WORKTREE_JSON}, and re-run; nothing was changed.`);
+  const old = path.join(project, WORKTREE_JSON);
+  if (!fs.existsSync(old)) return null;
+  const found = retireWorktreeJson(fs.readFileSync(old, "utf8"), config);
+  if (!found.remove) {
+    fail(`${WORKTREE_JSON} is retired, ${CONFIG} is the only worktree config now, and the two differ${hasOwn ? "" : ` (this repo has no ${CONFIG}, so it was compared with the one install writes)`}:\n- ${found.differences.join("\n- ")}\nPut what still applies in ${CONFIG}, delete ${WORKTREE_JSON}, and re-run; nothing was changed.`);
   }
+  return found;
 }
+const retirement = checkWorktreeConfig(target);
 
 const refreshed = ["factory/src", "factory/bin", "factory/dashboard"];
 const keepIfPresent = ["factory/config.json", "factory/checks.json", CONVENTIONS];

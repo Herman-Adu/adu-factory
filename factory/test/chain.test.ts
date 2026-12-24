@@ -7,16 +7,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
+import { parseConfig, type ChainConfig } from "../../chain/worktree/config.mjs";
+import { branchFromIssue, isValidBranch as chainIsValidBranch } from "../../chain/worktree/lib.mjs";
 import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
 import { type PreviousInstall, installChain } from "../src/chain.ts";
 import { CHAIN_REQUIRED_CHECKS } from "../src/doctor.ts";
 import { BRANCH, TITLE, TYPES, checkConventions } from "../src/conventions.ts";
 
-// The engine is untyped plain JS on purpose; load it without a declaration file.
-const { branchFromIssue, isValidBranch: chainIsValidBranch } = createRequire(import.meta.url)("../../chain/worktree/lib.mjs") as {
-  branchFromIssue: (i: object) => string;
-  isValidBranch: (n: string) => boolean;
-};
+// The factory uses nothing of this module, so it has no declaration file.
 const { REQUIRED_CHECKS } = createRequire(import.meta.url)("../../chain/worktree/checks.mjs") as { REQUIRED_CHECKS: string[] };
 const template = path.resolve(import.meta.dirname, "../..");
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
@@ -397,6 +395,14 @@ describe("what install copies is self-contained", () => {
         }
       }
     }
+  });
+
+  it("the config the engine returns is the one config.d.mts declares: tsc checks this literal, the run checks the engine", () => {
+    const declared: Required<ChainConfig> = {
+      schemaVersion: 1, base: "main", copy: [], postSetup: [], review: "copilot", verify: { steps: ["test"], env: {} },
+      devServer: { command: ["x"], port: 3000, health: "/", expect: 200 },
+    };
+    assert.deepEqual(parseConfig({ schemaVersion: 1, devServer: { command: ["x"], port: 3000 }, verify: { steps: ["test"] } }), declared);
   });
 
   it("the manifest imports nothing: sync makes scripts/ from it, so it must load while scripts/ is missing or broken", () => {

@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
+import { readConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { verdictOf } from "./stages.ts";
 import {
   CONFIG_SCHEMA_VERSION, JOB_SCHEMA_VERSION, ChecksSchema, ConfigSchema, JobSchema,
@@ -26,7 +26,8 @@ const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, "ut
 
 /**
  * Protected in every repo, whatever its config.json lists: the worktree engine the factory runs and the config
- * holding the commands it runs. They sit outside `factory/**`, and a config.json is never overwritten by install.
+ * holding the commands it runs. They sit outside `factory/**`, and a config.json is never overwritten by install, so an
+ * older one does not list them. The starter does, because the intake agent reads that file itself.
  */
 const ENGINE_PATHS = ["worktree.config.json", "scripts/worktree.mjs", "scripts/worktree/**"];
 
@@ -35,7 +36,7 @@ export function loadConfig(root: string): Config {
   return { ...config, protectedPaths: [...new Set([...config.protectedPaths, ...ENGINE_PATHS])] };
 }
 export const loadChecks = (root: string): Checks => ChecksSchema.parse(readJson(path.join(root, "factory/checks.json")));
-export const loadWorktreeConfig = (root: string): ChainConfig => parseConfig(readJson(path.join(root, "worktree.config.json")));
+export const loadWorktreeConfig = (root: string): ChainConfig => readConfig(path.join(root, "worktree.config.json"));
 
 /**
  * What is wrong with a project's existing config.json's version, or null. The file is the

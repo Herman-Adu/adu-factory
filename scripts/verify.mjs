@@ -7,10 +7,9 @@
 // Each run first drops the last one's record, so only the latest run speaks.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 
-import { parseConfig } from "./worktree/config.mjs";
+import { readConfig } from "./worktree/config.mjs";
 import { dropGate, recordGate, snapshot } from "./worktree/record.mjs";
 import { runVerify } from "./worktree/verify.mjs";
 
@@ -21,7 +20,7 @@ let cfg;
 try {
   root = git("rev-parse", "--show-toplevel");
   // The tree being verified supplies the steps: a branch that changes them is verified by them.
-  cfg = parseConfig(JSON.parse(fs.readFileSync(path.join(root, "worktree.config.json"), "utf8")));
+  cfg = readConfig(path.join(root, "worktree.config.json"));
 } catch (e) {
   console.error(`verify: ${e.message}`);
   process.exit(2);

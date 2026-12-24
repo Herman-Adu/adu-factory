@@ -46,6 +46,18 @@ describe("ownsPid", () => {
   it("refuses a recycled pid that belongs to another program", () => {
     expect(ownsPid(20, "C:/w/a", table)).toBe(false);
   });
+  it("takes a pathless process that was already running when it was recorded, and no younger one", () => {
+    const at = Date.parse("2026-12-24T10:00:00Z");
+    const started = (ms) => new Map([[30, { ppid: 1, cmd: "node server.mjs", started: at + ms }]]);
+    expect(ownsPid(30, "C:/w/a", started(-500), at)).toBe(true);
+    expect(ownsPid(30, "C:/w/a", started(60_000), at)).toBe(false);
+    expect(ownsPid(30, "C:/w/a", started(-500))).toBe(false); // a record from before start times were kept
+    expect(ownsPid(30, "C:/w/a", new Map([[30, { ppid: 1, cmd: "node server.mjs", started: NaN }]]), at)).toBe(false);
+  });
+  it("reads when a real process started", () => {
+    const started = processTable().get(process.pid).started;
+    expect(Math.abs(started - (Date.now() - process.uptime() * 1000))).toBeLessThan(5000);
+  });
   it("refuses when the process table could not be read", () => {
     expect(ownsPid(10, "C:/w/a", new Map())).toBe(false);
   });

@@ -16,3 +16,5 @@ export interface ChainConfig {
 }
 /** Throws an Error naming the field: an unknown version, an unknown key or a malformed value. */
 export function parseConfig(raw: unknown): ChainConfig;
+/** The same for a file, which is named also when it is missing or not JSON. */
+export function readConfig(file: string): ChainConfig;
