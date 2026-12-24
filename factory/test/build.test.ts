@@ -10,7 +10,7 @@ import { loadAgents, modelFor } from "../src/agents.ts";
 import { buildRefusal, closesIssue, parseBuildMd, type BuildFacts } from "../src/build.ts";
 import { BUILD_MAX_BUDGET_USD, BUILD_MAX_TURNS, buildArgs, buildPrompt, feedbackFiles } from "../src/build-launch.ts";
 import { runBuild, type BuildRunDeps } from "../src/build-run.ts";
-import { gateReport, protectedViolations } from "../src/gate.ts";
+import { gateReport, protectedViolations, writeGateReport } from "../src/gate.ts";
 import { rejectJob } from "../src/human.ts";
 import { ChecksSchema, ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
 import { IllegalMove, recordVerdict, refusal, transition } from "../src/stages.ts";
@@ -253,6 +253,19 @@ describe("gateReport", () => {
     assert.match(text, /typecheck: failed \(exit 2\)/);
     assert.match(text, /TS2322 here/);
     assert.ok(!text.includes("all fine"));
+  });
+});
+
+describe("writeGateReport", () => {
+  it("a pre-review gate run again after a failed merge is the last report the builder gets", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-report-"));
+    const g = (phase: GateResult["phase"], passed: boolean): GateResult => ({ round: 1, phase, passed, at: now.toISOString(), protectedViolations: [], results: [] });
+    const last = () => feedbackFiles(dir, 2).map((f) => fs.readFileSync(f, "utf8").split("\n")[0]);
+    writeGateReport(dir, g("pre-review", true));
+    writeGateReport(dir, g("pre-merge", false));
+    assert.deepEqual(last(), ["# Gate failed: round 1, pre-merge"]);
+    writeGateReport(dir, g("pre-review", false));
+    assert.deepEqual(last(), ["# Gate failed: round 1, pre-review"]);
   });
 });
 

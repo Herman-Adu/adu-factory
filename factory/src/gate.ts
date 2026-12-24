@@ -2,6 +2,7 @@
 // a branch cannot edit the checks it is judged by; any change to a protected
 // path fails the gate outright.
 import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 import { guardRecords } from "./guard.ts";
@@ -115,7 +116,7 @@ export function runGate(opts: RunOptions): GateResult {
 }
 
 /** Where a round's gate report lives, relative to the job folder. Each phase has its own, so a failed merge does not overwrite the report the reviews followed. */
-export const gateFile = (round: number, phase: GateResult["phase"] = "pre-review"): string => `round-${round}-gate${phase === "pre-merge" ? "-pre-merge" : ""}.md`;
+export const gateFile = (round: number, phase: GateResult["phase"]): string => `round-${round}-gate${phase === "pre-merge" ? "-pre-merge" : ""}.md`;
 
 /** The failing checks as text a builder can read on the next round. `job.gate` is cleared when the job returns to build. */
 export function gateReport(g: GateResult): string {
@@ -126,4 +127,10 @@ export function gateReport(g: GateResult): string {
   }
   for (const r of g.results.filter((x) => x.exitCode !== 0 || x.timedOut)) lines.push("", `## ${r.name}`, "", "```", r.tail, "```");
   return `${lines.join("\n")}\n`;
+}
+
+/** Saves a gate's report for the next build round. A pre-review run voids an earlier pre-merge report of its round: that judged a head since re-gated. */
+export function writeGateReport(jobDir: string, g: GateResult): void {
+  if (g.phase === "pre-review") fs.rmSync(path.join(jobDir, gateFile(g.round, "pre-merge")), { force: true });
+  fs.writeFileSync(path.join(jobDir, gateFile(g.round, g.phase)), gateReport(g));
 }

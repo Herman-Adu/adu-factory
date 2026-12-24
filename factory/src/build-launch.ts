@@ -113,14 +113,14 @@ export function buildPrompt(i: BuildPromptInput): string {
 
 /**
  * What earlier runs left in the job folder for this one: the builder's last report, the last gate report and the last
- * reviews. Each is looked for on its own, back from the round before: a round that failed the gate has no reviews, and
+ * reviews. Each is looked for on its own, back from the round before: a round that failed the pre-review gate has no reviews, and
  * one that stopped BLOCKED has neither.
  */
 export function feedbackFiles(jobDir: string, round: number): string[] {
   const report = fs.readdirSync(jobDir).filter((f) => /^build\.prev-\d+\.md$/.test(f)).sort((a, b) => num(a) - num(b)).slice(-1);
   const earlier = Array.from({ length: round - 1 }, (_, i) => round - 1 - i);
-  // Within a round the pre-merge gate runs last.
-  const gate = earlier.flatMap((r) => [gateFile(r, "pre-merge"), gateFile(r)]).filter((f) => fs.existsSync(path.join(jobDir, f))).slice(0, 1);
+  // Within a round the pre-merge report is the later one: `writeGateReport` drops it when the pre-review gate runs again.
+  const gate = earlier.flatMap((r) => [gateFile(r, "pre-merge"), gateFile(r, "pre-review")]).filter((f) => fs.existsSync(path.join(jobDir, f))).slice(0, 1);
   const reviews = earlier.map((r) => reviewsOf(jobDir, r)).find((files) => files.length > 0) ?? [];
   return [...report, ...gate, ...reviews].map((f) => path.join(jobDir, f));
 }
