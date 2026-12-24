@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { fakeGh } from "../fake-gh.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
@@ -43,7 +43,7 @@ beforeEach(() => {
   git("worktree", "add", "-q", "-b", "feat/7-x", tree);
   answerGh([]);
 });
-afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+afterEach(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 const run = (cwd, ...args) =>
   spawnSync(process.execPath, [...gh, ENGINE, "finish", ...args], { cwd, encoding: "utf8" });
@@ -76,6 +76,61 @@ describe("worktree.mjs finish", () => {
     expect(res.status).toBe(3);
     expect(res.stderr).toMatch(/feat\/7-x has no PR/);
     expect(res.stdout).toContain("Rungs for Issue 7");
+  });
+
+  describe("a repo with an app environment, its PR already merged", { timeout: 60_000 }, () => {
+    let extra;
+    const off = () => path.join(base, "off");
+    const up = () => fs.existsSync(path.join(base, "up"));
+    beforeEach(() => {
+      const git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      git(base, "clone", "-q", "--bare", repo, "origin.git");
+      git(repo, "remote", "add", "origin", path.join(base, "origin.git"));
+      git(repo, "push", "-q", "-u", "origin", "main");
+      const script = path.join(base, "stack.mjs");
+      fs.writeFileSync(script, `import fs from "node:fs";
+const at = (name) => ${JSON.stringify(base.replaceAll("\\", "/"))} + "/" + name;
+if (process.argv[2] === "start") fs.writeFileSync(at("up"), "");
+if (process.argv[2] === "stop") { if (fs.existsSync(at("off"))) { console.error("engine is off"); process.exit(1); } fs.rmSync(at("up"), { force: true }); }
+if (process.argv[2] === "status") console.log(JSON.stringify({ up: fs.existsSync(at("up")), services: [] }));`);
+      const command = (verb) => ["node", script, verb];
+      writeConfig({ environment: { start: command("start"), stop: command("stop"), status: command("status") } });
+      const sha = git(tree, "rev-parse", "HEAD");
+      answerGh([{ number: 9, state: "closed", merged: true, merged_at: "2026-12-24T10:00:00Z", merge_commit_sha: sha, head: { ref: "feat/7-x", sha }, base: { ref: "main" } }]);
+      // Notes the time limit finish gives each command it runs as a process of its own.
+      const spy = path.join(base, "spy.mjs");
+      fs.writeFileSync(spy, `import cp from "node:child_process"; import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+const real = cp.spawnSync;
+cp.spawnSync = (cmd, args, opts) => { fs.appendFileSync(${JSON.stringify(path.join(base, "limits"))}, args[1] + " " + opts.timeout + "\\n"); return real(cmd, args, opts); };
+syncBuiltinESMExports();`);
+      extra = ["--import", pathToFileURL(spy).href];
+    });
+    const engine = (...args) => spawnSync(process.execPath, [ENGINE, ...args], { cwd: repo, encoding: "utf8" });
+    const finish = () => spawnSync(process.execPath, [...gh, ...extra, ENGINE, "finish", "7"], { cwd: repo, encoding: "utf8" });
+
+    it("stops the environment, refuses while it cannot, and is re-run to the end, with no time limit on the cleanup", () => {
+      expect(engine("env", "start", tree).status).toBe(0);
+      fs.writeFileSync(off(), "");
+      const res = finish();
+      expect(res.status).toBe(3);
+      expect(res.stderr).toMatch(/teardown stopped: .*environment.*did not stop.*engine is off/);
+      expect([up(), fs.existsSync(tree)]).toEqual([true, true]);
+
+      fs.rmSync(off());
+      const again = finish();
+      expect(again.stderr).not.toMatch(/refuse|error/);
+      expect(again.status).toBe(0);
+      expect([up(), fs.existsSync(tree)]).toEqual([false, false]);
+      expect(fs.readFileSync(path.join(base, "limits"), "utf8")).toContain("cleanup 0\n");
+    });
+
+    it("shows the warning about an environment it did not start", () => {
+      fs.writeFileSync(off(), "");
+      const res = finish();
+      expect(res.status).toBe(0);
+      expect(res.stdout).toMatch(/^warn {2}teardown {2}the environment of .*engine is off/m);
+      expect(fs.existsSync(tree)).toBe(false);
+    });
   });
 
   describe("a dirty worktree in local mode (read from worktree.config.json)", () => {

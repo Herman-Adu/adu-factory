@@ -5,9 +5,10 @@
 //   node scripts/worktree.mjs name <issue-number>        prints the branch for an issue
 //   node scripts/worktree.mjs create <branch> [base]     last stdout line = absolute path
 //   node scripts/worktree.mjs dev start|stop <worktree> [--port N]
-//   node scripts/worktree.mjs remove <branch>            stops its dev server and removes its worktree; the branch stays
+//   node scripts/worktree.mjs env start|stop|status <worktree>   the repo's own app environment; status prints JSON
+//   node scripts/worktree.mjs remove <branch>            stops its dev servers and environment and removes its worktree; the branch stays
 //   node scripts/worktree.mjs cleanup <branch>           remove, then delete the branch
-//   node scripts/worktree.mjs port                          exit 0 free, 3 held (names the holder)
+//   node scripts/worktree.mjs port                          exit 0 all free, 3 one held (names the holder)
 //   node scripts/worktree.mjs gate <pr> [head-sha] [--waive-review "<reason>"]   (with "review": "local" in worktree.config.json, passes for any head and records a local-review comment)
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if verify and conventions passed
@@ -27,9 +28,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, processTable, waitPortFree } from "./worktree/proc.mjs";
+import { freePort, holdersOf, isAlive, killTree, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
+import { claimedPorts, fillPorts, pickPorts, portLabel, readServers, serversOf, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
+import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { readConfig } from "./worktree/config.mjs";
@@ -70,8 +73,14 @@ const loadConfig = (root) => {
   }
 };
 
-/** The dev server is optional: a library repo has none. */
-const requireDevServer = (root) => loadConfig(root).devServer ?? die("worktree.config.json has no devServer, so there is nothing to start, stop or check", 2);
+/** Dev servers are optional: a library repo has none. */
+const requireServers = (root) => serversOf(loadConfig(root)) ?? die("worktree.config.json has no devServer or devServers, so there is nothing to start, stop or check", 2);
+
+/** The same directory, however it is spelled: a drive letter's case, or a symlink on the way. */
+const sameDir = (a, b) => {
+  const real = (p) => (fs.existsSync(p) ? fs.realpathSync.native(p) : path.resolve(p));
+  return real(a) === real(b);
+};
 
 const listTrees = (root) => parseWorktrees(git(["worktree", "list", "--porcelain"], root));
 
@@ -143,115 +152,242 @@ function setup(cfg, root, dir) {
   console.log(dir);
 }
 
-const PID_FILE = ".dev-server.json";
 const LOG_FILE = ".dev-server.log";
+/** Starts a line `finish` repeats, because it does not show the rest of what a cleanup prints. */
+const WARNING = "worktree: warning: ";
 
 /** Exit 0 up, 3 port belongs to someone else, 1 started but unhealthy. */
 async function dev(action, dirArg, ...flags) {
-  if (!dirArg) die("usage: dev start|stop <worktree> [--port N]", 2);
-  const dir = path.resolve(dirArg);
-  const cfgServer = requireDevServer(canonicalRoot());
-  const pidFile = path.join(dir, PID_FILE);
-  let mine = null;
-  try {
-    mine = JSON.parse(fs.readFileSync(pidFile, "utf8"));
-  } catch {
-    /* no state file, or unreadable: treat as not running */
-  }
-  const pi = flags.indexOf("--port");
-  // A stop goes to the port the server was started on, which need not be the configured one.
-  const port = pi >= 0 ? Number(flags[pi + 1]) : ((action === "stop" ? mine?.port : null) ?? cfgServer.port);
-  if (!Number.isInteger(port) || port < 1024) die("--port needs an integer >= 1024", 2);
-  const s = { ...cfgServer, port };
+  const usage = "usage: dev start|stop <worktree> [--port N]";
+  if (!dirArg || !["start", "stop"].includes(action)) die(usage, 2);
+  const servers = requireServers(canonicalRoot());
+  const { value } = takeFlag(flags, "--port");
+  const port = value === undefined ? undefined : Number(value);
+  if (port !== undefined && (!Number.isInteger(port) || port < 1024 || port > 65535)) die("--port needs an integer from 1024 to 65535", 2);
+  await (action === "stop" ? devStop : devStart)(path.resolve(dirArg), servers, port);
+}
 
-  if (action === "stop") {
-    // A recorded pid may have been recycled by an unrelated process: kill it only while it is
-    // provably the one recorded (`ownsPid`). The port scan below catches the rest.
-    const recorded = Boolean(mine && isAlive(mine.pid));
-    const table = processTable();
-    const hadPid = recorded && ownsPid(mine.pid, dir, table, mine.startedAt);
-    const owned = ownedListeners(s.port, dir, { table }, hadPid ? mine.pid : undefined); // before the launcher dies and takes its path with it
-    if (hadPid) killTree(mine.pid);
-    else if (recorded) console.error(`worktree: pid ${mine.pid} in the pid file is not this worktree's server any more; not killed`);
+async function devStop(dir, servers, port) {
+  const mine = readServers(dir);
+  // A stop goes to the ports the servers were started on, which need not be the configured ones.
+  const targets = mine.length ? [...mine] : port === undefined ? servers.services : [];
+  if (port !== undefined && !targets.some((s) => s.port === port)) targets.push({ name: null, port });
+  // A recorded pid may have been recycled by an unrelated process: kill it only while it is
+  // provably the one recorded (`ownsPid`). The port scan below catches the rest.
+  const table = processTable();
+  const launchers = new Set();
+  for (const pid of new Set(mine.map((s) => s.pid))) {
+    if (!isAlive(pid)) continue;
+    if (ownsPid(pid, dir, table, mine.find((s) => s.pid === pid).startedAt)) launchers.add(pid);
+    else console.error(`worktree: pid ${pid} in the pid file is not this worktree's server any more; not killed`);
+  }
+  // Before the launchers die and take their path with them.
+  const listeners = mine.map((s) => s.listener).filter((l) => l && ownsPid(l.pid, dir, table, l.startedAt)).map((l) => l.pid);
+  const owned = new Map(targets.map((s) => [s.port, [undefined, ...launchers, ...listeners].flatMap((pid) => ownedListeners(s.port, dir, { table }, pid))]));
+  for (const pid of launchers) killTree(pid);
+
+  const survivors = [];
+  let stuck = false;
+  for (const s of targets) {
     // The pid file is only a hint: a hand-started or orphaned server has none. Find whoever
     // listens and kill it only when its command line names this worktree.
-    const r = await freePort(s.port, dir, { also: owned });
+    const r = await freePort(s.port, dir, { also: owned.get(s.port) });
     const survivor = r.foreign.find((h) => r.killed.includes(h.pid));
-    // Ours and still up: record it as the server, or the next stop could not tell whose it is.
-    if (survivor) fs.writeFileSync(pidFile, JSON.stringify({ pid: survivor.pid, port: s.port, startedAt: table.get(survivor.pid)?.started }));
-    else fs.rmSync(pidFile, { force: true });
+    if (survivor) survivors.push({ name: s.name, port: s.port, pid: survivor.pid, startedAt: table.get(survivor.pid)?.started });
     if (!r.free) {
       for (const h of r.foreign) {
         const whose = r.killed.includes(h.pid) ? "this worktree's server, which did not stop when told to; end it by hand and re-run" : "not this worktree's, left running";
-        console.error(`worktree: :${s.port} still held by pid ${h.pid}, ${whose}: ${h.cmd}`);
+        console.error(`worktree: :${portLabel(s)} still held by pid ${h.pid}, ${whose}: ${h.cmd}`);
       }
-      if (r.killed.length) throw new Exit(1); // ours, and it would not die: the dir stays locked
-      return;
+      if (r.killed.length) stuck = true;
+      continue;
     }
-    const what = hadPid || r.killed.length ? "stopped" : "nothing was running";
-    console.error(`worktree: dev server for ${dir}: ${what}; :${s.port} is free`);
-    return;
+    const what = launchers.size || r.killed.length ? "stopped" : "nothing was running";
+    console.error(`worktree: dev server ${s.name ? `${s.name} ` : ""}for ${dir}: ${what}; :${s.port} is free`);
   }
-  if (action !== "start") die("usage: dev start|stop <worktree>", 2);
+  // Ours and still up: on record as the server, or the next stop could not tell whose it is.
+  writeServers(dir, survivors);
+  if (stuck) throw new Exit(1); // ours, and it would not die: the dir stays locked
+}
 
-  const alive = mine && isAlive(mine.pid);
-  // Never overwrite the only record of a live server: that would orphan it.
-  if (alive && mine.port !== s.port) {
-    die(`this worktree's server is already running on :${mine.port}; run dev stop first, or use --port ${mine.port}`);
+async function devStart(dir, servers, port) {
+  if (port !== undefined && servers.services.length > 1) die("--port moves one server, and this repo has several: put {port:<service>} in the devServers command, and each worktree gets its own ports", 2);
+  const root = canonicalRoot();
+  const say = (list, note = "") => {
+    for (const s of list) console.log(`up: ${s.name ? `${s.name} ` : ""}http://localhost:${s.port}${note}`);
+  };
+  let mine = readServers(dir);
+  if (mine.length && !mine.some((s) => isAlive(s.pid)) && (await heldPorts(mine, 0)).length) {
+    // The command is gone and something still holds a port of it. If that is its server, a new record would orphan it.
+    await devStop(dir, servers);
+    mine = [];
   }
-  const ours = alive && mine.port === s.port;
-  if (ours && (await probe(s.port, s.health, s.expect))) {
-    return console.log(`up: http://localhost:${s.port} (already running for this worktree)`);
+  let services;
+  let started = false;
+  if (mine.some((s) => isAlive(s.pid))) {
+    // Never overwrite the only record of a live server: that would orphan it.
+    const running = mine.map((s) => s.port).join(", ");
+    if (port !== undefined && mine[0].port !== port) die(`this worktree's server is already running on :${running}; run dev stop first, or use --port ${running}`);
+    services = servers.services.flatMap((s) => mine.filter((m) => m.name === s.name).map((m) => ({ ...s, port: m.port })));
+    if (services.length !== servers.services.length) die(`this worktree's servers, on :${running}, are not the ones worktree.config.json lists now; run dev stop first`);
+    if ((await waitHealthy(services, { tries: 1 })).length === 0) return say(services, " (already running for this worktree)");
+  } else {
+    services = await startServers(root, dir, servers, port);
+    started = true;
   }
-  // Occupied means bound, whatever it answers: a 404 or 500 still owns the port.
-  if (!ours && !(await isPortFree(s.port))) {
-    console.error(`worktree: port ${s.port} is in use. Stop it, or pass --port N`);
-    reportHolders(s.port, canonicalRoot());
+
+  // Gate on the response code, not the port: a listening socket proves nothing.
+  const down = await waitHealthy(services);
+  if (started) recordListeners(dir);
+  say(services.filter((s) => !down.includes(s)));
+  if (down.length === 0) return;
+  for (const s of down) console.error(`worktree: started but not answering ${s.expect} on :${portLabel(s)}; see ${path.join(dir, LOG_FILE)}`);
+  throw new Exit(1);
+}
+
+/** Add to the record who holds each port, now that the servers are up: once the command is gone nothing else may tell whose they are.
+ *  A server that is replaced or binds later is not in it. With its command gone too, and no command line that names the
+ *  worktree, a stop leaves that one running and prints its pid. */
+function recordListeners(dir) {
+  const table = processTable();
+  writeServers(dir, readServers(dir).map((s) => {
+    const [pid] = ownedListeners(s.port, dir, { table }, s.pid);
+    return pid === undefined ? s : { ...s, listener: { pid, startedAt: table.get(pid)?.started } };
+  }));
+}
+
+/** Launch the command on ports nobody holds, and record it. Returns the services with the ports they got. */
+async function startServers(root, dir, { command, services: configured }, port) {
+  const [first] = configured;
+  const takes = takesPort(command, first);
+  // A `devServer` command without the placeholder gets its port as `-p`; with `devServers` the repo says where it goes.
+  const append = port !== undefined && port !== first.port && !takes;
+  if (append && first.name) die(`the port of ${first.name} is fixed: put {port} in the devServers command to choose it`, 2);
+  const asked = port === undefined ? configured : [{ ...first, port }];
+  const others = listTrees(root).map((t) => t.path).filter((t) => !sameDir(t, dir));
+  const claimed = claimedPorts(others);
+  const { services, taken } = await pickPorts({ command, services: asked }, claimed, { exact: port !== undefined });
+  if (taken) {
+    // Occupied means bound, whatever it answers: a 404 or 500 still owns the port.
+    const fixed = taken.name && !takesPort(command, taken);
+    const way = fixed ? `, or put {port:${taken.name}} in the devServers command to give each worktree its own` : configured.length === 1 ? ", or pass --port N" : "";
+    console.error(`worktree: port ${portLabel(taken)} is in use. Stop it${way}`);
+    if (claimed.includes(taken.port)) console.error(`worktree:   started by worktree ${others.find((t) => claimedPorts([t]).includes(taken.port))}`);
+    reportHolders(taken.port, root);
     throw new Exit(3);
   }
-
-  if (!ours) {
   const log = fs.openSync(path.join(dir, LOG_FILE), "w");
-  const [cmd, ...args] = port === cfgServer.port ? s.command : withArgs(s.command, ["-p", String(port)]);
+  const [cmd, ...args] = append ? withArgs(command, ["-p", String(port)]) : fillPorts(command, services);
   const child = spawn(cmd, args, {
     cwd: dir, detached: true, stdio: ["ignore", log, log],
     shell: process.platform === "win32", windowsHide: true,
   });
   child.unref();
-  fs.writeFileSync(pidFile, JSON.stringify({ pid: child.pid, port: s.port, startedAt: Date.now() }));
-  }
-
-  // Gate on the response code, not the port: a listening socket proves nothing.
-  for (let i = 0; i < 60; i += 1) {
-    if (await probe(s.port, s.health, s.expect)) return console.log(`up: http://localhost:${s.port}`);
-    await new Promise((r) => setTimeout(r, 1000));
-  }
-  console.error(`worktree: started but not answering ${s.expect} on :${s.port}; see ${path.join(dir, LOG_FILE)}`);
-  throw new Exit(1);
+  const startedAt = Date.now();
+  writeServers(dir, services.map((s) => ({ name: s.name, port: s.port, pid: child.pid, startedAt })));
+  return services;
 }
 
-/** Name who holds a port: pid, command line, and the worktree or checkout it belongs to. */
-function reportHolders(port, root) {
+const requireEnvironment = (root) => loadConfig(root).environment ?? die("worktree.config.json has no environment, so there is nothing to start, stop or read", 2);
+
+/** The repo's app environment for one worktree. Exit 0 done, 3 another worktree has the same address, 1 a command failed or a service is unhealthy. */
+async function env(action, dirArg) {
+  if (!dirArg || !["start", "stop", "status"].includes(action)) die("usage: env start|stop|status <worktree>", 2);
+  const root = canonicalRoot();
+  const environment = requireEnvironment(root);
+  const dir = path.resolve(dirArg);
+  if (action === "status") return console.log(JSON.stringify(await readStatus(environment, dir)));
+  if (action === "stop") {
+    const problem = await stopEnvironment(environment, dir);
+    if (problem) die(`the environment of ${dir} did not stop: ${problem}`);
+    return console.error(`worktree: environment of ${dir}: stopped`);
+  }
+  // Up already, it is not ours to stop over a clash. Unreadable counts as down: the start will show why.
+  const [others, wasUp] = await Promise.all([environmentsElsewhere(root, environment, dir), readStatus(environment, dir).then((s) => s.up, () => false)]);
+  let status;
+  try {
+    status = await startEnvironment(environment, dir);
+  } catch (e) {
+    // Two fixed ports usually clash here, in the repo's own command, which names the port and not who has it.
+    for (const o of others) console.error(`worktree: up in ${o.dir}: ${o.services.map((s) => (s.url ? `${s.name} ${s.url}` : s.name)).join(", ")}`);
+    die(e.message);
+  }
+  const clash = clashes(status.services, others);
+  for (const c of clash) console.error(`worktree: ${c.name} is at ${c.url}, and so is the environment of worktree ${c.dir}. To free it: node scripts/worktree.mjs env stop "${c.dir}"`);
+  if (clash.length) {
+    if (wasUp) die(`the environment of ${dir} was up before this start, so it is left up`, 3);
+    const problem = await stopEnvironment(environment, dir);
+    console.error(`worktree: the environment of ${dir} was ${problem ? `not stopped again: ${problem}` : "stopped again"}`);
+    throw new Exit(3);
+  }
+  if (!status.up) die(`environment.start ended well, but environment.status says the environment of ${dir} is not up`);
+  const bad = status.services.filter((s) => ["unhealthy", "starting"].includes(s.health));
+  for (const s of status.services) if (!bad.includes(s)) console.log(`up: ${s.name}${s.url ? ` ${s.url}` : ""} (${s.health})`);
+  for (const s of bad) console.error(`worktree: ${s.name} is ${s.health === "starting" ? "still starting" : s.health}${s.url ? ` at ${s.url}` : ""}`);
+  if (bad.length) throw new Exit(1);
+}
+
+/** The environments that are up in other worktrees, whoever started them: only the repo's status command knows. */
+async function environmentsElsewhere(root, environment, dir) {
+  const dirs = listTrees(root).map((t) => path.resolve(t.path)).filter((d) => fs.existsSync(d) && !sameDir(d, dir));
+  const found = await Promise.all(dirs.map(async (d) => {
+    try {
+      return { dir: d, ...(await readStatus(environment, d)) };
+    } catch (e) {
+      console.error(`worktree: warning: could not read the environment of ${d}, so a clash with it would not be seen: ${e.message}`);
+      return { dir: d, up: false };
+    }
+  }));
+  return found.filter((o) => o.up);
+}
+
+/** Before a worktree goes: a stack left behind would be in no list. A failure stops the removal only when the engine
+ *  started it; otherwise there may be none, and the command may fail only because the container engine is off. */
+async function stopEnvironmentForRemoval(environment, dir) {
+  const ours = wasStarted(dir);
+  const problem = await stopEnvironment(environment, dir);
+  if (!problem) return;
+  if (ours) die(`the environment of ${dir} did not stop: ${problem}. Its worktree is kept; fix the cause and re-run`);
+  console.error(`${WARNING}the environment of ${dir}, if it had one, may still be up. It was not started here, so its worktree is removed: ${problem}`);
+}
+
+/** Who holds a port: pid, command line, and the worktree or checkout it belongs to. */
+function holderLines(port, root) {
   const dirs = listTrees(root).map((t) => t.path);
   const held = holdersOf(port);
-  if (!held.length) console.error(`worktree:   holder unknown (could not read the process table)`);
-  for (const h of held) {
+  if (!held.length) return ["holder unknown (could not read the process table)"];
+  return held.flatMap((h) => {
     const owner = ownerOf(h.chain, dirs);
-    console.error(`worktree:   pid ${h.pid}: ${h.cmd}`);
-    console.error(`worktree:   belongs to ${owner ? `worktree/checkout ${owner}` : "no known worktree or checkout"}`);
-  }
+    return [`pid ${h.pid}: ${h.cmd}`, `belongs to ${owner ? `worktree/checkout ${owner}` : "no known worktree or checkout"}`];
+  });
 }
 
-/** Exit 0 when the configured dev port is free, 3 when held. Used to end finish-work. */
+function reportHolders(port, root) {
+  for (const line of holderLines(port, root)) console.error(`worktree:   ${line}`);
+}
+
+/** Which of the services' ports are held, after `timeoutMs` for a server that is just ending. */
+async function heldPorts(services, timeoutMs = 5000) {
+  const free = await Promise.all(services.map((s) => waitPortFree(s.port, timeoutMs)));
+  return services.filter((_, i) => !free[i]);
+}
+
+/** Exit 0 when every configured dev port is free, 3 when one is held. */
 async function portStatus() {
-  const devServer = requireDevServer(canonicalRoot());
-  if (await waitPortFree(devServer.port, 5000)) return console.log(`port ${devServer.port} is free`);
-  console.error(`worktree: port ${devServer.port} is held`);
-  reportHolders(devServer.port, canonicalRoot());
-  throw new Exit(3);
+  const root = canonicalRoot();
+  const { services } = requireServers(root);
+  const held = await heldPorts(services);
+  for (const s of services) {
+    if (!held.includes(s)) console.log(`port ${s.port} is free`);
+    else {
+      console.error(`worktree: port ${portLabel(s)} is held`);
+      reportHolders(s.port, root);
+    }
+  }
+  if (held.length) throw new Exit(3);
 }
 
-/** The one removal, for finish-work and the factory: stop the branch's dev server, then remove its worktree. */
+/** The one removal, for finish-work and the factory: stop the branch's dev servers and environment, then remove its worktree. */
 async function removeTree(root, branch) {
   const tree = listTrees(root).find((t) => t.branch === branch);
   if (!tree) {
@@ -266,8 +402,11 @@ async function removeTree(root, branch) {
   if (isInside(process.cwd(), tree.path)) {
     die(`cwd ${process.cwd()} is inside ${tree.path}. Run from the main checkout: ${root}`, 4);
   }
-  // A repo with no devServer has nothing to stop; only the direct dev commands refuse.
-  if (loadConfig(root).devServer) await dev("stop", tree.path);
+  const cfg = loadConfig(root);
+  const servers = serversOf(cfg);
+  // A repo with no server has nothing to stop, unless one is on record from before the config dropped it.
+  if (servers || readServers(tree.path).length) await devStop(path.resolve(tree.path), servers);
+  await stopEnvironmentForRemoval(cfg.environment, path.resolve(tree.path));
   fs.rmSync(path.join(tree.path, LOG_FILE), { force: true }); // our own state must not block removal
   // No --force: a dirty tree is refused, never destroyed.
   const dirty = git(["-C", tree.path, "status", "--porcelain"], root);
@@ -543,7 +682,6 @@ function finishEnv(root, cfg) {
   const tickets = ghApi(root);
   const { api, pages } = tickets;
   const here = fileURLToPath(import.meta.url);
-  const sub = (args) => spawnSync(process.execPath, [here, ...args], { cwd: root, encoding: "utf8" });
   const dir = (d) => path.resolve(process.cwd(), d);
   return {
     base: cfg.base ?? "main",
@@ -588,11 +726,13 @@ function finishEnv(root, cfg) {
     gate: (pr, sha, waiver) => gateWithWaiver(String(pr), sha, waiver),
     merge: (pr, title, sha) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", "merge_method=squash", "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
     teardown: async (branch) => {
-      const r = sub(["cleanup", branch]);
+      // No limit on the whole: each step in there has its own, and a stop killed half-way leaves containers behind.
+      const r = spawnSync(process.execPath, [here, "cleanup", branch], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...UNCAPPED });
       if (r.error) return { ok: false, reason: `could not run cleanup: ${r.error.message}` };
       const lines = r.stderr.split("\n").filter(Boolean);
       const kept = lines.find((l) => l.includes("kept local branch"));
-      return { ok: r.status === 0, reason: kept ?? lines.at(-1) ?? `exit ${r.status}` };
+      const warnings = lines.filter((l) => l.startsWith(WARNING)).map((l) => l.slice(WARNING.length));
+      return { ok: r.status === 0, reason: kept ?? lines.at(-1) ?? `exit ${r.status}`, warnings };
     },
     sync: () => out("git", ["pull", "--ff-only"]),
     next: (finished) => reportNext(tickets, { finished }),
@@ -601,11 +741,17 @@ function finishEnv(root, cfg) {
       const s = api([`repos/{owner}/{repo}/commits/${sha}/status`]);
       return { total: s.total_count ?? s.statuses?.length ?? 0, state: s.state };
     },
-    port: () => {
-      if (!cfg.devServer) return null;
-      const r = sub(["port"]);
-      if (r.error) return { number: cfg.devServer.port, free: false, detail: r.error.message };
-      return { number: cfg.devServer.port, free: r.status === 0, detail: r.stderr.trim().split("\n").slice(1).join(" ") || r.stderr.trim() };
+    ports: async () => {
+      const services = serversOf(cfg)?.services ?? [];
+      const held = await heldPorts(services);
+      const holder = (s) => {
+        try {
+          return holderLines(s.port, root).join(" ");
+        } catch (e) {
+          return `could not read who holds it (${failure(e)})`; // the PR is landed, so this is a note
+        }
+      };
+      return services.map((s) => (held.includes(s) ? { label: portLabel(s), free: false, detail: holder(s) } : { label: portLabel(s), free: true, detail: "" }));
     },
   };
 }
@@ -677,6 +823,7 @@ try {
   else if (cmd === "name") name(...rest);
   else if (cmd === "create") create(...rest);
   else if (cmd === "dev") await dev(...rest);
+  else if (cmd === "env") await env(...rest);
   else if (cmd === "remove") await remove(...rest);
   else if (cmd === "cleanup") await cleanup(...rest);
   else if (cmd === "port") await portStatus();
@@ -689,7 +836,7 @@ try {
   else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> [--port N] | env start|stop|status <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

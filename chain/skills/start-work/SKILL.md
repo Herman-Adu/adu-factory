@@ -55,18 +55,21 @@ the config's `copy` files if present and runs its `postSetup` commands (for exam
 absolute path. Do not `cd` there: a `cd` does not persist between tool calls,
 so every later station addresses the worktree by absolute path.
 
-## 4. Dev server (a step, not a favour)
+## 4. Servers (a step, not a favour)
+
+Run the line for each block `worktree.config.json` has, the environment first:
 
 ```bash
-node scripts/worktree.mjs dev start "<absolute worktree path>"
+node scripts/worktree.mjs env start "<absolute worktree path>"   # "environment"
+node scripts/worktree.mjs dev start "<absolute worktree path>"   # "devServer" or "devServers"
 ```
 
-Only when `worktree.config.json` has a `devServer`; without one, skip this step and
-report `Servers: none (no devServer configured)`. Quote the path; Windows paths
-contain spaces. Gates on the configured health route answering the configured
-status, not on an open port. Exit `0` up; `3` another process owns the dev port
-(say so; offer to stop it, or re-run with `--port <N>`); `1` started but unhealthy
-(see `<worktree>/.dev-server.log`). A non-zero exit does not fail the station: the
+With none of them, skip this step and report `Servers: none (none configured)`.
+Quote the path; Windows paths contain spaces. `env start` can take minutes: run it in the
+background and wait for its exit. Both gate on health, not on an open port. Exit `0` up, with
+the URLs on stdout; `3` a port or address is taken, and the message names the holder (say so;
+offer to stop it, or what the message suggests); `1` failed or unhealthy (for `dev`, see
+`<worktree>/.dev-server.log`). A non-zero exit does not fail the station: the
 worktree is the artifact.
 
 ## 5. Report, then stop
@@ -76,7 +79,7 @@ Branch:   <branch>
 Base:     origin/<base>
 Worktree: <absolute path>
 Issue:    #<n> <title>
-Servers:  <dev verdict>
+Servers:  <verdict and URLs>
 ```
 
 Then run `node scripts/worktree.mjs rungs <n>` and paste its stdout verbatim as

@@ -400,9 +400,14 @@ describe("what install copies is self-contained", () => {
   it("the config the engine returns is the one config.d.mts declares: tsc checks this literal, the run checks the engine", () => {
     const declared: Required<ChainConfig> = {
       schemaVersion: 1, base: "main", copy: [], postSetup: [], review: "copilot", verify: { steps: ["test"], env: {} },
-      devServer: { command: ["x"], port: 3000, health: "/", expect: 200 },
+      devServer: { command: ["x"], port: 3000, health: "/", expect: 200 }, devServers: null, environment: null,
     };
     assert.deepEqual(parseConfig({ schemaVersion: 1, devServer: { command: ["x"], port: 3000 }, verify: { steps: ["test"] } }), declared);
+    const several: Required<ChainConfig> = {
+      ...declared, devServer: null, devServers: { command: ["x"], services: [{ name: "web", port: 3000, health: "/", expect: 200 }] },
+      environment: { start: ["a"], stop: ["b"], status: ["c"] },
+    };
+    assert.deepEqual(parseConfig({ schemaVersion: 1, devServers: { command: ["x"], services: [{ name: "web", port: 3000 }] }, environment: several.environment, verify: { steps: ["test"] } }), several);
   });
 
   it("the manifest imports nothing: sync makes scripts/ from it, so it must load while scripts/ is missing or broken", () => {

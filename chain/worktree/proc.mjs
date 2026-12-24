@@ -1,6 +1,6 @@
 // Process helpers shared by worktree.mjs and boot-check.mjs.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import net from "node:net";
 
 /** True when something answers `expect` (default 200) on http://localhost:<port><route>. */
@@ -243,4 +243,107 @@ export async function freePort(port, dir, { timeoutMs = 10000, kill = killTree, 
   const free = await waitPortFree(port, timeoutMs);
   const foreign = free ? [] : holdersOf(port, deps);
   return { killed, foreign, free };
+}
+
+// ---- Running one of the repo's own commands to its end -------------------------------------
+
+/** What a killed command, or a pipe one of its children still holds, gets to close. */
+const GRACE_MS = 3000;
+
+// On POSIX each command is a process group of its own, so that the whole of it can be killed. Such a group does not get the
+// terminal's Ctrl-C, so it is passed on; and once the commands have ended this process ends by it too, or it would
+// take the interrupted command for a failed one and go on to its next step. On Windows a Ctrl-C ends this process at once,
+// but a piped command has no console in common with it and runs on to its own end.
+const running = new Set();
+let interrupted = null;
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+function signalGroup(pid, signal) {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    /* it has ended */
+  }
+}
+
+function passOn(signal) {
+  interrupted = signal;
+  for (const pid of running) signalGroup(pid, signal);
+}
+
+function trackGroup(pid) {
+  if (running.size === 0) for (const signal of SIGNALS) process.on(signal, passOn);
+  running.add(pid);
+}
+
+/** Returns true when this process is ending by a signal, and nothing more may be done. */
+function untrackGroup(pid) {
+  if (!running.delete(pid)) return false;
+  if (running.size === 0) {
+    for (const signal of SIGNALS) process.off(signal, passOn);
+    if (interrupted) process.kill(process.pid, interrupted);
+  }
+  return interrupted !== null;
+}
+
+/**
+ * Run a command to its end, or to `limit` ms, when its process tree is killed (on POSIX, its process group).
+ * Its output goes to stderr as it comes, but with "capture" its stdout is returned instead. "inherit" is for a command that may
+ * leave a process running in the background: that one keeps its output, which a pipe to this process would break.
+ * @param {{ cwd: string, limit: number, output?: "show" | "capture" | "inherit" }} options
+ * @returns {Promise<{ ok: boolean, stdout: string, problem: string }>} `problem` is one line: the command, how it failed and,
+ *   unless its output is inherited, the last it said
+ */
+export function runCommand(command, { cwd, limit, output = "show" }) {
+  const shell = process.platform === "win32"; // it finds pnpm.cmd and the like
+  const [cmd, args] = shell ? [command.join(" "), []] : [command[0], command.slice(1)];
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd, shell, detached: !shell, windowsHide: true, stdio: output === "inherit" ? ["ignore", 2, 2] : ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let last = "";
+    let timedOut = false;
+    let grace;
+    const show = (text) => {
+      process.stderr.write(text);
+      last = (last + text).slice(-4000);
+    };
+    child.stdout?.setEncoding("utf8").on("data", (d) => {
+      if (output === "capture") stdout += d;
+      else show(d);
+    });
+    child.stderr?.setEncoding("utf8").on("data", show);
+
+    if (!shell && child.pid) trackGroup(child.pid);
+
+    const finish = (how) => {
+      clearTimeout(timer);
+      clearTimeout(grace);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      if (untrackGroup(child.pid)) return;
+      const said = last.trim().split(/\r?\n/).at(-1).trim();
+      resolve({ ok: how === null, stdout, problem: how === null ? "" : `\`${command.join(" ")}\` ${how}${said ? `: ${said}` : ""}` });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child.pid);
+      // The command's own end says nothing about its children, so what is left of the group is killed outright.
+      grace = setTimeout(() => {
+        if (!shell) signalGroup(child.pid, "SIGKILL");
+        finish(`did not end within ${limit / 60_000} minutes and was killed`);
+      }, GRACE_MS);
+    }, limit);
+    const ended = (code, signal) => {
+      if (!timedOut) finish(code === 0 ? null : `failed (${code === null ? signal : `exit ${code}`})`);
+    };
+    child.once("error", (e) => finish(`could not run (${e.message})`));
+    child.once("close", ended);
+    // A process left running in the background can hold the pipes, and `close` waits for them.
+    child.once("exit", (code, signal) => {
+      if (timedOut) return;
+      clearTimeout(timer);
+      grace = setTimeout(() => ended(code, signal), GRACE_MS);
+    });
+  });
 }

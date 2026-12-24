@@ -34,6 +34,7 @@ function world(over = {}) {
     tipAfterTeardown: null,
     localTip: null,
     next: () => [],
+    ports: [],
     review: "copilot",
     ...over,
   };
@@ -73,7 +74,7 @@ function world(over = {}) {
     sync: () => calls.push("sync"),
     remoteBranchGone: () => true,
     deployStatus: () => ({ total: 0, state: "pending" }),
-    port: () => null,
+    ports: async () => w.ports,
     next: (finished) => { asked.push({ finished, tornDown: calls.includes("teardown") }); return w.next(); },
   };
   return { env, calls, lines, asked, w, clock: () => clock };
@@ -436,6 +437,12 @@ describe("finish: merging and tearing down", () => {
 
 describe("finish: a re-run after the merge", () => {
   const merged = { ...PR, state: "closed", merged: true, merged_at: "2026-01-02T00:00:00Z", draft: false, merge_commit_sha: MERGED };
+
+  it("reports each configured port, and who holds one", async () => {
+    const { env, lines } = world({ pr: { ...PR, state: "closed", merged: true, merge_commit_sha: MERGED }, prs: [{ ...PR, state: "closed", merged_at: "2026-12-24" }], ports: [{ label: "3000 (web)", free: true, detail: "" }, { label: "1337 (api)", free: false, detail: "pid 5: node" }] });
+    await finish("7", env);
+    expect(lines.filter((l) => l.startsWith("ok    port"))).toEqual(["ok    port      3000 (web) is free", "ok    port      1337 (api) is held, left running: pid 5: node"]);
+  });
 
   it("goes straight to teardown, with no checks, gate or merge", async () => {
     const { env, calls } = world({ prs: [merged], pr: merged });
