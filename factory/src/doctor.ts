@@ -74,18 +74,18 @@ export function checkLockBehind(probe: Probe, lock: Lock | null = readLock(probe
   }
 }
 
-/** A chain or agent file whose hash no longer matches the lock was edited locally (or is gone). */
+/** A chain, factory or agent file whose hash no longer matches the lock was edited locally (or is gone). */
 export function checkChainEdited(probe: Probe, lock: Lock | null = readLock(probe)): Finding {
   const name = "chain-edited";
   if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
-  const files: Record<string, string> = { ...lock.chain };
+  const files: Record<string, string> = { ...lock.chain, ...lock.factory };
   for (const [f, h] of Object.entries(lock.agents ?? {})) files[`factory/agents/${f}`] = h;
   const edited: string[] = [];
   for (const [rel, hash] of Object.entries(files)) {
     const text = probe.read(rel);
     if (text === null || hashText(text) !== hash) edited.push(rel);
   }
-  if (edited.length === 0) return ok(name, `${Object.keys(files).length} chain and agent file(s) match the lock`);
+  if (edited.length === 0) return ok(name, `${Object.keys(files).length} chain, factory and agent file(s) match the lock`);
   const shown = edited.slice(0, 5).join(", ") + (edited.length > 5 ? `, and ${edited.length - 5} more` : "");
   return fail(name, `edited or missing against the lock: ${shown}`, "these are template-owned: revert them, or change the template and re-install");
 }
@@ -139,11 +139,17 @@ function judgeChecks(probe: Probe, pm: PackageManager): Finding {
 /** The jobs of a workflow: the name each reports its check under (`name:`, else its id), and its own `if`. */
 function jobsOf(workflow: string): Array<{ check: string; condition: string }> {
   const section = /^jobs:[ \t]*\n((?:[ \t]+.*(?:\n|$)|[ \t]*\n)*)/m.exec(workflow)?.[1] ?? "";
-  return [...section.matchAll(/^ {2}([\w-]+):[ \t]*(?:\n|$)((?: {3,}.*(?:\n|$)|[ \t]*\n)*)/gm)].map(([, id = "", block = ""]) => ({
-    check: /^ {4}name:[ \t]*(["']?)(.+?)\1[ \t]*$/m.exec(block)?.[2] ?? id,
-    condition: /^ {4}if:[ \t]*(.+)$/m.exec(block)?.[1] ?? "",
-  }));
+  // A file may indent by any width, so a level is as deep as its first line.
+  const depth = (text: string) => /^( +)\S/m.exec(text)?.[1]?.length ?? 1;
+  const pad = depth(section);
+  return [...section.matchAll(new RegExp(`^ {${pad}}([\\w-]+):[ \\t]*(?:\\n|$)((?: {${pad + 1},}.*(?:\\n|$)|[ \\t]*\\n)*)`, "gm"))].map(([, id = "", block = ""]) => {
+    const value = (key: string) => new RegExp(`^ {${depth(block)}}${key}:[ \\t]*(.+?)[ \\t]*$`, "m").exec(block)?.[1];
+    return { check: value("name")?.replace(/^(["'])(.*)\1$/, "$2") ?? id, condition: value("if") ?? "" };
+  });
 }
+
+/** Comments dropped: they name jobs and commands too, and must not satisfy the contract. */
+const withoutComments = (workflow: string) => workflow.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).map((l) => l.replace(/\s+#.*$/, "")).join("\n");
 
 /**
  * May a job of this name report this check? A matrix job without its own `name:` reports `<job> (<values>)`, a job of a
@@ -152,6 +158,12 @@ function jobsOf(workflow: string): Array<{ check: string; condition: string }> {
 function reportsAs(job: string, check: string): boolean {
   const literal = job.split(/\$\{\{.*?\}\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return new RegExp(`^${literal.join(".*")}( \\(.*| / .*)?$`).test(check);
+}
+
+/** Which of these check names no job of these workflows reports, and the names the jobs do report. */
+export function unreportedChecks(workflows: string[], required: string[]): { missing: string[]; reported: string[] } {
+  const reported = [...new Set(workflows.flatMap((w) => jobsOf(withoutComments(w))).map((j) => j.check))];
+  return { missing: required.filter((name) => !reported.some((job) => reportsAs(job, name))), reported };
 }
 
 /**
@@ -163,8 +175,7 @@ function reportsAs(job: string, check: string): boolean {
 export function checkCiContract(workflow: string | null, pm: PackageManager | null, required: string[]): Finding {
   const name = "ci-contract";
   if (workflow === null) return fail(name, ".github/workflows/ci.yml is missing", "add a workflow with a job that runs the verify script; see the template's .github/workflows/ci.yml");
-  // Comments are dropped first: the workflow's own comments name ready_for_review and the commands, and must not satisfy the contract.
-  workflow = workflow.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).map((l) => l.replace(/\s+#.*$/, "")).join("\n");
+  workflow = withoutComments(workflow);
   const problems: string[] = [];
   const jobs = jobsOf(workflow).filter((j) => required.some((name) => reportsAs(j.check, name)));
   if (required.length > 0 && jobs.length === 0) problems.push(`no job named ${required.map((n) => `\`${n}\``).join(" or ")}`);
@@ -182,18 +193,53 @@ export function checkCiContract(workflow: string | null, pm: PackageManager | nu
     : fail(name, problems.join("; "), `${pm?.name === "npm" ? "copy the template's .github/workflows/ci.yml, or " : ""}apply the fix named above to yours`);
 }
 
-const SCRIPTS = { verify: "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull" };
+/** The `package.json` scripts the chain calls by name, and what each has to be. */
+export const CHAIN_SCRIPTS: Record<string, string> = { verify: "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull" };
 
 /** The `package.json` scripts the chain calls, `zod`, and the `.nvmrc` CI reads. */
 export function checkPackage(probe: Probe, pm: PackageManager | null): Finding[] {
   const pkg = parseJson(probe.read("package.json")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> } | undefined;
   if (pkg === undefined) return [fail("package-json", "package.json is missing or unreadable", "add one with the scripts and `zod` the install printed")];
   const out: Finding[] = [];
-  const missing = Object.entries(SCRIPTS).filter(([k, v]) => pkg.scripts?.[k] !== v).map(([k, v]) => `"${k}": "${v}"`);
+  const missing = Object.entries(CHAIN_SCRIPTS).filter(([k, v]) => pkg.scripts?.[k] !== v).map(([k, v]) => `"${k}": "${v}"`);
   out.push(missing.length === 0 ? ok("package-scripts", "the chain's package.json scripts are present") : fail("package-scripts", `missing or different: ${missing.join(", ")}`, "add them to package.json `scripts`"));
   out.push(pkg.dependencies?.["zod"] !== undefined || pkg.devDependencies?.["zod"] !== undefined ? ok("zod", "zod is a dependency") : fail("zod", "zod is not a dependency", pm === null ? "add zod to package.json `dependencies`" : [...pm.add, "zod"].join(" ")));
   out.push(probe.read(".nvmrc") !== null ? ok("nvmrc", ".nvmrc is present") : fail("nvmrc", ".nvmrc is missing; CI's setup-node reads it", "add .nvmrc with Node's major (24 or later)"));
   return out;
+}
+
+/** A flag that sends the package manager to another package.json, or lets a script be missing. */
+const ELSEWHERE = /^(-w|-C|-F|-r|--(workspaces?|workspace-root|prefix|dir|cwd|filter|recursive|if-present)(=.*)?)$/;
+
+/** The root's package.json scripts a command of checks.json is sure to need. One it cannot tell, such as `pnpm tsc` or a call in another folder, is left out. */
+function scriptsNeeded(command: string, pm: PackageManager): string[] {
+  const parts = command.replace(/["']/g, "").split(/[&|;()]+/).map((part) => ownWords(part.trim().split(/\s+/)));
+  if (parts.some(([tool]) => tool === "cd" || tool === "pushd")) return [];
+  return parts.flatMap(([tool, ...rest]) => {
+    const end = rest.indexOf("--");
+    const args = end === -1 ? rest : rest.slice(0, end);
+    if (tool !== pm.name || args.some((a) => ELSEWHERE.test(a))) return [];
+    const [verb, script] = args.filter((a) => !a.startsWith("-"));
+    if (verb === "test") return ["test"];
+    return (verb === "run" || verb === "run-script") && script !== undefined ? [script] : [];
+  });
+}
+
+/** Every check must name a script that exists: a step of `verify`, and a command in factory/checks.json. None without a package.json, which has its own finding. */
+export function checkScripts(probe: Probe, pm: PackageManager | null, steps: string[]): Finding[] {
+  const name = "check-scripts";
+  const pkg = parseJson(probe.read("package.json")) as { scripts?: Record<string, string> } | undefined;
+  if (pkg === undefined) return [];
+  const checks = ChecksSchema.safeParse(parseJson(probe.read("factory/checks.json")));
+  // `yarn run` starts an installed command too.
+  const missing = (script: string) => pkg.scripts?.[script] === undefined && !(pm?.name === "yarn" && probe.read(`node_modules/.bin/${script}`) !== null);
+  const problems = [
+    ...steps.filter((s) => pkg.scripts?.[s] === undefined).map((s) => `\`${s}\` in worktree.config.json verify.steps`),
+    ...(checks.success && pm !== null ? checks.data.checks : []).flatMap((c) => scriptsNeeded(c.command, pm as PackageManager).filter(missing).map((s) => `\`${s}\` in factory/checks.json (${c.name}: ${c.command})`)),
+  ];
+  return [problems.length === 0
+    ? ok(name, "every check names a package.json script that exists")
+    : fail(name, `package.json has no script ${problems.join(", ")}`, "add the script, or name the one this repo has")];
 }
 
 /** The queue label and the waiting labels must exist on the repo. */
@@ -280,7 +326,7 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
   const lock = readLock(probe);
   const { finding: packageManager, pm } = checkPackageManager(probe);
   const { finding: chainConfig, chain } = checkChainConfig(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), checkIgnore(probe)];
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding, unread = warn) => {
     if (probe.repo === null) return out.push(unread(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {

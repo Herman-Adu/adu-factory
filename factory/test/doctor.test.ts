@@ -8,7 +8,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
-  checkAddenda, checkAdminBypass, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks,
+  checkAddenda, checkAdminBypass, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, unreportedChecks,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
@@ -170,6 +170,11 @@ describe("chain edited", () => {
     const f = probe({ "factory.lock.json": lock({ chain: { "scripts/a.mjs": sha("x\ny\n") }, agents: { "b.agent.md": sha("z") } }), "scripts/a.mjs": "x\r\ny\r\n", "factory/agents/b.agent.md": "z" });
     assert.equal(checkChainEdited(f).level, "ok");
   });
+  it("fails on an edit in the factory's own code", () => {
+    const f = checkChainEdited(probe({ "factory.lock.json": lock({ factory: { "factory/src/gate.ts": sha("x") } }), "factory/src/gate.ts": "edited" }));
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /factory\/src\/gate\.ts/);
+  });
   it("fails on an edited or missing file and names it", () => {
     const f = checkChainEdited(probe({ "factory.lock.json": lock({ chain: { "scripts/a.mjs": sha("x"), "scripts/b.mjs": sha("y") } }), "scripts/a.mjs": "edited" }));
     assert.equal(f.level, "fail");
@@ -298,6 +303,40 @@ describe("addenda", () => {
     fs.writeFileSync(path.join(dir, "factory.lock.json"), lock({ agents: { "approver.agent.md": sha("a") }, addenda: { "approver.addendum.md": sha("x") } }));
     assert.match(checkAddenda(realProbe(dir)).message, /changed since it was pinned/);
     assert.deepEqual(realProbe(dir).list("factory/none"), []);
+  });
+});
+
+describe("the scripts the checks name", () => {
+  const scripts = { typecheck: "tsc", test: "node --test" };
+  const at = (commands: string[], pm = npm, files: Record<string, string> = {}, steps: string[] = []) => checkScripts(probe({
+    "package.json": JSON.stringify({ scripts }), ...files,
+    "factory/checks.json": JSON.stringify({ schemaVersion: 1, checks: commands.map((command) => ({ name: "c", command, timeoutSeconds: 1 })) }),
+  }), pm, steps)[0]!;
+  it("fails naming a verify step and a check whose script is missing", () => {
+    const f = at(["npm run typecheck", "npm run lint"], npm, {}, ["test", "e2e"]);
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /`e2e` in worktree\.config\.json verify\.steps, `lint` in factory\/checks\.json \(c: npm run lint\)/);
+    assert.doesNotMatch(f.message, /`test`|`typecheck`/);
+  });
+  it("finds one behind flags, a variable and another command, and in `test` without `run`", () => {
+    for (const c of ["CI=1 npm run --silent lint", "npm test && npm run lint -- --fix", '"npm" run-script lint']) assert.match(at([c]).message, /`lint`/, c);
+    const none = checkScripts(probe({ "package.json": "{}", "factory/checks.json": JSON.stringify({ schemaVersion: 1, checks: [{ name: "c", command: "pnpm test", timeoutSeconds: 1 }] }) }), pnpm, []);
+    assert.match(none[0]!.message, /`test`/);
+  });
+  it("is ok when they exist, and does not guess at a command that may run something else", () => {
+    for (const c of ["npm run typecheck", "npm test", "npx eslint .", "node x.mjs", "npm run lint -w web", "npm --prefix web run lint", "cd web && npm run lint", "npm run lint --if-present"]) assert.equal(at([c]).level, "ok", c);
+    for (const c of ["pnpm eslint .", "pnpm --filter web run lint", "pnpm -r run lint"]) assert.equal(at([c], pnpm).level, "ok", c);
+    assert.equal(at(["yarn run eslint"], yarn1, { "node_modules/.bin/eslint": "" }).level, "ok");
+    assert.equal(at(["yarn run lint"], yarn1).level, "fail");
+  });
+  it("leaves a missing package.json to its own finding", () => assert.deepEqual(checkScripts(probe({}), npm, ["test"]), []));
+});
+
+describe("the check names the workflows report", () => {
+  it("names each that no job reports, whatever the indentation", () => {
+    const wf = "on: push\njobs:\n    # verify:\n    build:\n        name: Verify\n        steps: []\n    qa:\n        steps: []\n";
+    assert.deepEqual(unreportedChecks([wf], ["verify", "qa", "Verify"]), { missing: ["verify"], reported: ["Verify", "qa"] });
+    assert.deepEqual(unreportedChecks([currentCi, "jobs:\r\n  conventions:\r\n    runs-on: x\r\n"], ["verify", "conventions"]).missing, []);
   });
 });
 

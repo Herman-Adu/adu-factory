@@ -4,9 +4,9 @@
   "concurrency": 2,
   "maxRounds": 2,
   "autoMerge": false,
-  "surfaces": ["contract", "ui", "strapi-schema", "strapi-content", "security", "content", "infra", "docs"],
-  "exclusiveSurfaces": ["strapi-schema"],
-  "riskFloor": { "security": "high", "strapi-schema": "high", "infra": "high", "contract": "medium" },
+  "surfaces": ["contract", "ui", "schema", "security", "content", "infra", "docs"],
+  "exclusiveSurfaces": ["schema"],
+  "riskFloor": { "security": "high", "schema": "high", "infra": "high", "contract": "medium" },
   "protectedPaths": ["factory/**", ".github/**", ".claude/**", "worktree.config.json", "scripts/worktree.mjs", "scripts/worktree/**"],
   "models": {
     "intake": "strong",
@@ -23,7 +23,7 @@
     "bySurface": {
       "ui": ["reviewer-ui", "reviewer-ux"],
       "security": ["reviewer-security"],
-      "strapi-schema": ["reviewer-schema"]
+      "schema": ["reviewer-schema"]
     },
     "byRisk": {
       "high": ["reviewer-security"]

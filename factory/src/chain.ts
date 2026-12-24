@@ -13,10 +13,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { readPackageManager, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
-import { chainFiles, render, settingsText, shippedBefore, starterRepo, withStopHook } from "./chain-manifest.mjs";
+import { chainFiles, factoryFiles, render, settingsText, shippedBefore, starterRepo, withStopHook } from "./chain-manifest.mjs";
 import { assertRegularPath, lstatOrNull } from "./agents.ts";
 import type { FactoryLock, StarterLock } from "./schemas.ts";
-import { worktreeConfigStarter } from "./starters.ts";
+import { readScripts, worktreeConfigStarter } from "./starters.ts";
 
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 
@@ -71,7 +71,7 @@ export interface StaleStarter {
 }
 
 /** What the last install's lock says of the chain; empty with no lock. */
-export type PreviousInstall = Partial<Pick<FactoryLock, "sha" | "chain" | "starters" | "repo">>;
+export type PreviousInstall = Partial<Pick<FactoryLock, "sha" | "chain" | "factory" | "starters" | "repo">>;
 
 /**
  * What to do with one starter, and what the lock keeps of it: the whole rule, no file access.
@@ -119,13 +119,36 @@ export function templateHistory(template: string, from: string): string[] {
   }
 }
 
+/** An install of the chain, decided and not yet done. */
+export interface ChainPlan extends ChainInstall {
+  /** Every file to write, path to text. */
+  writes: Map<string, string>;
+}
+
+/** Decides and does it. */
+export function installChain(...args: Parameters<typeof planChain>): ChainInstall {
+  const plan = planChain(...args);
+  applyChain(args[1], plan);
+  return plan;
+}
+
+export function applyChain(target: string, { writes, removed }: ChainPlan): void {
+  for (const [rel, text] of writes) {
+    const to = path.join(target, rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, text);
+  }
+  for (const rel of removed) fs.rmSync(path.join(target, rel));
+}
+
 /**
+ * Writes nothing: whatever is wrong with the target throws here, before it is touched.
  * @param lock what the last install's lock recorded, if there is one
  * @param repo `owner/name` of the target, for `{{repo}}` in starters; null uses the last install's name, else a placeholder
  * @param history the texts the template has shipped for a starter; asked only when the lock has no hash for it
  * @param pm the target's package manager, for the commands in worktree.config.json
  */
-export function installChain(template: string, target: string, lock: PreviousInstall | undefined, repo: string | null, history: (from: string) => string[] = () => [], pm: PackageManager = readPackageManager(target)): ChainInstall {
+export function planChain(template: string, target: string, lock: PreviousInstall | undefined, repo: string | null, history: (from: string) => string[] = () => [], pm: PackageManager = readPackageManager(target)): ChainPlan {
   const previous = lock ?? {};
   const list = chainFiles(template);
   // Everything is checked before anything is written: a symlink must stop the install, not half-apply it.
@@ -137,12 +160,8 @@ export function installChain(template: string, target: string, lock: PreviousIns
     if (link) throw new Error(`${link} is a symlink; the install writes real files inside the target only. Replace it with a real directory and re-run`);
   }
 
-  const result: ChainInstall = { files: {}, starterLock: {}, repo: starterRepo(repo, previous.repo), starters: { written: [], updated: [], current: [], kept: [], deleted: [], stale: [] }, config: "kept", removed: [], warnings: [], settings: "unchanged" };
-  const write = (rel: string, text: string) => {
-    const to = path.join(target, rel);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.writeFileSync(to, text);
-  };
+  const result: ChainPlan = { writes: new Map(), files: {}, starterLock: {}, repo: starterRepo(repo, previous.repo), starters: { written: [], updated: [], current: [], kept: [], deleted: [], stale: [] }, config: "kept", removed: [], warnings: [], settings: "unchanged" };
+  const write = (rel: string, text: string) => void result.writes.set(rel, text);
 
   for (const f of list) {
     const bytes = fs.readFileSync(path.join(template, f.from));
@@ -157,7 +176,7 @@ export function installChain(template: string, target: string, lock: PreviousIns
     const have = fs.existsSync(at) ? render(fs.readFileSync(at)) : null;
     if (f.kind === "config") {
       if (have !== null) continue;
-      write(f.to, worktreeConfigStarter(text, pm));
+      write(f.to, worktreeConfigStarter(text, pm, readScripts(target)));
       result.config = "written";
       continue;
     }
@@ -174,7 +193,7 @@ export function installChain(template: string, target: string, lock: PreviousIns
 
   // A skill or doc the template dropped must not linger. Only a file still exactly as it was
   // installed is removed; one the project edited is reported and left.
-  const shipped = new Set(list.map((f) => f.to));
+  const shipped = new Set([...list.map((f) => f.to), ...factoryFiles(template)]);
   for (const [rel, hash] of Object.entries(shippedBefore(previous))) {
     if (shipped.has(rel)) continue;
     // The lock is data in the target: a path that leaves the target is never touched.
@@ -191,7 +210,6 @@ export function installChain(template: string, target: string, lock: PreviousIns
     }
     if (!fs.existsSync(at)) continue;
     if (sha256(fs.readFileSync(at, "utf8").replace(/\r\n/g, "\n")) === hash) {
-      fs.rmSync(at);
       result.removed.push(rel);
     } else {
       result.warnings.push(`${rel} is no longer shipped but was edited locally, so it was left in place`);

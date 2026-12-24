@@ -145,6 +145,8 @@ export const FactoryLockSchema = z.object({
   addenda: z.record(z.string(), z.string()).optional(),
   /** The work chain's owned files, path to sha256: what a later install may safely remove. */
   chain: z.record(z.string(), z.string()).optional(),
+  /** The factory's code (src, bin, dashboard), path to sha256. Absent in an older lock. */
+  factory: z.record(z.string(), z.string()).optional(),
   /** The files the project may edit. Absent in an older lock. */
   starters: z.record(z.string(), StarterLockSchema).optional(),
   /** The `owner/name` starters were filled with, null for the placeholder. */

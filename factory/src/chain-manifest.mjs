@@ -66,6 +66,13 @@ export function chainFiles(root) {
   return files;
 }
 
+/**
+ * The factory's own code, which lands where it lies here. Agents are apart: install replaces that directory whole.
+ * @param {string} root the template checkout
+ * @returns {string[]}
+ */
+export const factoryFiles = (root) => ["factory/src", "factory/bin", "factory/dashboard"].flatMap((dir) => walk(root, dir));
+
 /** The Stop hook that refuses a station turn without the rung block. */
 export const STOP_HOOK_COMMAND = 'node "$CLAUDE_PROJECT_DIR/scripts/rungs-stop-hook.mjs"';
 
@@ -98,11 +105,12 @@ export function repoOfRemote(url) {
 }
 
 /**
- * Every chain file a lock says was installed, path to the sha256 it has while unedited. A starter with
+ * Every file of the chain and of the factory's code a lock says was installed, path to the sha256 it has while unedited. A starter with
  * no text on record gets "", which matches no file, so it counts as edited.
  */
 export const shippedBefore = (lock) => ({
   ...lock.chain,
+  ...lock.factory,
   ...Object.fromEntries(Object.entries(lock.starters ?? {}).map(([rel, s]) => [rel, s.text ?? ""])),
 });
 

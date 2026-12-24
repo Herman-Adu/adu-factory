@@ -5,8 +5,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { parseConfig } from "../../scripts/worktree/config.mjs";
-import { ChecksSchema } from "../src/schemas.ts";
-import { checksStarter, worktreeConfigStarter } from "../src/starters.ts";
+import { ChecksSchema, ConfigSchema } from "../src/schemas.ts";
+import { checksStarter, configStarter, worktreeConfigStarter } from "../src/starters.ts";
 import { npm, pnpm, yarn1, yarn4 } from "./package-managers.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
@@ -31,4 +31,33 @@ describe("starters", () => {
       assert.deepEqual(theirs!.checks.map((c) => ({ ...c, command: "" })), ours!.checks.map((c) => ({ ...c, command: "" })));
     });
   }
+
+  it("the steps and checks are the scripts the repo has, in one order, and `npm init`'s failing test is none", () => {
+    const scripts = { build: "next build", "check-types": "tsc", lint: "eslint .", test: 'echo "Error: no test specified" && exit 1', dev: "next dev" };
+    assert.deepEqual(parseConfig(JSON.parse(worktreeConfigStarter(configText, pnpm, scripts))).verify.steps, ["check-types", "lint", "build"]);
+    const { checks } = ChecksSchema.parse(JSON.parse(checksStarter(checksText, pnpm, scripts)));
+    assert.deepEqual(checks.map((c) => c.command), ["pnpm run check-types", "pnpm run lint", "pnpm run build"]);
+    assert.deepEqual(checks.map((c) => c.timeoutSeconds), [120, 300, 600]);
+  });
+  it("an npm repo with the starter's own scripts, or none of them, still gets the files byte for byte", () => {
+    for (const scripts of [{ test: "node --test", typecheck: "tsc" }, { dev: "vite" }] as Array<Record<string, string>>) {
+      assert.equal(worktreeConfigStarter(configText, npm, scripts), configText);
+      assert.equal(checksStarter(checksText, npm, scripts), checksText);
+    }
+  });
+
+  describe("factory/config.json", () => {
+    const text = fs.readFileSync(path.join(template, "factory/config.json"), "utf8");
+    it("names no framework by default", () => {
+      assert.doesNotMatch(text, /strapi|contentful|sanity|next|react/i);
+      assert.equal(configStarter(text, new Set(["next", "zod"])), text);
+    });
+    it("a repo with Strapi gets its schema and content by name, with the schema's floor, reviewer and one-at-a-time rule", () => {
+      const own = ConfigSchema.parse(JSON.parse(configStarter(text, new Set(["@strapi/strapi"]))));
+      assert.deepEqual(own.surfaces, ["contract", "ui", "strapi-schema", "strapi-content", "security", "content", "infra", "docs"]);
+      assert.deepEqual(own.exclusiveSurfaces, ["strapi-schema"]);
+      assert.equal(own.riskFloor["strapi-schema"], "high");
+      assert.deepEqual(own.routing.bySurface["strapi-schema"], ["reviewer-schema"]);
+    });
+  });
 });
