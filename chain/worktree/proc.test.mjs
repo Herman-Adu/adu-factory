@@ -220,6 +220,14 @@ describe("runCommand", { timeout: 60_000 }, () => {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
+  it("listens for a signal once, however many commands run, and not after them", { skip: process.platform === "win32" }, async () => {
+    const before = process.listenerCount("SIGINT");
+    const all = [1, 2, 3].map(() => runCommand(["sleep", "0.3"], { cwd: os.tmpdir(), limit: 10_000 }));
+    expect(process.listenerCount("SIGINT")).toBe(before + 1);
+    expect((await Promise.all(all)).every((r) => r.ok)).toBe(true);
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
   // Windows kills outright, so nothing can ignore it there.
   it("also ends a child that ignores the first signal, when nothing pipes its output", { skip: process.platform === "win32" }, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "env-run-"));

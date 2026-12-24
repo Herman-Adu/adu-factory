@@ -1,6 +1,6 @@
 // The repo's own app environment, through the CLI: a stand-in for a container stack keeps its state
 // outside the worktree, as a container engine does, so a stack left behind is there to be seen.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -95,6 +95,28 @@ act[process.argv[2]]();`);
     // One stopped by hand holds nothing any more, whatever is on record.
     fs.rmSync(stack(one));
     expect(run("env", "start", two).status).toBe(0);
+  });
+
+  it("leaves one up that was up before a start that clashes", () => {
+    configure({ host: "localhost:4300" });
+    expect(run("env", "start", one).status).toBe(0);
+    fs.writeFileSync(stack(two), "");
+    const res = run("env", "start", one);
+    expect(res.status).toBe(3);
+    expect(res.stderr).toContain("was up before this start");
+    expect(isUp(one)).toBe(true);
+  });
+
+  // Windows has no signal to send; there a Ctrl-C reaches both processes and ends them.
+  it("an interrupted stop ends the removal: the worktree is kept", { skip: process.platform === "win32" }, async () => {
+    const began = path.join(base, "began");
+    fs.writeFileSync(path.join(base, "stack.mjs"), `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(began)}, ""); setInterval(() => {}, 1000);`);
+    const engine = spawn(process.execPath, [ENGINE, "remove", "feat/1-x"], { cwd: repo, stdio: "ignore" });
+    const ended = new Promise((resolve) => engine.once("exit", (code, signal) => resolve(signal)));
+    while (!fs.existsSync(began)) await new Promise((r) => setTimeout(r, 50));
+    engine.kill("SIGINT");
+    expect(await ended).toBe("SIGINT");
+    expect(fs.existsSync(one)).toBe(true);
   });
 
   it("sees a clash with an environment that was started by hand", () => {

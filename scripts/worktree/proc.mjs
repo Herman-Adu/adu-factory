@@ -250,8 +250,43 @@ export async function freePort(port, dir, { timeoutMs = 10000, kill = killTree, 
 /** What a killed command, or a pipe one of its children still holds, gets to close. */
 const GRACE_MS = 3000;
 
+// On POSIX each command is a process group of its own, so that the whole of it can be killed. Such a group does not get the
+// terminal's Ctrl-C, so it is passed on; and once the commands have ended this process ends by it too, or it would
+// take the interrupted command for a failed one and go on to its next step.
+const running = new Set();
+let interrupted = null;
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+function signalGroup(pid, signal) {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    /* it has ended */
+  }
+}
+
+function passOn(signal) {
+  interrupted = signal;
+  for (const pid of running) signalGroup(pid, signal);
+}
+
+function trackGroup(pid) {
+  if (running.size === 0) for (const signal of SIGNALS) process.on(signal, passOn);
+  running.add(pid);
+}
+
+/** Returns true when this process is ending by a signal, and nothing more may be done. */
+function untrackGroup(pid) {
+  if (!running.delete(pid)) return false;
+  if (running.size === 0) {
+    for (const signal of SIGNALS) process.off(signal, passOn);
+    if (interrupted) process.kill(process.pid, interrupted);
+  }
+  return interrupted !== null;
+}
+
 /**
- * Run a command to its end, or to `limit` ms, when it and all it started are killed.
+ * Run a command to its end, or to `limit` ms, when its process tree is killed (on POSIX, its process group).
  * Its output goes to stderr as it comes, but with "capture" its stdout is returned instead. "inherit" is for a command that may
  * leave a process running in the background: that one keeps its output, which a pipe to this process would break.
  * @param {{ cwd: string, limit: number, output?: "show" | "capture" | "inherit" }} options
@@ -262,7 +297,6 @@ export function runCommand(command, { cwd, limit, output = "show" }) {
   const shell = process.platform === "win32"; // it finds pnpm.cmd and the like
   const [cmd, args] = shell ? [command.join(" "), []] : [command[0], command.slice(1)];
   return new Promise((resolve) => {
-    // Its own process group on POSIX, so that the whole of it can be killed.
     const child = spawn(cmd, args, { cwd, shell, detached: !shell, windowsHide: true, stdio: output === "inherit" ? ["ignore", 2, 2] : ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let last = "";
@@ -278,24 +312,15 @@ export function runCommand(command, { cwd, limit, output = "show" }) {
     });
     child.stderr?.setEncoding("utf8").on("data", show);
 
-    const signalGroup = (signal) => {
-      try {
-        process.kill(-child.pid, signal);
-      } catch {
-        /* it has ended */
-      }
-    };
-    // In a group of its own it does not get the terminal's Ctrl-C, and would run on with nobody to end it.
-    const signals = shell ? [] : ["SIGINT", "SIGTERM", "SIGHUP"];
-    for (const signal of signals) process.on(signal, signalGroup);
+    if (!shell && child.pid) trackGroup(child.pid);
 
     const finish = (how) => {
       clearTimeout(timer);
       clearTimeout(grace);
-      for (const signal of signals) process.off(signal, signalGroup);
       child.stdout?.destroy();
       child.stderr?.destroy();
       child.unref();
+      if (untrackGroup(child.pid)) return;
       const said = last.trim().split(/\r?\n/).at(-1).trim();
       resolve({ ok: how === null, stdout, problem: how === null ? "" : `\`${command.join(" ")}\` ${how}${said ? `: ${said}` : ""}` });
     };
@@ -304,7 +329,7 @@ export function runCommand(command, { cwd, limit, output = "show" }) {
       killTree(child.pid);
       // The command's own end says nothing about its children, so what is left of the group is killed outright.
       grace = setTimeout(() => {
-        if (!shell) signalGroup("SIGKILL");
+        if (!shell) signalGroup(child.pid, "SIGKILL");
         finish(`did not end within ${limit / 60_000} minutes and was killed`);
       }, GRACE_MS);
     }, limit);

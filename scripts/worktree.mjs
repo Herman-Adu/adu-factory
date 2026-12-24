@@ -245,7 +245,8 @@ async function devStart(dir, servers, port) {
   throw new Exit(1);
 }
 
-/** Add to the record who holds each port, now that the servers are up: once the command is gone nothing else may tell whose they are. */
+/** Add to the record who holds each port, now that the servers are up: once the command is gone nothing else may tell whose they are.
+ *  A server that is replaced or binds later is not in it; a stop then leaves that one running, and names it. */
 function recordListeners(dir) {
   const table = processTable();
   writeServers(dir, readServers(dir).map((s) => {
@@ -300,7 +301,8 @@ async function env(action, dirArg) {
     if (problem) die(`the environment of ${dir} did not stop: ${problem}`);
     return console.error(`worktree: environment of ${dir}: stopped`);
   }
-  const others = await environmentsElsewhere(root, environment, dir);
+  // Up already, it is not ours to stop over a clash. Unreadable counts as down: the start will show why.
+  const [others, wasUp] = await Promise.all([environmentsElsewhere(root, environment, dir), readStatus(environment, dir).then((s) => s.up, () => false)]);
   let status;
   try {
     status = await startEnvironment(environment, dir);
@@ -312,6 +314,7 @@ async function env(action, dirArg) {
   const clash = clashes(status.services, others);
   for (const c of clash) console.error(`worktree: ${c.name} is at ${c.url}, and so is the environment of worktree ${c.dir}. To free it: node scripts/worktree.mjs env stop "${c.dir}"`);
   if (clash.length) {
+    if (wasUp) die(`the environment of ${dir} was up before this start, so it is left up`, 3);
     const problem = await stopEnvironment(environment, dir);
     console.error(`worktree: the environment of ${dir} was ${problem ? `not stopped again: ${problem}` : "stopped again"}`);
     throw new Exit(3);
