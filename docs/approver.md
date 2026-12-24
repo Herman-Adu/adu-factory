@@ -96,4 +96,4 @@ did for the builder (#204). To measure one job in `approve`: `APPROVE_LIVE_ISSUE
 
 | runs | turns | cost | verdict |
 | --- | --- | --- | --- |
-| 20 fixture jobs to 2026-12-24 (`approve-raw.json`) | 8 to 14, mean 11.2 | $0.055 to $0.147, mean $0.095 | 19 APPROVE, 1 ESCALATE (#98) |
+| 21 runs over 20 fixture jobs, to 2026-12-24 (`approve-raw*.json`) | 8 to 14, mean 11.0 | $0.055 to $0.147, mean $0.093 | 20 APPROVE, 1 ESCALATE (#98) |
