@@ -35,7 +35,7 @@ if (!/^[0-9]+$/.test(issueArg ?? "") || !worktree || (phase !== "pre-review" && 
       });
       writeJob(root, recordGate(job, r, new Date()));
       // job.gate is cleared when the job goes back to build, so the next round reads the failure from here.
-      fs.writeFileSync(path.join(dir, gateFile(job.round)), gateReport(r));
+      fs.writeFileSync(path.join(dir, gateFile(job.round, phase)), gateReport(r));
       return r;
     });
     for (const r of result.results) console.log(`${r.exitCode === 0 ? "pass" : "FAIL"}  ${r.name}${r.timedOut ? " (timed out)" : ""}`);

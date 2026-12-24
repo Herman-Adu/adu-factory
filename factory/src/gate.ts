@@ -114,10 +114,10 @@ export function runGate(opts: RunOptions): GateResult {
   };
 }
 
-/** The failing checks as text a builder can read on the next round. `job.gate` is cleared when the job returns to build. */
-/** Where a round's gate report lives, relative to the job folder. */
-export const gateFile = (round: number): string => `round-${round}-gate.md`;
+/** Where a round's gate report lives, relative to the job folder. Each phase has its own, so a failed merge does not overwrite the report the reviews followed. */
+export const gateFile = (round: number, phase: GateResult["phase"] = "pre-review"): string => `round-${round}-gate${phase === "pre-merge" ? "-pre-merge" : ""}.md`;
 
+/** The failing checks as text a builder can read on the next round. `job.gate` is cleared when the job returns to build. */
 export function gateReport(g: GateResult): string {
   const lines = [`# Gate ${g.passed ? "passed" : "failed"}: round ${g.round}, ${g.phase}`, ""];
   for (const v of g.protectedViolations) lines.push(`- protected path touched: ${v}`);

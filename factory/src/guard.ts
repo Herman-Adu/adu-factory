@@ -12,13 +12,13 @@ const RECORD = new RegExp(`^(${[
   "intake-input\\.json",
   "feedback-\\d+\\.md",
   "(intake|build|approve|review-[^/]+)-raw(-\\d+)?\\.json",
-  "round-\\d+-gate\\.md",
+  "round-\\d+-gate(-pre-merge)?\\.md",
   "round-\\d+/((review|earlier)-[^/]*\\.md|gate\\.md|decision\\.md|diff\\.patch)",
 ].join("|")})$`, "i");
 
 /** Records an agent is pointed at because they are there: a new one is a forgery. The rest are named in `job.json` or
  * overwritten, so a new one matters only when it is not a file: the spine could not write over it. */
-const FOUND_BY_NAME = /^(feedback-\d+\.md|round-\d+-gate\.md|round-\d+\/review-[^/]*\.md)$/i;
+const FOUND_BY_NAME = /^(feedback-\d+\.md|round-\d+-gate(-pre-merge)?\.md|round-\d+\/review-[^/]*\.md)$/i;
 
 /** Each record's text, or null for something that is not a file, which is never the spine's. */
 function read(dir: string): Map<string, string | null> {

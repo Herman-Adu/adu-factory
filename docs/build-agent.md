@@ -30,7 +30,7 @@ against what git and GitHub say before a job moves.
   found afterwards is always from this run.
 - A protected-path change fails the gate (`protectedViolations`, unchanged). The builder is told the
   protected patterns by name in its prompt and ordered to stop as BLOCKED.
-- `bin/gate` now also writes `round-<n>-gate.md`, because `job.gate` is cleared when a job returns to
+- `bin/gate` now also writes `round-<n>-gate.md`, and the pre-merge gate `round-<n>-gate-pre-merge.md`, because `job.gate` is cleared when a job returns to
   build. The prompt lists the last gate report, the builder's last report, and the reviews of the last round that had
   any, each from whatever round left it: a round that failed the gate has no reviews, so round 3 still gets round 1's.
   A run repeated in the same round gets its last report too. Any round's prompt lists what a person wrote with `job feedback`.

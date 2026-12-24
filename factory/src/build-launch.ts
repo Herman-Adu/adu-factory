@@ -119,7 +119,8 @@ export function buildPrompt(i: BuildPromptInput): string {
 export function feedbackFiles(jobDir: string, round: number): string[] {
   const report = fs.readdirSync(jobDir).filter((f) => /^build\.prev-\d+\.md$/.test(f)).sort((a, b) => num(a) - num(b)).slice(-1);
   const earlier = Array.from({ length: round - 1 }, (_, i) => round - 1 - i);
-  const gate = earlier.map(gateFile).filter((f) => fs.existsSync(path.join(jobDir, f))).slice(0, 1);
+  // Within a round the pre-merge gate runs last.
+  const gate = earlier.flatMap((r) => [gateFile(r, "pre-merge"), gateFile(r)]).filter((f) => fs.existsSync(path.join(jobDir, f))).slice(0, 1);
   const reviews = earlier.map((r) => reviewsOf(jobDir, r)).find((files) => files.length > 0) ?? [];
   return [...report, ...gate, ...reviews].map((f) => path.join(jobDir, f));
 }
