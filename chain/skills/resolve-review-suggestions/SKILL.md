@@ -133,7 +133,7 @@ npm run typecheck
 ```
 
 Run the `verify.steps` from `worktree.config.json` that the change can affect
-(`npm run <step>`), narrowest first. Anything visual is verified by looking, at
+(`npm run <step>`, or `pnpm run` or `yarn run` in a repo that uses it), narrowest first. Anything visual is verified by looking, at
 rest, mid-motion, scrolled, with reduced motion, and at 320px wide. A screenshot
 is the evidence; an assumption is not.
 

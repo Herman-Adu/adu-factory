@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { fakeBin } from "../fake-bin.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -55,6 +56,25 @@ async function withDevServer(extra = "") {
   return port;
 }
 const answers = (port) => fetch(`http://localhost:${port}/`).then((r) => r.ok, () => false);
+
+describe("worktree.mjs dev start --port", { timeout: 120_000 }, () => {
+  // Each stand-in treats arguments as the real one does (docs in package-manager.test.mjs): npm drops the first `--`
+  // and would read a flag before it as its own; pnpm and Yarn 2 and later hand everything over, a `--` included.
+  const PM = `const [pm, , , ...rest] = process.argv.slice(2);
+const args = pm === "npm" ? rest.slice(rest.indexOf("--") + 1 || rest.length) : rest;
+if (args[0] !== "-p") throw new Error("the script got " + JSON.stringify(args));
+require("http").createServer((q, r) => r.end("ok")).listen(Number(args[1]));`;
+
+  it.each(["npm", "pnpm", "yarn"])("the port reaches the script under %s", async (pm) => {
+    const env = fakeBin(path.join(base, "bin"), ["npm", "pnpm", "yarn"], PM);
+    const devServer = { command: [pm, "run", "dev"], port: await freeTcpPort() };
+    fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, devServer, verify: { steps: ["test"] } }));
+    const port = await freeTcpPort();
+    const up = spawnSync(process.execPath, [ENGINE, "dev", "start", tree, "--port", String(port)], { cwd: repo, encoding: "utf8", env, timeout: 90_000 });
+    expect(up.stdout + up.stderr).toContain(`up: http://localhost:${port}`);
+    expect(run("dev", "stop", tree).status).toBe(0);
+  });
+});
 
 describe("worktree.mjs cleanup", () => {
   it("removes the worktree and its branch when the repo has no devServer", () => {

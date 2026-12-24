@@ -35,7 +35,7 @@ skipped: verified template re-install").
 `npm run verify`: it records its own pass, and the `implement` rung needs it. Otherwise
 run the cheap steps of the repo's `verify.steps` in `worktree.config.json`
 (typecheck, lint, tests: the ones that finish in minutes, not the build or boot
-checks), each as `npm run <step>`. Fix failures first. The full list runs on
+checks), each as `npm run <step>` (here and above, `pnpm run` or `yarn run` in a repo that uses it). Fix failures first. The full list runs on
 GitHub once `finish-work` marks the PR ready; do not duplicate it here.
 
 **`review: missing`.** Run `node scripts/worktree.mjs reinstall`. Exit 0 means the range is a pure

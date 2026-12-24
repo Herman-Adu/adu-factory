@@ -33,6 +33,7 @@ import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { readConfig } from "./worktree/config.mjs";
+import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
@@ -211,8 +212,7 @@ async function dev(action, dirArg, ...flags) {
 
   if (!ours) {
   const log = fs.openSync(path.join(dir, LOG_FILE), "w");
-  const [cmd, ...baseArgs] = s.command;
-  const args = port === cfgServer.port ? baseArgs : [...baseArgs, "--", "-p", String(port)];
+  const [cmd, ...args] = port === cfgServer.port ? s.command : withArgs(s.command, ["-p", String(port)]);
   const child = spawn(cmd, args, {
     cwd: dir, detached: true, stdio: ["ignore", log, log],
     shell: process.platform === "win32", windowsHide: true,
@@ -483,6 +483,11 @@ function rungsText(issue) {
     }
   } catch (e) {
     console.error(`worktree: could not read all of the PR state (${failure(e)}); what is unread stays unticked or unnoted`);
+  }
+  try {
+    state.verifyCommand = runScript(readPackageManager(tree?.path ?? root), "verify").join(" ");
+  } catch (e) {
+    console.error(`worktree: ${failure(e)}`);
   }
   if (tree) {
     try {

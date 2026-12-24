@@ -89,13 +89,13 @@ function parseEnv(env = {}) {
   return { ...env };
 }
 
-// A step is an npm script name, run as `npm run <name>`. Refuse anything that could be read
+// A step is a package.json script, run with the repo's package manager (`npm run <name>`). Refuse anything that could be read
 // as a flag or split by a shell, and duplicates, which are almost always a copy-paste slip.
 const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9:_.-]*$/;
 
 function parseSteps(steps) {
   const bad = (why) => fail(`verify.steps ${why}`);
-  if (!Array.isArray(steps) || steps.length === 0) bad("must be a non-empty array of npm script names");
+  if (!Array.isArray(steps) || steps.length === 0) bad("must be a non-empty array of package.json script names");
   for (const s of steps) {
     if (typeof s !== "string" || !SCRIPT_NAME.test(s)) bad(`has an unusable step ${JSON.stringify(s)}`);
   }

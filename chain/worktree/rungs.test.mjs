@@ -110,6 +110,10 @@ describe("renderRungs implement evidence", () => {
     expect(next({ ...ahead, gates })).toBe("implement");
   });
 
+  it("the note names the repo's own command for verify", () => {
+    expect(lines({ ...ahead, verifyCommand: "pnpm run verify", gates: { verify: false, review: true } })[3]).toContain("(not recorded for the head: pnpm run verify)");
+  });
+
   it("uncommitted changes: un-ticked whatever is on record, and the note says so", () => {
     const s = { ...ahead, dirty: true };
     expect(lines(s)[3]).toBe(`implement #84 in ${WT}  (uncommitted changes: commit them, then verify and review the new head)`);
