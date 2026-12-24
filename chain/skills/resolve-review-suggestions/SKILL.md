@@ -17,10 +17,11 @@ cloud session's REST route set. In cloud sessions GraphQL is blocked
 (`gh api graphql`, `gh pr view`, `gh pr checkout` return HTTP 403), so the
 thread phases use the CCR routes. In local sessions the CCR routes return
 404 and GraphQL works. Everything else is
-`gh api "repos/{owner}/{repo}/..."`. Type `{owner}` and `{repo}` as they are: gh
-fills them in from the git remotes. Run `git remote` first: if it lists
-`upstream` or `github`, gh picks that repo over `origin`, and this station would
-reply on the wrong PR, so set `GH_REPO` as `docs/agents/issue-tracker.md` says.
+`gh api "repos/{owner}/{repo}/..."`, with `{owner}` and `{repo}` typed as they are.
+
+**Run `git remote` first.** If it lists `upstream` or `github`, this station would
+reply on another repo's PR: put `GH_REPO` (top of `docs/agents/issue-tracker.md`)
+in front of every command here, the `node scripts/worktree.mjs` ones included.
 
 Threads only. Top-level PR comments have no resolve action; read them for
 context and summarise them in the report. Whether one is worth a code change is
@@ -51,7 +52,8 @@ if it does not. With no path, work in the current directory as before.
 
 Take the PR from an argument (digits, `#123`, or a
 `github.com/<org>/<repo>/pull/<n>` URL), or from the one PR you opened or
-pushed to in this conversation. Failing both, look up the current branch's
+pushed to in this conversation. Stop if a URL names a repo other than
+`origin`'s: every command here acts on this checkout's repo. Failing both, look up the current branch's
 PR exactly, owner-qualified (pass `head` and `state` as fields, never
 interpolated into the URL, so a branch name containing `&` or `#` survives):
 
@@ -66,8 +68,7 @@ zero or more than one PR, ask; never guess from a branch name alone. Then:
 gh api "repos/{owner}/{repo}/pulls/<n>" --jq '{number,title,state,draft,head:.head.ref,base:.base.ref}'
 ```
 
-Abort if the PR is closed or merged, or if a PR URL names a repo other than
-`origin`'s: the commands here and the fix push go to this checkout's repo. A draft is fine; leave it a draft.
+Abort if the PR is closed or merged. A draft is fine; leave it a draft.
 
 ## Phase 2 — Prepare the branch
 
