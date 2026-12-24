@@ -45,8 +45,8 @@ function walk(root, rel) {
 /**
  * Every file the chain owns. `owned` files are replaced on install and generated
  * by sync; `starter` files are the project's to edit, so install upgrades one only
- * while it is untouched; `config` files are written only where absent. `{{repo}}` in a
- * starter's text is replaced by the repo's `owner/name`.
+ * while it is untouched; `config` files are written only where absent. A starter holds no
+ * repo name: in a repo that is itself a template it is passed on to other repos.
  * @param {string} root the template checkout
  * @returns {{ from: string, to: string, kind: "owned" | "starter" | "config" }[]}
  */
@@ -109,7 +109,11 @@ export const shippedBefore = (lock) => ({
 /** The name starters are filled with: the origin's, else the one the last install used, else null. */
 export const starterRepo = (origin, last) => origin ?? last ?? null;
 
-/** The text a file gets at its destination. No `repo` leaves `{{repo}}` alone; null fills in the placeholder. */
+/**
+ * The text a file gets at its destination. No `repo` leaves `{{repo}}` alone; null fills in the placeholder.
+ * No starter holds `{{repo}}` now, but older ones did: filling it in is how install recognises an
+ * untouched copy of one when the lock has no hash for it.
+ */
 export function render(buf, repo) {
   const text = normalise(buf).toString("utf8");
   return repo === undefined ? text : text.replaceAll("{{repo}}", repo ?? REPO_PLACEHOLDER);

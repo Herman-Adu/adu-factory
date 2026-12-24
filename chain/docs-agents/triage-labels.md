@@ -16,7 +16,7 @@ When a skill names a role ("apply the AFK-ready triage label"), use the
 right-hand string. Edit that column to match any vocabulary you adopt later.
 
 None of these labels may exist on the repo yet. Create one on first use:
-`gh api repos/{o}/{r}/labels -f name=needs-triage -f color=ededed`.
+`gh api repos/{owner}/{repo}/labels -f name=needs-triage -f color=ededed`.
 
 `ready-for-agent` is for the work chain only. The factory queues a different label,
 `ready-for-factory` (`queueLabel` in `factory/config.json`), and refuses a ticket carrying both.
