@@ -50,10 +50,12 @@ if it does not. With no path, work in the current directory as before.
 
 ## Phase 1 — Resolve the PR
 
+Every command here acts on this checkout's repo, so stop if you are given a PR
+URL that names a repo other than `origin`'s.
+
 Take the PR from an argument (digits, `#123`, or a
 `github.com/<org>/<repo>/pull/<n>` URL), or from the one PR you opened or
-pushed to in this conversation. Stop if a URL names a repo other than
-`origin`'s: every command here acts on this checkout's repo. Failing both, look up the current branch's
+pushed to in this conversation. Failing both, look up the current branch's
 PR exactly, owner-qualified (pass `head` and `state` as fields, never
 interpolated into the URL, so a branch name containing `&` or `#` survives):
 
