@@ -65,15 +65,16 @@ on, and the job has a PR. Then:
    counts as a pass, is decided by the reader `finish` uses too (`scripts/worktree/checks.mjs`; the rules are
    in the README, "Required checks"): the names in `worktree.config.json` must succeed, and what else GitHub
    requires, by rulesets or classic protection, must finish without failing. With neither, the merge is
-   refused. The checks are read every 3s. A failed one stops the wait at once, and a cancelled one is re-run
-   once. A read that fails is tried again, five times in a row at most. The wait is capped at 10 minutes (`CHECKS_TIMEOUT_MS` in `factory/src/merge-checks.ts`: about 17
+   refused. The checks are read every 3s. A check that fails on the ready PR stops the wait at once, and a
+   cancelled one is re-run once. What a check said before the PR became ready counts only when no new run of it
+   is on its way. A read that fails is tried again, five times in a row at most. The wait is capped at 10 minutes (`CHECKS_TIMEOUT_MS` in `factory/src/merge-checks.ts`: about 17
    times the slowest `CI` run, 34s, of the last 40, measured 2026-12-16) unless `checksTimeoutMinutes` says
    otherwise; a check that never reports, or is still running at the cap, is a timeout. Another job waits for
    its merge turn that long plus 20 minutes.
    This is a poll, not GitHub auto-merge, because enabling auto-merge is GraphQL-only. v2 calls
    `gh pr merge` straight after its gate and does not wait.
-   When a check has run more than once on the sha, only the newest run counts, so a re-run that passes
-   replaces an earlier failure.
+   When a check has run more than once on the sha, the newest run counts, so a re-run that passes
+   replaces an earlier failure; a `skipped` run never replaces one that ran.
 7. Merge through the REST API with `config.mergeMethod` (`squash` by default), only if the PR head is the
    commit that was gated: GitHub answers 409 if it moved.
 8. Only when GitHub reports the PR merged: `merging -> merged`, and the issue is closed.

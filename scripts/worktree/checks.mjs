@@ -9,10 +9,13 @@
 // `gh` comes in from the caller: `get` one object, `pages` every page of a list in one array.
 
 /**
- * How long after the PR became ready a run of an earlier event can still turn up. Seen: 8 s (fixture PR #74, whose
- * push and ready transition came together). There the draft's run had a later start and a higher id than the ready PR's.
+ * How long after its event, or after the first run of the same event, a run can still turn up. Seen: 8 s (fixture
+ * PR #74, whose push and ready transition came together). There the draft's run had a later start and a higher id
+ * than the ready PR's.
  */
 const LATE_RUN_MS = 2 * 60_000;
+/** How long the runs that ready starts usually take to be listed; 5 s is the most seen. */
+const LISTED_MS = 30_000;
 
 const PR_EVENTS = ["pull_request", "pull_request_target"];
 
@@ -22,21 +25,36 @@ const isSkipped = (run) => run.conclusion === "skipped";
 const startedAt = (run) => Date.parse(run.started_at ?? "");
 /** A run with no start time yet has not begun, so it is not an old one. */
 const isSince = (run, readyAt) => !(startedAt(run) < (readyAt ?? 0));
+const workflowRunOf = (run, workflowRuns) => workflowRuns.find((w) => w.check_suite_id === run.check_suite?.id);
 
 /**
  * Did the PR becoming ready (or a push after it) start this run? A check run's own start can be later than the
  * transition for a draft's run, so its workflow run is asked: that one is created when the event comes in, and a
  * re-run keeps the time. Just after the transition the event can still be the draft's push. Then one of two things
- * must show it is not: the draft's other runs were in before, or the same workflow has a second run on this head.
+ * tells: the head's first runs are too old for this one to belong to them, or the same workflow has reported this
+ * check twice, once for the draft and once for the ready PR. That a second workflow run exists is not enough: a job
+ * that `needs` another is not listed until that one ends.
+ * @param {object[]} rows every run of the check
  */
-function startedByReady(run, { readyAt, workflowRuns }) {
+function startedByReady(run, rows, { readyAt, workflowRuns }) {
   if (readyAt === null) return false;
   if (readyAt === 0) return true;
-  const own = workflowRuns.find((w) => w.check_suite_id === run.check_suite?.id);
+  const own = workflowRunOf(run, workflowRuns);
   if (own && !PR_EVENTS.includes(own.event)) return false;
-  const since = (own ? Date.parse(own.created_at) : startedAt(run)) - readyAt;
-  if (!(since > 0)) return false;
-  return since > LATE_RUN_MS || workflowRuns.some((w) => w !== own && PR_EVENTS.includes(w.event) && (Date.parse(w.created_at) < readyAt || w.workflow_id === own?.workflow_id));
+  const came = own ? Date.parse(own.created_at) : startedAt(run);
+  if (!(came > readyAt)) return false;
+  const forPr = workflowRuns.filter((w) => PR_EVENTS.includes(w.event));
+  const first = Math.min(readyAt, ...forPr.map((w) => Date.parse(w.created_at)));
+  if (came - first > LATE_RUN_MS) return true;
+  return rows.some((r) => forPr.some((w) => w !== own && w.workflow_id === own?.workflow_id && w.check_suite_id === r.check_suite?.id));
+}
+
+/** Is the check's own workflow running for the PR without having reported it yet? Then what it said before is about to be replaced. */
+function isRunningAgain(rows, { workflowRuns }) {
+  const workflows = rows.map((r) => workflowRunOf(r, workflowRuns)?.workflow_id);
+  return workflowRuns.some(
+    (w) => w.status !== "completed" && PR_EVENTS.includes(w.event) && workflows.includes(w.workflow_id) && !rows.some((r) => r.check_suite?.id === w.check_suite_id),
+  );
 }
 
 /** One run of a check, as a verdict on it. */
@@ -46,35 +64,40 @@ function judgeRun(name, run) {
   return { state: run.conclusion === "cancelled" ? "cancelled" : "fail", reason: `${name} concluded ${run.conclusion}` };
 }
 
-/** `skipped` or `neutral` on a check that only GitHub requires: `rows` are its runs that ended so. */
-function judgeSatisfied(name, rows, head) {
-  const how = rows[0].conclusion;
-  return rows.some((r) => startedByReady(r, head))
+/** `skipped` or `neutral` on a check that only GitHub requires: `ended` are its runs that ended so, `rows` all of them. */
+function judgeSatisfied(name, ended, rows, head) {
+  const how = ended[0].conclusion;
+  return ended.some((r) => startedByReady(r, rows, head))
     ? { state: "ok", reason: `${name} was ${how} on the ready PR` }
     : { state: "wait", reason: `${name} was ${how}, which counts only from a run the ready PR started (does its workflow run on ready_for_review?)` };
 }
 
-/** A check by its runs: the newest real one since the PR became ready decides, and a skipped one never hides it. */
+/** The newest run that did not skip since the PR became ready: it decides, and a skipped one never hides it. */
+const currentOf = (rows, readyAt) => newest(rows.filter((r) => !isSkipped(r) && isSince(r, readyAt)));
+
+/** A check by its runs. */
 function judgeRuns(name, rows, isNamed, head) {
   const { readyAt, draftedAt, now, readyRunsListed } = head;
-  const real = rows.filter((r) => !isSkipped(r));
-  const skipped = rows.filter(isSkipped);
-  const current = newest(real.filter((r) => isSince(r, readyAt)));
-  if (current) return current.conclusion === "neutral" && !isNamed ? judgeSatisfied(name, [current], head) : judgeRun(name, current);
+  const current = currentOf(rows, readyAt);
+  const isSatisfied = current?.conclusion === "neutral" && !isNamed;
+  if (current && !isSatisfied) return judgeRun(name, current);
+  if (isRunningAgain(rows, head)) return { state: "wait", reason: `no ${name} run yet from the workflow that is running for the ready PR` };
+  if (isSatisfied) return judgeSatisfied(name, [current], rows, head);
 
-  const earlier = newest(real);
+  const skipped = rows.filter(isSkipped);
+  const earlier = newest(rows.filter((r) => !isSkipped(r)));
   if (skipped.length > 0) {
     // It depends on the draft state, so an earlier success does not stand for a named one.
     if (isNamed) return { state: "wait", reason: `${name} was skipped, which is not a pass, and has no other run for the ready PR (does its workflow run on ready_for_review?)` };
     if (earlier && earlier.conclusion !== "success") return { state: "wait", reason: `${name} was skipped after a run that concluded ${earlier.conclusion}` };
-    return judgeSatisfied(name, skipped, head);
+    return judgeSatisfied(name, skipped, rows, head);
   }
-  // Only runs from before the transition. A success stands for a check that does not run again on it, which shows
-  // once the runs it did start are listed. Anything else may be about to be replaced, and so may a success from
-  // before the PR went back to draft: those count when a new run has had time to turn up.
+  // Only runs from before the transition, and no sign of a new one. A success stands for a check that does not run
+  // again on it, once the runs that ready did start are listed. Anything else may be about to be replaced, and so may
+  // a success from before the PR went back to draft: those count when even a late run would be listed.
   const stands = earlier.conclusion === "success" && startedAt(earlier) > draftedAt && readyRunsListed;
-  if (!stands && now - readyAt <= LATE_RUN_MS) return { state: "wait", reason: `no ${name} run since the PR became ready` };
-  return earlier.conclusion === "neutral" && !isNamed ? judgeSatisfied(name, [earlier], head) : judgeRun(name, earlier);
+  if (now - readyAt <= (stands ? LISTED_MS : LATE_RUN_MS)) return { state: "wait", reason: `no ${name} run since the PR became ready` };
+  return earlier.conclusion === "neutral" && !isNamed ? judgeSatisfied(name, [earlier], rows, head) : judgeRun(name, earlier);
 }
 
 function judgeStatus(name, { state }) {
@@ -94,7 +117,7 @@ const worstOf = (judged) => WORST.find((s) => judged.some((j) => j.state === s))
  * @param {string[]} [head.required] what GitHub requires
  * @param {number | null} head.readyAt when the PR became ready, in ms; 0 when it never was a draft; null when it is one, or there is no PR
  * @param {number} [head.draftedAt] when the PR last went back to draft, in ms
- * @param {object[]} [head.workflowRuns] REST `actions/runs?head_sha=<sha>`: read only when a skipped or neutral run has to show where it came from
+ * @param {object[]} [head.workflowRuns] REST `actions/runs?head_sha=<sha>`: needed for a check whose last word may not be from the ready PR (`needsOrigin`)
  * @param {number} head.now
  * @returns {{ state: "ok"|"wait"|"cancelled"|"fail", reason: string, names: string[] }} `names`: the checks in that state
  */
@@ -147,6 +170,14 @@ const runsOf = (gh, repo, sha) => gh.pages(`repos/${repo}/commits/${sha}/check-r
 const statusesOf = (gh, repo, sha) => gh.pages(`repos/${repo}/commits/${sha}/status?per_page=100`).flatMap((page) => page.statuses);
 const requiredContexts = (gh, base, repo) => requiredSources(gh, base, repo).flatMap((s) => s.contexts);
 
+/** Has any of these checks reported, but with nothing since the PR became ready that settles it alone? */
+const needsOrigin = (runs, names, readyAt) =>
+  names.some((name) => {
+    const rows = runs.filter((r) => r.name === name);
+    const current = currentOf(rows, readyAt);
+    return rows.length > 0 && (!current || current.conclusion === "neutral");
+  });
+
 /**
  * A function that reads the verdict on a head. What GitHub requires, and when the PR became ready, are read once:
  * a wait calls this every few seconds.
@@ -165,8 +196,7 @@ export function checksReader(gh, { base, named, pr, fromDraft = false, repo = "{
     when ??= transitions(gh, repo, pr, fromDraft);
     if (when === null) return { state: "wait", reason: "GitHub has not listed when the PR became ready", names: [] };
     const runs = runsOf(gh, repo, sha);
-    const needsOrigin = when.readyAt > 0 && runs.some((r) => ["skipped", "neutral"].includes(r.conclusion) && required.includes(r.name) && !named.includes(r.name));
-    const workflowRuns = needsOrigin ? gh.pages(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`).flatMap((page) => page.workflow_runs) : [];
+    const workflowRuns = when.readyAt > 0 && needsOrigin(runs, [...named, ...required], when.readyAt) ? gh.pages(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`).flatMap((page) => page.workflow_runs) : [];
     return checksVerdict({ runs, statuses: statusesOf(gh, repo, sha), named, required, ...when, workflowRuns, now: now() });
   };
 }

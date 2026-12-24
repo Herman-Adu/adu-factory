@@ -633,7 +633,7 @@ function rungsText(issue) {
       // `finish` fast-forwards to the PR head before it merges, so commits only the PR has are not cleared by this record.
       state.behindPr = Boolean(state.headSha) && !state.merged && !holdsCommit(tree.path, state.headSha);
       // With a PR open, a clean merge of the base (`finish` makes one) keeps the record: it adds no work of
-      // the branch's own, and the PR's verify check runs on the merged head. Before a PR nothing has.
+      // the branch's own, and the PR's checks run on the merged head. Before a PR nothing has.
       state.gates = recordedGates(tree.path, state.pr === null ? [head] : throughBaseMerges(tree.path, head, `origin/${base}`));
     } catch (e) {
       console.error(`worktree: could not read which gates are recorded (${failure(e)}); an unread one stays unticked`);

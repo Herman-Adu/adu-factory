@@ -145,8 +145,14 @@ function jobsOf(workflow: string): Array<{ check: string; condition: string }> {
   }));
 }
 
-/** A matrix job reports `<job> (<values>)`, and a job of a called workflow `<job> / <its job>`. */
-const reportsAs = (job: string, check: string) => check === job || check.startsWith(`${job} (`) || check.startsWith(`${job} / `);
+/**
+ * May a job of this name report this check? A matrix job without its own `name:` reports `<job> (<values>)`, a job of a
+ * called workflow `<job> / <its job>`, and an expression in a `name:` can be any text here.
+ */
+function reportsAs(job: string, check: string): boolean {
+  const literal = job.split(/\$\{\{.*?\}\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^${literal.join(".+")}( \\(.*| / .*)?$`).test(check);
+}
 
 /**
  * The CI workflow is the repo's own file, so it is judged from its text, not by byte equality: the
