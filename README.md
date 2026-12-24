@@ -45,7 +45,7 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 }
 ```
 
-`base`, `copy`, `postSetup`, `devServer` and `env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>`); the first failure stops the run and is named. A repo with no `devServer` simply has no dev-server stations. This repo's steps are `typecheck` and `test`.
+`base`, `copy`, `postSetup`, `devServer` and `env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>`); the first failure stops the run and is named. A repo with no `devServer` simply has no dev-server stations. This repo's steps are `typecheck`, `test`, `chain:check` and `skills:check`.
 
 **Package manager.** `chain/worktree/package-manager.mjs` is the one place that reads it: `packageManager` in `package.json`, else the lockfile, else npm. Another manager's lockfile beside npm's leaves the repo npm, and the doctor warns; both a pnpm and a yarn lockfile, or a `packageManager` other than npm, pnpm or yarn, are refused with what to set. The verify runner, the builder's allowed commands, the doctor and the starters install writes all follow it. `postSetup` and `devServer.command` are run as written, so name your own there. Only npm needs a `--` before flags meant for the script (`npm run dev -- -p 3001`, but `pnpm run dev -p 3001`): pnpm and Yarn 2 or later hand that `--` to the script too. `dev start --port` adds its own arguments the right way for each.
 
