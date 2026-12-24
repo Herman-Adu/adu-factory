@@ -44,7 +44,9 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 }
 ```
 
-`base`, `copy`, `postSetup`, `devServer` and `env` are optional; `schemaVersion` and `verify.steps` are required. A step is an npm script name, run as `npm run <step>` in order; the first failure stops the run and is named. A repo with no `devServer` simply has no dev-server stations. This repo's steps are `typecheck` and `test`.
+`base`, `copy`, `postSetup`, `devServer` and `env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>`); the first failure stops the run and is named. A repo with no `devServer` simply has no dev-server stations. This repo's steps are `typecheck` and `test`.
+
+**Package manager.** `chain/worktree/package-manager.mjs` is the one place that reads it: `packageManager` in `package.json`, else the lockfile, else npm. Lockfiles of two managers, or a `packageManager` other than npm, pnpm or yarn, are refused with what to set. The verify runner, the builder's allowed commands, the doctor and the starters install writes all follow it. `postSetup` and `devServer.command` are run as written, so name your own there. Only npm needs a `--` before flags meant for the script (`npm run dev -- -p 3001`, but `pnpm run dev -p 3001`): pnpm and Yarn 2 or later hand that `--` to the script too. `dev start --port` adds its own arguments the right way for each.
 
 `verify.env` is applied to every step, and the steps come from the tree being verified, so a branch can change both: that is the same trust a branch already has over its own `package.json` scripts.
 
@@ -84,6 +86,8 @@ The installer cannot do these, and the chain does not work without them. Land th
          - run: npm ci
          - run: npm run verify
    ```
+
+   In a pnpm repo these are `pnpm install --frozen-lockfile` and `pnpm run verify`; with Yarn 1 `yarn install --frozen-lockfile`, with later versions `yarn install --immutable`, then `yarn run verify`. The doctor accepts the usual other forms, such as `pnpm ci`, `yarn verify` and pnpm's setup actions when they install.
 
    Every step in `verify.steps` now runs on a GitHub Linux runner, including any that only ran on a developer's machine before (a boot check, say). Try the list there before relying on it.
 2. **Branch ruleset (repo owner, on GitHub).** Turn on Copilot review of draft pull requests (`review_draft_pull_requests: true`). Without it a draft gets no review, and `finish-work` refuses an unreviewed head.

@@ -30,11 +30,14 @@ import { FactoryLockSchema, type FactoryLock } from "../src/schemas.ts";
 import { configVersionProblem, loadConfig } from "../src/store.ts";
 import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
 import { WORKTREE_JSON, retireWorktreeJson, type Retirement } from "../src/worktree-json.ts";
-import { readConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
+import { parseConfig, readConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
+import { readPackageManager, runScript, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
+import { checksStarter, worktreeConfigStarter } from "../src/starters.ts";
 import { chainFiles, repoOfRemote, shippedBefore } from "../src/chain-manifest.mjs";
 
 const CONVENTIONS = ".github/workflows/conventions.yml";
 const LOCK = "factory.lock.json";
+const CHECKS = "factory/checks.json";
 const SETTINGS = ".claude/settings.json";
 
 const template = path.resolve(import.meta.dirname, "../..");
@@ -80,6 +83,14 @@ const sha = git(template, "rev-parse", "HEAD");
 const configProblem = configVersionProblem(path.join(target, "factory/config.json"));
 if (configProblem !== null) fail(configProblem);
 
+// The starters, the doctor and the builder follow the repo's package manager, so a repo that does not tell is refused too.
+let pm: PackageManager;
+try {
+  pm = readPackageManager(target);
+} catch (e) {
+  fail(`${(e as Error).message}, and re-run; nothing was changed.`);
+}
+
 const CONFIG = "worktree.config.json";
 
 /**
@@ -92,7 +103,7 @@ function checkWorktreeConfig(project: string): Retirement | null {
   const file = hasOwn ? own : path.join(template, "chain/templates", CONFIG);
   let config: ChainConfig;
   try {
-    config = readConfig(file);
+    config = hasOwn ? readConfig(file) : parseConfig(JSON.parse(worktreeConfigStarter(fs.readFileSync(file, "utf8"), pm)));
   } catch (e) {
     fail(`${(e as Error).message}. Fix ${file} and re-run; nothing was changed.`);
   }
@@ -107,7 +118,7 @@ function checkWorktreeConfig(project: string): Retirement | null {
 const retirement = checkWorktreeConfig(target);
 
 const refreshed = ["factory/src", "factory/bin", "factory/dashboard"];
-const keepIfPresent = ["factory/config.json", "factory/checks.json", CONVENTIONS];
+const keepIfPresent = ["factory/config.json", CHECKS, CONVENTIONS];
 /** Shipped before the factory ran on the chain's engine. They would not even load now, and the copy below deletes nothing. */
 const RETIRED = ["factory/bin/worktree.ts", "factory/src/worktree.ts", "factory/src/sweep.ts"];
 
@@ -194,7 +205,8 @@ try {
         continue;
       }
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.copyFileSync(path.join(template, rel), to);
+      const text = fs.readFileSync(path.join(template, rel), "utf8");
+      fs.writeFileSync(to, rel === CHECKS ? checksStarter(text, pm) : text);
       console.log(`install: wrote ${rel} (starter, edit it for this project)`);
     }
 
@@ -251,7 +263,7 @@ try {
 
 console.log("install: next, add `zod` to the target's dependencies and run its Node on the .nvmrc major.");
 console.log('install: the chain also needs these package.json scripts: "verify": "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull"; list the verify steps in worktree.config.json.');
-console.log("install: then, or the chain will not work: (1) the CI job `verify` skips drafts, runs on `ready_for_review` and runs `npm ci` then `npm run verify`; (2) the branch ruleset has Copilot review of draft pull requests turned on; (3) each file named above as possibly stale is brought into line with the template. Details: the template's README, \"Steps in each installed repo\".");
+console.log(`install: then, or the chain will not work: (1) the CI job \`verify\` skips drafts, runs on \`ready_for_review\` and runs \`${pm.install.join(" ")}\` then \`${runScript(pm, "verify").join(" ")}\`; (2) the branch ruleset has Copilot review of draft pull requests turned on; (3) each file named above as possibly stale is brought into line with the template. Details: the template's README, "Steps in each installed repo".`);
 
 // The doctor ends the install: a broken install says so, and the files stay (the copy is already atomic).
 console.log("\ninstall: doctor");

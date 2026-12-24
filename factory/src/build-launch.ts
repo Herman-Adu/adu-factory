@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import type { Agent } from "./agents.ts";
 import { gateFile } from "./gate.ts";
 import { reviewDir } from "./review.ts";
@@ -23,13 +24,13 @@ const bash = (rule: string) => `Bash(${rule})`;
 /**
  * The Bash rules the builder may run; anything else that would prompt is denied. A `:*` rule is a
  * prefix and lets any arguments ride along (it is the existing allowance for local git and the
- * npm/node tools, and is not narrowed here). A push, a merge and a fetch are exact: its own branch,
+ * tools of the repo's own package manager and node, and is not narrowed here). Another package manager is denied. A push, a merge and a fetch are exact: its own branch,
  * `origin/<base>`, `origin`, and nothing appended. That is what a conflict round needs (fetch, merge the base, resolve, commit,
  * push) and no more: no `gh pr ready`, no `gh pr merge`, no push of another ref or of the base.
  */
-export const buildBash = (branch: string, base: string): string[] => [
+export const buildBash = (branch: string, base: string, pm: PackageManager): string[] => [
   ...["git status", "git diff", "git log", "git show", "git branch", "git rev-parse", "git add", "git commit", "git restore",
-    "gh pr create", "gh pr view", "gh pr edit", "npm", "npx", "node"].map((c) => bash(`${c}:*`)),
+    "gh pr create", "gh pr view", "gh pr edit", ...pm.tools, "node"].map((c) => bash(`${c}:*`)),
   ...["git fetch origin", `git merge --no-edit origin/${base}`, "git merge --abort",
     `git push -u origin ${branch}`, `git push origin ${branch}`].map(bash),
 ];
@@ -48,7 +49,7 @@ export const BUILD_DENIED_BASH: string[] = [
  * the file tools to it and to `jobDir`, so the builder cannot edit the main checkout or other jobs.
  * Not `--bare`: it would skip the settings the restricted launch relies on.
  */
-export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: string; branch: string; base: string }): string[] {
+export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: string; branch: string; base: string; packageManager: PackageManager }): string[] {
   return [
     "-p",
     "--restricted",
@@ -56,7 +57,7 @@ export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: stri
     "--agent", opts.agent.name,
     "--agents", opts.agentsFile,
     "--tools", opts.agent.tools.join(","),
-    "--allowedTools", [...opts.agent.tools.filter((t) => t !== "Bash"), ...buildBash(opts.branch, opts.base)].join(","),
+    "--allowedTools", [...opts.agent.tools.filter((t) => t !== "Bash"), ...buildBash(opts.branch, opts.base, opts.packageManager)].join(","),
     "--disallowedTools", BUILD_DENIED_BASH.join(","),
     "--add-dir", opts.jobDir,
     "--permission-mode", "acceptEdits",

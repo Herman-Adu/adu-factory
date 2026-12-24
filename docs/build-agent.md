@@ -136,8 +136,9 @@ reply, a log kept per round. Differences:
 - The guard on the job folder's records runs when the builder ends, and when the gate's checks do. If the whole
   run is killed first, or a check leaves a process behind that writes later, a changed file stays and the next run takes it as genuine. `job.json` is not guarded either. Closing both needs a
   builder that cannot write to the job folder beyond its report.
-- The Bash allowlist narrows `git` and `gh` to the builder's own branch, but `npm`, `npx` and `node`
-  stay open because the builder must run the repo's checks. They can run arbitrary code inside the
+- The Bash allowlist narrows `git` and `gh` to the builder's own branch, but `node` and the repo's own
+  package manager (`npm` and `npx`, or `pnpm`, or `yarn`) stay open because the builder must run the repo's checks. No
+  other package manager is allowed, so the doctor fails a `factory/checks.json` that names one. They can run arbitrary code inside the
   worktree. The `--restricted` launch and the gate (protected paths, branch, PR, clean tree) are the
   backstop, not the allowlist alone.
 - A protected-path edit is caught by the gate after the run, not stopped mid-run.

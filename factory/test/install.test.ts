@@ -72,6 +72,32 @@ describe("an installed repo", () => {
     assert.notDeepEqual(lock().addenda, pinned);
   });
 
+  it("a pnpm repo gets pnpm's commands, and one that does not tell its package manager is refused before anything is written", () => {
+    const repo = path.join(tmp, "pnpm-target");
+    fs.mkdirSync(repo);
+    git(repo, "init", "-q");
+    for (const f of ["pnpm-lock.yaml", "yarn.lock"]) fs.writeFileSync(path.join(repo, f), "");
+    const installHere = () => node(repo, path.join(template, "factory/bin/install.ts"), repo);
+    const r = installHere();
+    assert.equal(r.code, 1);
+    assert.match(r.out, /pnpm-lock\.yaml and yarn\.lock.*nothing was changed/);
+    assert.deepEqual(fs.readdirSync(repo).sort(), [".git", "pnpm-lock.yaml", "yarn.lock"]);
+
+    fs.rmSync(path.join(repo, "yarn.lock"));
+    const { out } = installHere();
+    const json = (rel: string) => JSON.parse(fs.readFileSync(path.join(repo, rel), "utf8"));
+    assert.deepEqual(json("worktree.config.json").postSetup, [["pnpm", "install", "--frozen-lockfile", "--prefer-offline"]]);
+    assert.deepEqual(json("factory/checks.json").checks.map((c: { command: string }) => c.command), ["pnpm run typecheck", "pnpm run test"]);
+    assert.match(out, /runs `pnpm install --frozen-lockfile` then `pnpm run verify`/);
+    assert.match(out, /ok {3}package-manager: the repo uses pnpm/);
+    for (const rel of ["worktree.config.json", "factory/checks.json"]) assert.match(installHere().out, new RegExp(`kept ${rel}`));
+  });
+
+  it("an npm repo gets the template's own files", () => {
+    assert.equal(fs.readFileSync(at("factory/checks.json"), "utf8"), fs.readFileSync(path.join(template, "factory/checks.json"), "utf8"));
+    assert.match(first, /runs `npm ci` then `npm run verify`/);
+  });
+
   it("a re-install upgrades the station docs nobody edited and names each edited one that is behind", () => {
     const RUNGS = "docs/agents/rungs.md";
     const LABELS = "docs/agents/triage-labels.md";

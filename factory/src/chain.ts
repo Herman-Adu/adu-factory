@@ -12,9 +12,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { readPackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { chainFiles, render, settingsText, shippedBefore, starterRepo, withStopHook } from "./chain-manifest.mjs";
 import { assertRegularPath, lstatOrNull } from "./agents.ts";
 import type { FactoryLock, StarterLock } from "./schemas.ts";
+import { worktreeConfigStarter } from "./starters.ts";
 
 const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 
@@ -154,7 +156,7 @@ export function installChain(template: string, target: string, lock: PreviousIns
     const have = fs.existsSync(at) ? render(fs.readFileSync(at)) : null;
     if (f.kind === "config") {
       if (have !== null) continue;
-      write(f.to, text);
+      write(f.to, worktreeConfigStarter(text, readPackageManager(target)));
       result.config = "written";
       continue;
     }
