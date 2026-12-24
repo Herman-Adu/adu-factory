@@ -180,7 +180,10 @@ async function dev(action, dirArg, ...flags) {
     if (survivor) fs.writeFileSync(pidFile, JSON.stringify({ pid: survivor.pid, port: s.port, startedAt: table.get(survivor.pid)?.started }));
     else fs.rmSync(pidFile, { force: true });
     if (!r.free) {
-      for (const h of r.foreign) console.error(`worktree: :${s.port} still held by pid ${h.pid}, not this worktree's, left running: ${h.cmd}`);
+      for (const h of r.foreign) {
+        const whose = r.killed.includes(h.pid) ? "this worktree's server, which did not stop when told to; end it by hand and re-run" : "not this worktree's, left running";
+        console.error(`worktree: :${s.port} still held by pid ${h.pid}, ${whose}: ${h.cmd}`);
+      }
       if (r.killed.length) throw new Exit(1); // ours, and it would not die: the dir stays locked
       return;
     }

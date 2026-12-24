@@ -101,7 +101,9 @@ describe("worktree.mjs remove", { timeout: 120_000 }, () => {
     const { pid } = JSON.parse(fs.readFileSync(path.join(tree, ".dev-server.json"), "utf8"));
     spawned.push({ kill: () => process.kill(pid, "SIGKILL") });
     for (const attempt of [1, 2]) {
-      expect(`${attempt}: exit ${run("remove", "feat/1-x").status}`).toBe(`${attempt}: exit 1`);
+      const res = run("remove", "feat/1-x");
+      expect(`${attempt}: exit ${res.status}`).toBe(`${attempt}: exit 1`);
+      expect(res.stderr).toContain(`pid ${pid}, this worktree's server, which did not stop`);
       expect(fs.existsSync(tree)).toBe(true);
     }
     expect(await answers(port)).toBe(true);
