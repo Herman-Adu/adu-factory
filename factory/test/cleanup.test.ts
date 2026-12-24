@@ -142,6 +142,30 @@ describe("gitCleanupDeps: against a real repository and remote", { timeout: 120_
     assert.ok(!fs.existsSync(r.wt));
   });
 
+  it("stops the job's app environment, and keeps the worktree and branches while it cannot", () => {
+    const { dir, root, wt, remote } = repo();
+    const up = path.join(dir, "up");
+    const off = path.join(dir, "off");
+    const script = path.join(dir, "stack.mjs");
+    fs.writeFileSync(script, `import fs from "node:fs"; const [up, off] = ${JSON.stringify([up, off])};
+      if (process.argv[2] === "start") fs.writeFileSync(up, "");
+      if (process.argv[2] === "stop") { if (fs.existsSync(off)) { console.error("engine is off"); process.exit(1); } fs.rmSync(up); }
+      if (process.argv[2] === "status") console.log(JSON.stringify({ up: fs.existsSync(up), services: [] }));`);
+    const command = (verb: string) => ["node", script, verb];
+    const environment = { start: command("start"), stop: command("stop"), status: command("status") };
+    fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, environment, verify: { steps: ["test"] } }));
+    assert.equal(spawnSync(process.execPath, [engine, "env", "start", wt], { cwd: root }).status, 0);
+
+    fs.writeFileSync(off, "");
+    assert.match(cleanupJob(7, gitCleanupDeps(root)).join(), /environment .* did not stop: .*engine is off/);
+    assert.ok(fs.existsSync(up) && fs.existsSync(wt));
+    assert.ok(branches(root).includes("feat/7-x") && remotes(remote).includes("feat/7-x"));
+
+    fs.rmSync(off);
+    assert.deepEqual(cleanupJob(7, gitCleanupDeps(root)), []);
+    assert.ok(!fs.existsSync(up) && !fs.existsSync(wt));
+  });
+
   it("does not kill a recorded pid that now belongs to another process", async () => {
     const r = repo();
     const port = await withDevServer(r);

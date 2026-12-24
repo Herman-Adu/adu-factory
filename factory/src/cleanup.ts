@@ -10,7 +10,7 @@ import { attempt } from "./attempt.ts";
 export interface CleanupDeps {
   /** The job's branch, found by its issue number: the one a worktree has, else a local one, else null. */
   findBranch: (issue: number) => string | null;
-  /** Stops the branch's dev server and removes its worktree, if it has one. Throws when the worktree is kept, saying why. */
+  /** Stops the branch's dev servers and app environment and removes its worktree, if it has one. Throws when the worktree is kept, saying why. */
   removeWorktree: (branch: string) => void;
   /** Deletes the local branch whatever it holds: its work is on the PR or was rejected. */
   deleteLocalBranch: (branch: string) => void;

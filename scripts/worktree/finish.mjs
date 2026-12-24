@@ -247,6 +247,7 @@ async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
   if (before && before !== cleared) throw keep(before);
   const t = await env.teardown(branch);
   if (!t.ok) throw new Stop(`teardown stopped: ${t.reason}`, `fix that, then ${again} (the PR is already merged)`);
+  for (const w of t.warnings ?? []) log(`warn  ${"teardown".padEnd(9)} ${w}`);
   const left = env.branchTip(branch);
   if (left && left !== cleared) throw keep(left);
   if (left) {
@@ -272,8 +273,7 @@ async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
     const d = status.done ? status.value : { total: 1, state: "pending" };
     step("deploy", d.total === 0 ? "no deploy status" : d.state);
   }
-  const port = env.port();
-  if (port) step("port", port.free ? `${port.number} is free` : `${port.number} is held, left running: ${port.detail}`);
+  for (const p of await env.ports()) step("port", p.free ? `${p.label} is free` : `${p.label} is held, left running: ${p.detail}`);
 
   // The PR is landed whatever this read does, so a failure here is a note, never a refusal.
   try {

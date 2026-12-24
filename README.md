@@ -45,9 +45,45 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 }
 ```
 
-`base`, `copy`, `postSetup`, `devServer`, `review` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. A repo with no `devServer` simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs. This repo's own values are in its `worktree.config.json`.
+`base`, `copy`, `postSetup`, `devServer`, `devServers`, `environment`, `review` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. A repo with no server simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs. This repo's own values are in its `worktree.config.json`.
 
-**Package manager.** `chain/worktree/package-manager.mjs` is the one place that reads it: `packageManager` in `package.json`, else the lockfile, else npm. Another manager's lockfile beside npm's leaves the repo npm, and the doctor warns; both a pnpm and a yarn lockfile, or a `packageManager` other than npm, pnpm or yarn, are refused with what to set. The verify runner, the builder's allowed commands, the doctor and the starters install writes all follow it. `postSetup` and `devServer.command` are run as written, so name your own there. Only npm needs a `--` before flags meant for the script (`npm run dev -- -p 3001`, but `pnpm run dev -p 3001`): pnpm and Yarn 2 or later hand that `--` to the script too. `dev start --port` adds its own arguments the right way for each.
+**Several servers.** `devServers` replaces `devServer` in a repo where one command starts more than one:
+
+```json
+"devServers": {
+  "command": ["pnpm", "dev", "--web-port", "{port:web}", "--api-port", "{port:api}"],
+  "services": [
+    { "name": "web", "port": 3000 },
+    { "name": "api", "port": 1337, "health": "/_health", "expect": 204 }
+  ]
+}
+```
+
+`dev start` waits until every service answers `health` with `expect` (`/` and 200 when left out) and names the one that does not; `dev stop`, `finish` and job cleanup stop them all. `{port:<name>}` in the command is where that service's port goes, and `{port}` is enough when there is one service. Services with a placeholder get their own ports in each worktree: the configured ones, else the first free set 10, 20 and so on higher. One without a placeholder keeps its configured port, so one worktree at a time can run it, and a clash is refused with the service, the port and who holds it. A single `devServer` works as before and takes `{port}` too; without it, `dev start --port` still adds `-p <port>`.
+
+**App environment.** `environment` is for a repo that runs each worktree's app as its own stack, usually containers. The engine runs the repo's commands in the worktree and manages nothing itself; the repo allocates the ports.
+
+```json
+"environment": {
+  "start": ["pnpm", "preview:up"],
+  "stop": ["pnpm", "preview:down"],
+  "status": ["pnpm", "--silent", "preview:status", "--json"]
+}
+```
+
+`status` prints one JSON object for the worktree it runs in, and nothing else on stdout:
+
+```json
+{ "up": true, "services": [{ "name": "web", "url": "http://web.feat-1-x.localhost:4300", "health": "healthy" }] }
+```
+
+`health` is `healthy`, `starting`, `unhealthy` or `none` (running, with no check); `url` is null or left out for a service with no address; other keys are ignored. A stack that is not up is `{ "up": false, "services": [] }`. Output of any other shape is an error that shows it. The JSON counts, not the exit code.
+
+- `node scripts/worktree.mjs env start <worktree>` starts it, waits while a service is `starting` (5 minutes at most) and prints each address. It refuses (exit 3) when another worktree's environment is up at the same address, naming the service and that worktree. `env status` prints the JSON, `env stop` stops it.
+- Removing a worktree, by `finish` or by job cleanup, runs `stop` first. When the engine started the environment and `stop` fails, the worktree is kept and the command can be re-run. When it did not, it warns with the stop command and goes on: the command may fail only because the container engine is off.
+- `start` may take 20 minutes, `stop` 10 and `status` 1. A command that runs over is killed and counts as failed.
+
+**Package manager.** `chain/worktree/package-manager.mjs` is the one place that reads it: `packageManager` in `package.json`, else the lockfile, else npm. Another manager's lockfile beside npm's leaves the repo npm, and the doctor warns; both a pnpm and a yarn lockfile, or a `packageManager` other than npm, pnpm or yarn, are refused with what to set. The verify runner, the builder's allowed commands, the doctor and the starters install writes all follow it. `postSetup` and the server and environment commands are run as written, so name your own there. Only npm needs a `--` before flags meant for the script (`npm run dev -- -p 3001`, but `pnpm run dev -p 3001`): pnpm and Yarn 2 or later hand that `--` to the script too. `dev start --port` adds its own arguments the right way for each. Shared build output and caches need no setting of their own: `postSetup` also runs when a worktree is reused, so a script there can link or clear them.
 
 `verify.env` is applied to every step, and the steps come from the tree being verified, so a branch can change both: that is the same trust a branch already has over its own `package.json` scripts.
 
@@ -96,7 +132,7 @@ The installer cannot do these, and the chain does not work without them. Land th
 
 A re-install also retires `factory/worktree.json`, from when the factory had its own worktree engine. It is removed when it is the unedited starter (a warning names each setting that stops applying: that starter copied `.env.local` and `.env` into every worktree, so list them under `copy` in `worktree.config.json` if jobs need them) or says the same as `worktree.config.json`. Otherwise the install stops before it changes anything and names each difference. A `worktree.config.json` with a key the engine does not know stops it too. The deletions are not in the lock, so `node scripts/worktree.mjs reinstall` cannot verify that one PR and it gets a normal review.
 
-`chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` (#35, code unchanged apart from the tests' import line pointing at `test-kit.mjs`; #36 then made it read `worktree.config.json` through one parser and added the verify runner and station skills), plain `.mjs` with no build step and not covered by `tsc --noEmit`. The factory runs on the same engine: it makes and removes job worktrees with `scripts/worktree.mjs` (`factory/src/engine.ts`) and imports the config parser and small helpers from `scripts/worktree/`, typed by the `.d.mts` file beside each. So there is one parser, one server start and stop, and one worktree removal.
+`chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` (#35, code unchanged apart from the tests' import line pointing at `test-kit.mjs`; #36 then made it read `worktree.config.json` through one parser and added the verify runner and station skills), plain `.mjs` with no build step and not covered by `tsc --noEmit`. The factory runs on the same engine: it makes and removes job worktrees with `scripts/worktree.mjs` (`factory/src/engine.ts`) and imports the config parser and small helpers from `scripts/worktree/`, typed by the `.d.mts` file beside each. So there is one parser, one start and stop of servers and environments, and one worktree removal.
 
 TypeScript runs directly under Node type stripping; `tsc --noEmit` is one of the factory's own checks. Zod is the only runtime dependency.
 

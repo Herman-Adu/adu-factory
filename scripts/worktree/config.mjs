@@ -6,6 +6,9 @@ import fs from "node:fs";
 
 export const CONFIG_VERSION = 1;
 
+/** `{port}` in a server command, or `{port:<service>}` when it starts several. */
+export const PORT_PLACEHOLDER = /\{port(?::([^{}]*))?\}/g;
+
 const fail = (msg) => {
   throw new Error(`worktree.config.json: ${msg}`);
 };
@@ -25,13 +28,16 @@ export function parseConfig(raw) {
   if (raw?.schemaVersion !== CONFIG_VERSION) {
     fail(`"schemaVersion" must be ${CONFIG_VERSION}, got ${JSON.stringify(raw?.schemaVersion)}`);
   }
-  refuseUnknown("", raw, ["schemaVersion", "base", "copy", "postSetup", "devServer", "review", "verify"]);
+  refuseUnknown("", raw, ["schemaVersion", "base", "copy", "postSetup", "devServer", "devServers", "environment", "review", "verify"]);
+  if (raw.devServer && raw.devServers) fail(`has both "devServer" and "devServers"; list every server under "devServers"`);
   return {
     schemaVersion: CONFIG_VERSION,
     base: parseBase(raw.base),
     copy: parseList("copy", raw.copy, isString),
     postSetup: parseList("postSetup", raw.postSetup, isCommand),
     devServer: parseDevServer(raw.devServer),
+    devServers: parseDevServers(raw.devServers),
+    environment: parseEnvironment(raw.environment),
     review: parseReview(raw.review),
     verify: parseVerify(raw.verify),
   };
@@ -67,14 +73,62 @@ function parseReview(review = "copilot") {
   return review;
 }
 
+const isPort = (v) => Number.isInteger(v) && v >= 1024 && v <= 65535;
+const isRoute = (v) => isString(v) && v.startsWith("/");
+
 function parseDevServer(s) {
   if (s === undefined || s === null) return null;
   const { command, port, health = "/", expect = 200 } = s;
-  if (!isCommand(command) || !Number.isInteger(port) || port < 1024 || !isString(health) || !health.startsWith("/") || !Number.isInteger(expect)) {
-    fail(`"devServer" needs a command array, an integer port >= 1024, and optional health (a path starting with "/") and expect`);
+  if (!isCommand(command) || !isPort(port) || !isRoute(health) || !Number.isInteger(expect)) {
+    fail(`"devServer" needs a command array, an integer port from 1024 to 65535, and optional health (a path starting with "/") and expect`);
   }
   refuseUnknown("devServer.", s, ["command", "port", "health", "expect"]);
+  refuseUnfillable("devServer", command, [{ port }]);
   return { command, port, health, expect };
+}
+
+/** One command that starts several services. */
+function parseDevServers(s) {
+  if (s === undefined || s === null) return null;
+  const { command, services } = s;
+  if (!isCommand(command) || !Array.isArray(services) || services.length === 0) fail(`"devServers" needs a command array and "services" with at least one service`);
+  refuseUnknown("devServers.", s, ["command", "services"]);
+  const parsed = services.map(parseService);
+  parsed.forEach((a, i) => {
+    for (const b of parsed.slice(i + 1)) {
+      if (a.name === b.name) fail(`"devServers.services" has two services named ${JSON.stringify(a.name)}`);
+      if (a.port === b.port) fail(`"devServers.services" gives ${JSON.stringify(a.name)} and ${JSON.stringify(b.name)} the same port ${a.port}`);
+    }
+  });
+  refuseUnfillable("devServers", command, parsed);
+  return { command, services: parsed };
+}
+
+function parseService(s) {
+  const { name, port, health = "/", expect = 200 } = s ?? {};
+  if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) fail(`"devServers.services" has a service with no usable name (letters, digits, "-" and "_"), got ${JSON.stringify(name)}`);
+  if (!isPort(port) || !isRoute(health) || !Number.isInteger(expect)) {
+    fail(`service ${JSON.stringify(name)} needs an integer port from 1024 to 65535, and optional health (a path starting with "/") and expect`);
+  }
+  refuseUnknown("devServers.services.", s, ["name", "port", "health", "expect"]);
+  return { name, port, health, expect };
+}
+
+/** A port placeholder that stands for no one service would reach the command unfilled, or filled with a guess. */
+function refuseUnfillable(field, command, services) {
+  for (const [placeholder, name] of command.join(" ").matchAll(PORT_PLACEHOLDER)) {
+    if (name === undefined && services.length > 1) fail(`${placeholder} in "${field}.command" could mean several services; name one, as in {port:${services[0].name}}`);
+    if (name !== undefined && !services.some((s) => s.name === name)) fail(`${placeholder} in "${field}.command": there is no service ${JSON.stringify(name)}`);
+  }
+}
+
+/** The repo's own commands for its app environment (containers, usually): the engine runs them and manages nothing itself. */
+function parseEnvironment(e) {
+  if (e === undefined || e === null) return null;
+  const keys = ["start", "stop", "status"];
+  for (const key of keys) if (!isCommand(e[key])) fail(`"environment.${key}" must be a command array`);
+  refuseUnknown("environment.", e, keys);
+  return { start: e.start, stop: e.stop, status: e.status };
 }
 
 function parseVerify(verify) {

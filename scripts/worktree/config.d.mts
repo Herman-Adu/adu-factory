@@ -5,12 +5,26 @@ export interface DevServer {
   health: string;
   expect: number;
 }
+/** One command that starts several services. `{port}` or `{port:<name>}` in it is where a service's port goes. */
+export interface DevServers {
+  command: string[];
+  services: Array<{ name: string; port: number; health: string; expect: number }>;
+}
+/** The repo's own commands, run in the worktree. */
+export interface Environment {
+  start: string[];
+  stop: string[];
+  status: string[];
+}
 export interface ChainConfig {
   schemaVersion: number;
   base: string;
   copy: string[];
   postSetup: string[][];
+  /** At most one of `devServer` and `devServers` is set. */
   devServer: DevServer | null;
+  devServers: DevServers | null;
+  environment: Environment | null;
   review: "copilot" | "local";
   verify: { steps: string[]; env: Record<string, string> };
 }

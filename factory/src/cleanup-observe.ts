@@ -1,5 +1,5 @@
 // The git half of job cleanup: find the job's branch by its issue number, and remove it and its worktree.
-// The worktree goes through the chain's engine, which stops its dev server first and keeps a dirty one.
+// The worktree goes through the chain's engine, which stops its dev servers and app environment first and keeps a dirty one.
 // The rules (cleanup.ts) take these as injected functions. Nothing here creates a worktree.
 import { execFileSync } from "node:child_process";
 

@@ -1,0 +1,143 @@
+// Several dev servers behind one command, through the CLI, on real git and real processes.
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { waitHealthy } from "./servers.mjs";
+
+const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
+
+let base;
+let repo;
+let one;
+let two;
+const run = (...args) => spawnSync(process.execPath, [ENGINE, ...args], { cwd: repo, encoding: "utf8" });
+const answers = (port, route = "/") => fetch(`http://localhost:${port}${route}`).then((r) => r.status, () => 0);
+
+/** `n` free ports, all held at once while they are picked, so no two are the same. */
+async function freePorts(n) {
+  const held = await Promise.all(Array.from({ length: n }, () => new Promise((resolve) => {
+    const s = net.createServer().listen(0, () => resolve(s));
+  })));
+  const ports = held.map((s) => s.address().port);
+  await Promise.all(held.map((s) => new Promise((resolve) => s.close(resolve))));
+  return ports;
+}
+
+/** One command that serves two ports: the first answers 200 on /, the second 204 on /_health and 404 elsewhere. */
+function configure(web, api, args) {
+  const script = path.join(base, "both.mjs");
+  fs.writeFileSync(script, `import http from "node:http";
+const [web, api] = process.argv.slice(2).map(Number);
+http.createServer((q, r) => r.end("ok")).listen(web);
+http.createServer((q, r) => { r.statusCode = q.url === "/_health" ? 204 : 404; r.end(); }).listen(api);`);
+  const devServers = {
+    command: ["node", script, ...args],
+    services: [{ name: "web", port: web }, { name: "api", port: api, health: "/_health", expect: 204 }],
+  };
+  fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, devServers, verify: { steps: ["test"] } }));
+}
+
+describe("worktree.mjs dev with several servers", { timeout: 180_000 }, () => {
+  beforeEach(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "servers-cli-")));
+    repo = path.join(base, "repo");
+    one = path.join(base, "worktrees", "feat-1-x");
+    two = path.join(base, "worktrees", "feat-2-y");
+    fs.mkdirSync(repo);
+    const git = (...a) => execFileSync("git", a, { cwd: repo, stdio: "ignore" });
+    git("init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(repo, "a.txt"), "a");
+    git("add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+    git("worktree", "add", "-q", "-b", "feat/1-x", one);
+    git("worktree", "add", "-q", "-b", "feat/2-y", two);
+  });
+  afterEach(() => {
+    // A test that failed before its stop must not leave a server running.
+    for (const tree of [one, two]) if (fs.existsSync(path.join(tree, ".dev-server.json"))) run("dev", "stop", tree);
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it("starts both, says where each is, finds them on a second start, and stops both", async () => {
+    const [web, api] = await freePorts(2);
+    configure(web, api, [String(web), String(api)]);
+    const up = run("dev", "start", one);
+    expect(up.status).toBe(0);
+    expect(up.stdout).toContain(`up: web http://localhost:${web}`);
+    expect(up.stdout).toContain(`up: api http://localhost:${api}`);
+    expect(await answers(api, "/_health")).toBe(204);
+
+    const again = run("dev", "start", one);
+    expect(again.status).toBe(0);
+    expect(again.stdout).toContain("already running");
+
+    const stop = run("dev", "stop", one);
+    expect(stop.status).toBe(0);
+    expect(stop.stderr).toContain(`:${web} is free`);
+    expect(stop.stderr).toContain(`:${api} is free`);
+    expect([await answers(web), await answers(api)]).toEqual([0, 0]);
+    expect(run("port").stdout).toBe(`port ${web} is free\nport ${api} is free\n`);
+  });
+
+  it("gives each worktree its own ports where the command takes them, and removal stops only its own", async () => {
+    const [web, api] = await freePorts(2);
+    configure(web, api, ["{port:web}", "{port:api}"]);
+    expect(run("dev", "start", one).stdout).toContain(`up: web http://localhost:${web}`);
+    const second = run("dev", "start", two);
+    expect(second.status).toBe(0);
+    const ports = [...second.stdout.matchAll(/localhost:(\d+)/g)].map((m) => Number(m[1]));
+    expect(ports.length).toBe(2);
+    expect(ports.some((p) => p === web || p === api)).toBe(false);
+
+    const removed = run("remove", "feat/2-y");
+    expect(removed.status).toBe(0);
+    expect(fs.existsSync(two)).toBe(false);
+    expect([await answers(ports[0]), await answers(ports[1], "/_health")]).toEqual([0, 0]);
+    expect([await answers(web), await answers(api, "/_health")]).toEqual([200, 204]);
+  });
+
+  it("refuses a clash on a fixed port by the service's name and the worktree that holds it, and starts nothing", async () => {
+    const [web, api, other] = await freePorts(3);
+    configure(web, api, [String(web), String(api)]);
+    expect(run("dev", "start", one).status).toBe(0);
+    configure(other, api, [String(other), String(api)]);
+    const res = run("dev", "start", two);
+    expect(res.status).toBe(3);
+    expect(res.stderr).toContain(`port ${api} (api) is in use`);
+    expect(res.stderr.replaceAll("\\", "/")).toContain(one.replaceAll("\\", "/"));
+    expect(await answers(other)).toBe(0);
+    expect(fs.existsSync(path.join(two, ".dev-server.json"))).toBe(false);
+  });
+
+  it("refuses --port, which can move only one server", async () => {
+    const [web, api] = await freePorts(2);
+    configure(web, api, ["{port:web}", "{port:api}"]);
+    const res = run("dev", "start", one, "--port", "4000");
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain("--port moves one server");
+  });
+
+  it("a config with no server says so", () => {
+    fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] } }));
+    const res = run("dev", "start", one);
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain("no devServer or devServers");
+  });
+});
+
+describe("waitHealthy", () => {
+  it("names the service that never answers, and not the one that did", async () => {
+    const down = await waitHealthy([{ name: "web", port: 1 }, { name: "api", port: 2 }], { probe: async (port) => port === 1, tries: 3, sleep: async () => {} });
+    expect(down.map((s) => s.name)).toEqual(["api"]);
+  });
+
+  it("waits for a service that is late", async () => {
+    let asked = 0;
+    expect(await waitHealthy([{ name: "web", port: 1 }], { probe: async () => (asked += 1) === 3, tries: 3, sleep: async () => {} })).toEqual([]);
+  });
+});

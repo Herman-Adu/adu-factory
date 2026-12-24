@@ -30,6 +30,8 @@ describe("parseConfig", () => {
       copy: [],
       postSetup: [],
       devServer: null,
+      devServers: null,
+      environment: null,
       review: "copilot",
       verify: { steps: ["test"], env: {} },
     });
@@ -47,7 +49,7 @@ describe("parseConfig", () => {
         env: { CONTENT_SOURCE: "local" },
       },
     };
-    expect(parseConfig(adu)).toEqual({ ...adu, review: "copilot" });
+    expect(parseConfig(adu)).toEqual({ ...adu, devServers: null, environment: null, review: "copilot" });
   });
 
   it.each([
@@ -90,6 +92,63 @@ describe("parseConfig review mode", () => {
 
   it.each(["Local", "none", "", true, null])("refuses %s", (mode) => {
     expect(() => cfg(mode)).toThrow(/"review" must be one of/);
+  });
+});
+
+describe("parseConfig devServers", () => {
+  const cfg = (over) => parseConfig({ schemaVersion: 1, verify: { steps: ["test"] }, ...over });
+  const web = { name: "web", port: 3000 };
+  const api = { name: "api", port: 1337, health: "/_health", expect: 204 };
+
+  it("takes one command with several services, with the defaults a devServer has", () => {
+    expect(cfg({ devServers: { command: ["pnpm", "dev"], services: [web, api] } }).devServers).toEqual({
+      command: ["pnpm", "dev"],
+      services: [{ name: "web", port: 3000, health: "/", expect: 200 }, api],
+    });
+  });
+
+  it("takes {port} for one service and {port:<name>} for several", () => {
+    expect(cfg({ devServers: { command: ["x", "{port}"], services: [web] } }).devServers.command).toEqual(["x", "{port}"]);
+    expect(cfg({ devServers: { command: ["x", "{port:web}", "{port:api}"], services: [web, api] } }).devServers.command).toEqual(["x", "{port:web}", "{port:api}"]);
+  });
+
+  it.each([
+    [{ command: "pnpm dev", services: [web] }, /"devServers" needs a command array/],
+    [{ command: ["x"], services: [] }, /"devServers" needs .* at least one service/],
+    [{ command: ["x"], services: [{ port: 3000 }] }, /"devServers\.services" .*name/],
+    [{ command: ["x"], services: [{ name: "a b", port: 3000 }] }, /"devServers\.services" .*name/],
+    [{ command: ["x"], services: [{ name: "web", port: 70000 }] }, /service "web" .*port/],
+    [{ command: ["x"], services: [{ ...web, health: "http://localhost:3000/" }] }, /service "web" .*health/],
+    [{ command: ["x"], services: [web, { ...api, name: "web" }] }, /two services named "web"/],
+    [{ command: ["x"], services: [web, { ...api, port: 3000 }] }, /"web" and "api" .*port 3000/],
+    [{ command: ["x"], services: [{ ...web, helth: "/" }] }, /unknown key "devServers\.services\.helth"/],
+    [{ command: ["x"], services: [web], port: 1 }, /unknown key "devServers\.port"/],
+    [{ command: ["x", "{port}"], services: [web, api] }, /\{port\} .*several.*\{port:web\}/],
+    [{ command: ["x", "{port:db}"], services: [web, api] }, /\{port:db\} .*no service "db"/],
+  ])("refuses a malformed devServers: %s", ([devServers, re]) => {
+    expect(() => cfg({ devServers })).toThrow(re);
+  });
+
+  it("refuses devServer and devServers together", () => {
+    expect(() => cfg({ devServer: { command: ["x"], port: 3000 }, devServers: { command: ["x"], services: [web] } })).toThrow(/"devServer" and "devServers"/);
+  });
+});
+
+describe("parseConfig environment", () => {
+  const cfg = (environment) => parseConfig({ schemaVersion: 1, verify: { steps: ["test"] }, environment });
+  const all = { start: ["pnpm", "up"], stop: ["pnpm", "down"], status: ["pnpm", "status"] };
+
+  it("takes the repo's own three commands", () => {
+    expect(cfg(all).environment).toEqual(all);
+  });
+
+  it.each(["start", "stop", "status"])("refuses one without %s: the engine cannot then manage it", (key) => {
+    expect(() => cfg({ ...all, [key]: undefined })).toThrow(new RegExp(`"environment\\.${key}"`));
+  });
+
+  it("refuses a command that is a string, and a key it does not know", () => {
+    expect(() => cfg({ ...all, stop: "pnpm down" })).toThrow(/"environment\.stop"/);
+    expect(() => cfg({ ...all, restart: ["x"] })).toThrow(/unknown key "environment\.restart"/);
   });
 });
 

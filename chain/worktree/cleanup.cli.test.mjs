@@ -101,6 +101,14 @@ describe("worktree.mjs remove", { timeout: 120_000 }, () => {
     expect(branches()).toContain("feat/1-x");
   });
 
+  it("stops a server it started also when the config has none any more", async () => {
+    const port = await withDevServer();
+    expect(run("dev", "start", tree).status).toBe(0);
+    fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] } }));
+    expect(run("remove", "feat/1-x").status).toBe(0);
+    expect(await answers(port)).toBe(false);
+  });
+
   it("does not kill a recorded pid that now belongs to another process", async () => {
     const port = await withDevServer();
     const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
@@ -118,7 +126,7 @@ describe("worktree.mjs remove", { timeout: 120_000 }, () => {
   it("keeps the worktree while its server survives the kill, also on a second try", { skip: process.platform === "win32" }, async () => {
     const port = await withDevServer(' process.on("SIGTERM", () => {});');
     expect(run("dev", "start", tree).status).toBe(0);
-    const { pid } = JSON.parse(fs.readFileSync(path.join(tree, ".dev-server.json"), "utf8"));
+    const { pid } = JSON.parse(fs.readFileSync(path.join(tree, ".dev-server.json"), "utf8")).servers[0];
     spawned.push({ kill: () => process.kill(pid, "SIGKILL") });
     for (const attempt of [1, 2]) {
       const res = run("remove", "feat/1-x");
