@@ -33,8 +33,8 @@ are idempotent), then report in step 5.
 (facts about a ticket live in its comments):
 
 ```bash
-gh api repos/{owner}/{repo}/issues/<n>
-gh api --paginate repos/{owner}/{repo}/issues/<n>/comments
+gh api "repos/{owner}/{repo}/issues/<n>"
+gh api --paginate "repos/{owner}/{repo}/issues/<n>/comments"
 node scripts/worktree.mjs claim <n>
 ```
 

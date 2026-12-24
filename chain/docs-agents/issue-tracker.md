@@ -22,23 +22,23 @@ HTTP 403: GitHub GraphQL is not available from Claude Code sessions
 
 This is environmental, not a credentials problem — `gh auth status` also
 reports a false "token is invalid" while REST works fine. Reach for
-`gh api repos/{owner}/{repo}/...` from the start.
+`gh api "repos/{owner}/{repo}/..."` from the start.
 
 ## Operations
 
 Of the placeholders below, gh fills in only `{owner}` and `{repo}`; replace the
-rest yourself. In PowerShell, quote the path.
+rest yourself. Keep the quotes: PowerShell fails on a bare `{...}`.
 
-- **Create**: `gh api repos/{owner}/{repo}/issues --input issue.json` where the JSON
+- **Create**: `gh api "repos/{owner}/{repo}/issues" --input issue.json` where the JSON
   holds `title`, `body`, `labels`. Build the JSON with a heredoc or `python3
   -c 'import json…'` so the body's newlines and backticks survive.
-- **Read**: `gh api repos/{owner}/{repo}/issues/{n}` and
-  `gh api repos/{owner}/{repo}/issues/{n}/comments`.
+- **Read**: `gh api "repos/{owner}/{repo}/issues/{n}"` and
+  `gh api "repos/{owner}/{repo}/issues/{n}/comments"`.
 - **List**: `gh api "repos/{owner}/{repo}/issues?state=open&labels=X&per_page=100"`
-- **Comment**: `gh api repos/{owner}/{repo}/issues/{n}/comments -f body="..."`
-- **Label**: `gh api repos/{owner}/{repo}/issues/{n}/labels -f "labels[]=..."`;
+- **Comment**: `gh api "repos/{owner}/{repo}/issues/{n}/comments" -f body="..."`
+- **Label**: `gh api "repos/{owner}/{repo}/issues/{n}/labels" -f "labels[]=..."`;
   remove with `-X DELETE .../labels/{label}`.
-- **Close**: `gh api -X PATCH repos/{owner}/{repo}/issues/{n} -f state=closed`
+- **Close**: `gh api -X PATCH "repos/{owner}/{repo}/issues/{n}" -f state=closed`
 
 ## Sub-issues and blocking edges (REST)
 
@@ -46,8 +46,8 @@ rest yourself. In PowerShell, quote the path.
 GitHub template uses `gh issue create --parent` / `--blocked-by`, which need
 `gh` 2.94+ and go through GraphQL. Use REST instead:
 
-- **Make a sub-issue**: `gh api repos/{owner}/{repo}/issues/{parent}/sub_issues -F sub_issue_id={id}`
-- **Add a blocker**: `gh api repos/{owner}/{repo}/issues/{n}/dependencies/blocked_by -F issue_id={id}`
+- **Make a sub-issue**: `gh api "repos/{owner}/{repo}/issues/{parent}/sub_issues" -F sub_issue_id={id}`
+- **Add a blocker**: `gh api "repos/{owner}/{repo}/issues/{n}/dependencies/blocked_by" -F issue_id={id}`
 - **Read**: `.../issues/{n}/sub_issues`, `.../dependencies/blocked_by`,
   `.../dependencies/blocking`. The `sub_issues_summary` and
   `issue_dependencies_summary` fields on the issue are for display only:
@@ -71,7 +71,7 @@ this is how a triage queue silently fills with PRs.
 
 ## Reviews on a pull request
 
-`gh api repos/{owner}/{repo}/pulls/{n}/reviews --input review.json`, with `event` set
+`gh api "repos/{owner}/{repo}/pulls/{n}/reviews" --input review.json`, with `event` set
 to `COMMENT`. GitHub refuses `APPROVE` on your own PR with a 422, so a review
 of your own work is always a comment — say so in the body rather than
 implying approval.
@@ -116,23 +116,23 @@ ticket is not a direct one, so it is counted too.
 
 Used by `/wayfinder`. The **map** is one issue; **children** are its tickets.
 
-- **Map**: an issue labelled `wayfinder:map` holding the Notes /
-  Decisions-so-far / Not yet specified / Out of scope body.
-- **Child ticket**: `gh api repos/{owner}/{repo}/issues/{n}/sub_issues -F
+- **Map**: an issue labelled `wayfinder:map`, with the body the skill gives
+  under "The map body".
+- **Child ticket**: `gh api "repos/{owner}/{repo}/issues/{n}/sub_issues" -F
   sub_issue_id=<child-db-id>`. Where sub-issues are unavailable, use a task
   list in the map body and `Part of #<map>` atop the child. Label
   `wayfinder:<research|prototype|grilling|task>`.
 - **Blocking**: `gh api --method POST
-  repos/{owner}/{repo}/issues/{child}/dependencies/blocked_by -F
+  "repos/{owner}/{repo}/issues/{child}/dependencies/blocked_by" -F
   issue_id=<blocker-db-id>`. That is the numeric **database id** from
-  `gh api repos/{owner}/{repo}/issues/{n} --jq .id`, not the `#number` or `node_id`.
+  `gh api "repos/{owner}/{repo}/issues/{n}" --jq .id`, not the `#number` or `node_id`.
   Fall back to a `Blocked by: #<n>` line. Unblocked when every blocker closes.
 - **Frontier**: the map's open children, dropping any with an assignee or
-  with an open blocker in `gh api repos/{owner}/{repo}/issues/{n}/dependencies/blocked_by
+  with an open blocker in `gh api "repos/{owner}/{repo}/issues/{n}/dependencies/blocked_by"
   --jq '[.[] | select(.state == "open")] | length'` (non-zero means blocked);
   map order wins. Read that list, not `issue_dependencies_summary`, which
   lags a fresh edge (see *Sub-issues and blocking edges* above).
-- **Claim**: `gh api -X POST repos/{owner}/{repo}/issues/{n}/assignees -f
+- **Claim**: `gh api -X POST "repos/{owner}/{repo}/issues/{n}/assignees" -f
   "assignees[]=$(gh api user --jq .login)" --jq '[.assignees[].login]'` —
   the session's first write. Use the real login: REST **silently ignores**
   `@me` (it returns no assignees and no error; verified 2026-11-27), so a

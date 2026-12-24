@@ -261,13 +261,6 @@ describe("installChain", () => {
       assert.equal(doc(), now);
     });
 
-    it("upgrades one that held the repo's name when the lock has no hash for it", () => {
-      const now = "Issues live on the repo `origin` names.\n";
-      project("Issues live on `acme/widgets`.\n");
-      assert.equal(install(now, "acme/widgets", () => ["Issues live on `{{repo}}`.\n"]), "updated");
-      assert.equal(doc(), now);
-    });
-
     it("trusts the lock over history: a project that went back to an older text chose it", () => {
       install("b\n");
       project("a\n");

@@ -17,7 +17,10 @@ cloud session's REST route set. In cloud sessions GraphQL is blocked
 (`gh api graphql`, `gh pr view`, `gh pr checkout` return HTTP 403), so the
 thread phases use the CCR routes. In local sessions the CCR routes return
 404 and GraphQL works. Everything else is
-`gh api repos/{owner}/{repo}/...` — see `docs/agents/issue-tracker.md`.
+`gh api "repos/{owner}/{repo}/..."`. Type `{owner}` and `{repo}` as they are: gh
+fills them in from the git remotes. Run `git remote` first: if it lists
+`upstream` or `github`, gh picks that repo over `origin`, and this station would
+reply on the wrong PR, so set `GH_REPO` as `docs/agents/issue-tracker.md` says.
 
 Threads only. Top-level PR comments have no resolve action; read them for
 context and summarise them in the report. Whether one is worth a code change is
@@ -53,17 +56,18 @@ PR exactly, owner-qualified (pass `head` and `state` as fields, never
 interpolated into the URL, so a branch name containing `&` or `#` survives):
 
 ```bash
-gh api -X GET repos/{owner}/{repo}/pulls -F head="{owner}:<branch>" -f state=open --jq '[.[]|.number]'
+gh api -X GET "repos/{owner}/{repo}/pulls" -F head="{owner}:<branch>" -f state=open --jq '[.[]|.number]'
 ```
 
 Accept it only when it returns exactly one open PR. If every source yields
 zero or more than one PR, ask; never guess from a branch name alone. Then:
 
 ```bash
-gh api repos/{owner}/{repo}/pulls/<n> --jq '{number,title,state,draft,head:.head.ref,base:.base.ref}'
+gh api "repos/{owner}/{repo}/pulls/<n>" --jq '{number,title,state,draft,head:.head.ref,base:.base.ref}'
 ```
 
-Abort if the PR is closed or merged. A draft is fine; leave it a draft.
+Abort if the PR is closed or merged, or if a PR URL names a repo other than
+`origin`'s: the commands here and the fix push go to this checkout's repo. A draft is fine; leave it a draft.
 
 ## Phase 2 — Prepare the branch
 
@@ -80,7 +84,7 @@ are unrelated changes, stop and say so. Never stash the user's work.
 ## Phase 3 — Load unresolved threads
 
 ```bash
-gh api repos/{owner}/{repo}/pulls/<n>/ccr/review_threads
+gh api "repos/{owner}/{repo}/pulls/<n>/ccr/review_threads"
 ```
 
 Returns `[{resolved, outdated, path, line, comment_ids}]`. Keep
@@ -156,8 +160,8 @@ Only **Implement** and **Already addressed**, and only after verifying the
 fix is in the pushed branch. Reply first, so the thread records why:
 
 ```bash
-gh api repos/{owner}/{repo}/pulls/<n>/comments/<comment_id>/replies -f body="..."
-gh api --method POST repos/{owner}/{repo}/pulls/<n>/ccr/comments/<comment_id>/resolve
+gh api "repos/{owner}/{repo}/pulls/<n>/comments/<comment_id>/replies" -f body="..."
+gh api --method POST "repos/{owner}/{repo}/pulls/<n>/ccr/comments/<comment_id>/resolve"
 ```
 
 Locally (CCR 404), resolve with GraphQL using the thread `id`:
