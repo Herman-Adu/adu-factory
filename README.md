@@ -54,7 +54,7 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 "checksTimeoutMinutes": 45
 ```
 
-- `requiredChecks` names the checks that must end in `success`, spelled as GitHub shows them: a job's `name:`, or its id. The default is `["verify", "conventions"]`.
+- `requiredChecks` names the checks that must end in `success`, spelled as GitHub shows them: a job's `name:`, or its id. Give a name to one workflow only: GitHub asks for unique job names too, because results under a shared name cannot be told apart. The default is `["verify", "conventions"]`.
 - Every other check GitHub requires on `base`, by a ruleset or by classic branch protection, must finish without failing. `skipped` and `neutral` pass there, as they do on GitHub, but only from a run that the ready PR started, never a draft's. So a workflow with such a check has to run on `ready_for_review`. A push and the ready transition can come in together, and then a single skipped run could be either's: within two minutes of the head's first runs, only a second run of the check settles it, and without one the wait goes on and refuses at its limit. Runs of another event, such as `push`, do not show it.
 - With nothing named (`[]`) and nothing required, the merge is refused.
 - `checksTimeoutMinutes` limits the wait. Left out, it is 20 minutes in `finish` and 10 in `job merge`.

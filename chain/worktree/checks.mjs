@@ -14,6 +14,8 @@
  * than the ready PR's.
  */
 const LATE_RUN_MS = 2 * 60_000;
+/** Runs created this close may be of a push and a ready transition that came together, in either order. */
+const TOGETHER_MS = 10_000;
 const PR_EVENTS = ["pull_request", "pull_request_target"];
 
 const unique = (names) => [...new Set(names)];
@@ -50,14 +52,29 @@ function startedByReady(run, rows, { readyAt, workflowRuns }) {
   return rows.some((r) => forPr.some((w) => w !== own && w.workflow_id === own?.workflow_id && w.check_suite_id === r.check_suite?.id));
 }
 
-/** Is the check's own workflow running for the PR again, without having reported it yet? Then what it said is about to be replaced. */
-function isRunningAgain(rows, { workflowRuns }) {
+/**
+ * Is a workflow that may report this check running for the PR, without having reported it yet? Then what the check said
+ * before is about to be replaced. It may when it has reported the check before, or its file has the name in it.
+ */
+function isRunningAgain(name, rows, { workflowRuns }) {
   const workflows = rows.map((r) => workflowRunOf(r, workflowRuns)?.workflow_id);
   return workflowRuns.some(
     (w) =>
-      w.status !== "completed" && PR_EVENTS.includes(w.event) && workflows.includes(w.workflow_id) &&
-      rows.every((r) => r.check_suite?.id !== w.check_suite_id && !(cameIn(r, workflowRuns) > Date.parse(w.created_at))),
+      w.status !== "completed" && PR_EVENTS.includes(w.event) && (workflows.includes(w.workflow_id) || w.file?.includes(name)) &&
+      rows.every((r) => r.check_suite?.id !== w.check_suite_id && !(cameIn(r, workflowRuns) > Date.parse(w.created_at) + TOGETHER_MS)),
   );
+}
+
+/**
+ * The run that decides among those since the PR became ready: the newest. Runs whose events came in together have no
+ * order (one may be the draft's), so of those an unfinished one goes first, then a failed one, and one that was
+ * cancelled, which is what a concurrency group does to the other, only when there is nothing else.
+ */
+function decidingRun(runs, workflowRuns) {
+  const last = newest(runs);
+  const rank = (r) => (r.status !== "completed" ? 0 : r.conclusion === "cancelled" ? 3 : ["success", "neutral"].includes(r.conclusion) ? 2 : 1);
+  const together = runs.filter((r) => r === last || Math.abs(cameIn(r, workflowRuns) - cameIn(last, workflowRuns)) <= TOGETHER_MS);
+  return together.toSorted((a, b) => rank(a) - rank(b) || b.id - a.id)[0];
 }
 
 /** One run of a check, as a verdict on it. */
@@ -75,15 +92,15 @@ function judgeSatisfied(name, ended, rows, head) {
     : { state: "wait", reason: `${name} was ${how}, which counts only from a run the ready PR started (does its workflow run on ready_for_review?)` };
 }
 
-/** A check by its runs: the newest one since the PR became ready decides, and a skipped one never hides one that ran. */
+/** A check by its runs: those since the PR became ready decide, and a skipped one never hides one that ran. */
 function judgeRuns(name, rows, isNamed, head) {
   const { readyAt, workflowRuns, now } = head;
-  if (isRunningAgain(rows, head)) return { state: "wait", reason: `no ${name} run yet from the workflow that is running for the ready PR` };
+  if (isRunningAgain(name, rows, head)) return { state: "wait", reason: `no ${name} run yet from the workflow that is running for the ready PR` };
   const judge = (run) => (run.conclusion === "neutral" && !isNamed ? judgeSatisfied(name, [run], rows, head) : judgeRun(name, run));
 
   const ran = rows.filter((r) => !isSkipped(r));
-  const current = newest(ran.filter((r) => !(cameIn(r, workflowRuns) < (readyAt ?? 0))));
-  if (current) return judge(current);
+  const current = ran.filter((r) => !(cameIn(r, workflowRuns) < (readyAt ?? 0)));
+  if (current.length > 0) return judge(decidingRun(current, workflowRuns));
 
   const skipped = rows.filter(isSkipped);
   const earlier = newest(ran);
@@ -93,9 +110,10 @@ function judgeRuns(name, rows, isNamed, head) {
     if (earlier && earlier.conclusion !== "success") return { state: "wait", reason: `${name} was skipped after a run that concluded ${earlier.conclusion}` };
     return judgeSatisfied(name, skipped, rows, head);
   }
-  // Only runs from before the transition. They are the last word of a workflow that does not run on it. Any other may
-  // be about to run again, so they count only when even a late run would be listed.
-  const isFinal = workflowRunOf(earlier, workflowRuns)?.runsOnReady === false;
+  // Only runs from before the transition. They are final when a PR event started them and their workflow does not run on
+  // ready_for_review. Any other may be about to be replaced, so it counts only when even a late run would be listed.
+  const own = workflowRunOf(earlier, workflowRuns);
+  const isFinal = PR_EVENTS.includes(own?.event) && typeof own.file === "string" && !own.file.includes("ready_for_review");
   if (!isFinal && now - readyAt <= LATE_RUN_MS) return { state: "wait", reason: `no ${name} run since the PR became ready` };
   return judge(earlier);
 }
@@ -116,7 +134,7 @@ const worstOf = (judged) => WORST.find((s) => judged.some((j) => j.state === s))
  * @param {string[]} head.named must end in `success`
  * @param {string[]} [head.required] what GitHub requires
  * @param {number | null} head.readyAt when the PR became ready, in ms; 0 when it never was a draft; null when it is one, or there is no PR
- * @param {object[]} [head.workflowRuns] REST `actions/runs?head_sha=<sha>`, each with `runsOnReady`: does its workflow start on that
+ * @param {object[]} [head.workflowRuns] REST `actions/runs?head_sha=<sha>`, each with the text of its workflow as `file`, null when unknown
  * @param {number} head.now
  * @returns {{ state: "ok"|"wait"|"cancelled"|"fail", reason: string, names: string[] }} `names`: the checks in that state
  */
@@ -165,15 +183,16 @@ function readyTime(gh, repo, pr, fromDraft) {
 }
 
 /**
- * Does the workflow at `path` start when a PR becomes ready? Read from its text at the head, where a mention in a
- * comment counts too. One that cannot be read (GitHub's own have no file in the repo) may, which only costs a wait.
+ * The text of the workflow at `path`, at the head. It tells whether the workflow starts when a PR becomes ready, and
+ * which checks it may report; a mention in a comment counts too, which only costs a wait. Null when it cannot be read:
+ * GitHub's own workflows have no file in the repo.
  */
-function runsOnReady(gh, repo, sha, path) {
+function workflowFile(gh, repo, sha, path) {
   try {
     const { content } = gh.get(`repos/${repo}/contents/${path}?ref=${sha}`);
-    return Buffer.from(content, "base64").toString("utf8").includes("ready_for_review");
+    return Buffer.from(content, "base64").toString("utf8");
   } catch {
-    return true;
+    return null;
   }
 }
 
@@ -194,12 +213,12 @@ const requiredContexts = (gh, base, repo) => requiredSources(gh, base, repo).fla
 export function checksReader(gh, { base, named, pr, fromDraft = false, repo = "{owner}/{repo}", now = Date.now }) {
   let required;
   let readyAt = pr === null ? null : undefined;
-  const onReady = new Map(); // by the workflow's path and the head
+  const files = new Map(); // by the workflow's path and the head
   const workflowRunsOf = (sha) =>
     gh.pages(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`).flatMap((page) => page.workflow_runs).map((w) => {
       const key = `${sha} ${w.path}`;
-      if (!onReady.has(key)) onReady.set(key, runsOnReady(gh, repo, sha, w.path));
-      return { ...w, runsOnReady: onReady.get(key) };
+      if (!files.has(key)) files.set(key, workflowFile(gh, repo, sha, w.path));
+      return { ...w, file: files.get(key) };
     });
   return (sha) => {
     required ??= requiredContexts(gh, base, repo);

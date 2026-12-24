@@ -74,7 +74,8 @@ on, and the job has a PR. Then:
    This is a poll, not GitHub auto-merge, because enabling auto-merge is GraphQL-only. v2 calls
    `gh pr merge` straight after its gate and does not wait.
    When a check has run more than once on the sha, the newest run counts, so a re-run that passes
-   replaces an earlier failure; a `skipped` run never replaces one that ran.
+   replaces an earlier failure; a `skipped` run never replaces one that ran. A draft's run and the ready PR's that
+   came in together have no order: both must finish, and neither may fail.
 7. Merge through the REST API with `config.mergeMethod` (`squash` by default), only if the PR head is the
    commit that was gated: GitHub answers 409 if it moved.
 8. Only when GitHub reports the PR merged: `merging -> merged`, and the issue is closed.
