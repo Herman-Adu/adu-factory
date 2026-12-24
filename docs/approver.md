@@ -90,11 +90,10 @@ enforced is that the base is never pushed and the push is never forced.
 
 ## Caps
 
-`APPROVE_MAX_TURNS` 20 and `APPROVE_MAX_BUDGET_USD` 1, in `src/approve-launch.ts`. **Provisional**: no live
-approver run has been measured yet, and the diff is now part of what it reads. Measure with `APPROVE_LIVE_ISSUE=<n> node factory/live/approve.live.ts`
-on a job in `approve`, record the turns and cost here, and set the caps at about twice the largest run, as
-`docs/build-agent.md` did for the builder.
+`APPROVE_MAX_TURNS` 20 and `APPROVE_MAX_BUDGET_USD` 1, in `src/approve-launch.ts`. **Provisional**: the runs
+below are measured, but the caps are not yet set from them, at about twice the largest run as `docs/build-agent.md`
+did for the builder (#204). To measure one job in `approve`: `APPROVE_LIVE_ISSUE=<n> node factory/live/approve.live.ts`.
 
-| run | turns | cost | verdict |
+| runs | turns | cost | verdict |
 | --- | --- | --- | --- |
-| none yet | | | |
+| 21 runs over 20 fixture jobs, to 2026-12-24 (`approve-raw*.json`) | 8 to 14, mean 11.0 | $0.055 to $0.147, mean $0.093 | 20 APPROVE, 1 ESCALATE (#98) |
