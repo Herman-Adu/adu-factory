@@ -14,7 +14,7 @@ import { gateReport, protectedViolations } from "../src/gate.ts";
 import { rejectJob } from "../src/human.ts";
 import { ChecksSchema, ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
 import { IllegalMove, recordVerdict, refusal, transition } from "../src/stages.ts";
-import { createJob, newJob, readJob } from "../src/store.ts";
+import { createJob, newJob, readJob, writeJob } from "../src/store.ts";
 
 const factoryDir = path.resolve(import.meta.dirname, "..");
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
@@ -232,7 +232,7 @@ describe("the launch", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "build-fb-"));
     for (const f of ["round-1-gate.md", "build.prev-1.md", "round-2-gate.md", "round-1-pr-body.md", "intake-input.json"]) fs.writeFileSync(path.join(dir, f), "x");
     assert.deepEqual(feedbackFiles(dir, 2).map((f) => path.basename(f)), ["build.prev-1.md", "round-1-gate.md"]);
-    assert.deepEqual(feedbackFiles(dir, 1), []);
+    assert.deepEqual(feedbackFiles(dir, 1).map((f) => path.basename(f)), ["build.prev-1.md"]);
     assert.match(buildPrompt(promptInput({ round: 2, feedback: feedbackFiles(dir, 2) })), /round-1-gate\.md/);
   });
 });
@@ -282,6 +282,12 @@ function stub(jobDir: string, report: string | null, stdout: string | null = res
     observe: () => ({ pushed: true, pr: { number: 42, draft: true, closes: true }, treeClean: true, ...world }),
   };
   return { deps, calls };
+}
+
+/** The files the prompt tells the builder to read first, relative to the job folder. */
+function filesToRead(prompt: string, jobDir: string): string[] {
+  const section = prompt.split("\n\n").find((p) => p.startsWith("Read these first.")) ?? "";
+  return section.trim().split("\n").slice(1).map((l) => path.relative(jobDir, l.slice(2)).replaceAll("\\", "/"));
 }
 
 describe("runBuild", () => {
@@ -405,6 +411,49 @@ describe("runBuild", () => {
     const r = runBuild(root, 7, config, checks, stub(jobDir, null).deps, now); // the stub writes no new report
     assert.ok(!r.ok && /no build\.md/.test(r.reason));
     assert.equal(fs.readFileSync(path.join(jobDir, "build.prev-1.md"), "utf8"), REPORT);
+  });
+  it("gives the builder the report it wrote last, not the one before it", () => {
+    const { root, jobDir } = setup();
+    writeJob(root, { ...readJob(root, "issue-7"), round: 3 });
+    fs.writeFileSync(path.join(jobDir, "build.prev-1.md"), "round 1's report");
+    fs.writeFileSync(path.join(jobDir, "build.md"), "round 2's report");
+    const s = stub(jobDir, REPORT);
+    assert.ok(runBuild(root, 7, config, checks, s.deps, now).ok);
+    assert.deepEqual(filesToRead(s.calls[0]!.prompt, jobDir), ["build.prev-2.md"]);
+    assert.equal(fs.readFileSync(path.join(jobDir, "build.prev-2.md"), "utf8"), "round 2's report");
+  });
+  it("gives the builder the last reviews as well as the last gate report, when the gate failed after them", () => {
+    const { root, jobDir } = setup();
+    writeJob(root, { ...readJob(root, "issue-7"), round: 3 });
+    fs.mkdirSync(path.join(jobDir, "round-1"));
+    for (const f of ["round-1-gate.md", "round-1/review-spec.md", "round-2-gate.md", "build.md"]) fs.writeFileSync(path.join(jobDir, f), "x");
+    const s = stub(jobDir, REPORT);
+    assert.ok(runBuild(root, 7, config, checks, s.deps, now).ok);
+    assert.deepEqual(filesToRead(s.calls[0]!.prompt, jobDir), ["build.prev-1.md", "round-2-gate.md", "round-1/review-spec.md"]);
+  });
+  it("gives the builder the last gate report and reviews when the round after them stopped BLOCKED", () => {
+    const { root, jobDir } = setup();
+    writeJob(root, { ...readJob(root, "issue-7"), round: 3, budgetStart: 3 });
+    fs.mkdirSync(path.join(jobDir, "round-1"));
+    for (const f of ["round-1-gate.md", "round-1/review-spec.md"]) fs.writeFileSync(path.join(jobDir, f), "x");
+    fs.writeFileSync(path.join(jobDir, "build.md"), BLOCKED);
+    const s = stub(jobDir, REPORT);
+    assert.ok(runBuild(root, 7, config, checks, s.deps, now).ok);
+    assert.deepEqual(filesToRead(s.calls[0]!.prompt, jobDir), ["build.prev-1.md", "round-1-gate.md", "round-1/review-spec.md"]);
+  });
+  it("gives the builder its last report when the same round is run again", () => {
+    const { root, jobDir } = setup();
+    assert.ok(runBuild(root, 7, config, checks, stub(jobDir, REPORT, result(), { pushed: false }).deps, now).ok);
+    const s = stub(jobDir, REPORT);
+    assert.ok(runBuild(root, 7, config, checks, s.deps, now).ok);
+    assert.deepEqual(filesToRead(s.calls[0]!.prompt, jobDir), ["build.prev-1.md"]);
+  });
+  it("a build refused by the version gate leaves build.md where it is", () => {
+    const { root, jobDir } = setup();
+    fs.writeFileSync(path.join(jobDir, "build.md"), REPORT);
+    assert.equal(runBuild(root, 7, config, checks, { ...stub(jobDir, null).deps, readVersion: () => "1.0.0 (Claude Code)" }, now).ok, false);
+    assert.equal(fs.readFileSync(path.join(jobDir, "build.md"), "utf8"), REPORT);
+    assert.equal(fs.existsSync(path.join(jobDir, "build.prev-1.md")), false);
   });
   it("the builder is given what a person said, and told that it overrules a review", () => {
     const { root, jobDir } = setup();
