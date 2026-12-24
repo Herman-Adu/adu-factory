@@ -343,8 +343,8 @@ describe("the check names the workflows report", () => {
   });
   it("counts only workflows a pull request can start", () => {
     const names = (on: string) => jobNamesOnPullRequests([`${on}\n\nenv:\n  X: pull_request\njobs:\n  a:\n    steps: []\n`]).length;
-    for (const on of ["on: [push, pull_request]", "on:\n- pull_request", "on:\n  push:\n    branches: [main]\n\n  pull_request:", "on: push", "on:\n  push:\n    branches: [main, 'feat/**']", "on:\n  push:\n    branches:\n      - '**'\n    tags: [v1]", "on:\n  push:\n  workflow_run:\n    branches: [main]", '"on":\n  pull_request_target:']) assert.equal(names(on), 1, on);
-    for (const on of ["on:\n  push:\n    branches: [main]", "on:\n  schedule:\n    - cron: x", "on: workflow_dispatch", "on:\n  workflow_dispatch:\n    inputs:\n      pull_request:\n        type: string", "on:\n  push:\n    branches: [main]\n    tags: ['v*']", "on:\n  push:\n    tags: ['v*']"]) assert.equal(names(on), 0, on);
+    for (const on of ["on: [push, pull_request]", "on:\n  [workflow_dispatch, pull_request]", "on: [\n  push,\n  pull_request,\n]", "on: { workflow_dispatch: {}, pull_request: { types: [opened] } }", "on:\n  push: { branches: [main, 'feat/**'] }", "on:\n  push:\n    branches: [\n      main,\n      'feat/**',\n    ]", "on:\n  push:\n    branches:\n      [main, 'feat/**']", "on:\n- pull_request", "on:\n  push:\n    branches: [main]\n\n  pull_request:", "on: push", "on:\n  push:\n    branches: [main, 'feat/**']", "on:\n  push:\n    branches:\n      - '**'\n    tags: [v1]", "on:\n  push:\n  workflow_run:\n    branches: [main]", '"on":\n  pull_request_target:']) assert.equal(names(on), 1, on);
+    for (const on of ["on:\n  push:\n    branches: [main]", "on:\n  schedule:\n    - cron: x", "on: workflow_dispatch", "on:\n  push: { branches: [main] }", "on: { push: { branches: [main], tags: ['v*'] } }", "on:\n  push: { tags: ['v*'] }", "on:\n  workflow_dispatch:\n    inputs:\n      pull_request:\n        type: string", "on:\n  push:\n    branches: [main]\n    tags: ['v*']", "on:\n  push:\n    tags: ['v*']"]) assert.equal(names(on), 0, on);
   });
 });
 

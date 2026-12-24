@@ -160,24 +160,46 @@ function reportsAs(job: string, check: string): boolean {
   return new RegExp(`^${literal.join(".*")}( \\(.*| / .*)?$`).test(check);
 }
 
-/**
- * The events in a workflow's `on:`, each with the lines set for it; null when there is no `on:` to be found.
- * `on: push`, `on: [push]` and a list under it have events with nothing set.
- */
-function eventsOf(workflow: string): Map<string, string> | null {
-  const [, inline = "", body = ""] = /^["']?on["']?:(.*)((?:\n(?:[ \t]+|- ).*|\n[ \t]*(?=\n))*)/m.exec(workflow) ?? [];
-  if (inline.trim() === "" && body.trim() === "") return null;
-  const events = new Map((inline.match(/\w+/g) ?? []).map((name) => [name, ""]));
-  const lines = body.split("\n").filter((l) => l.trim() !== "");
-  const indent = (l: string) => l.search(/\S/);
-  let current = "";
-  for (const line of lines) {
-    if (indent(line) === indent(lines[0] as string)) {
-      current = /\w+/.exec(line)?.[0] ?? "";
-      events.set(current, "");
-    } else events.set(current, `${events.get(current)}${line}\n`);
+/** The parts of a text between its commas, those inside brackets left alone. */
+function topLevelParts(text: string): string[] {
+  let depth = 0;
+  const parts = [""];
+  for (const c of text) {
+    if ("[{".includes(c)) depth += 1;
+    if ("]}".includes(c)) depth -= 1;
+    if (c === "," && depth === 0) parts.push("");
+    else parts[parts.length - 1] += c;
   }
-  return events;
+  return parts;
+}
+
+/** Each bracketed value on one line, as YAML reads it: a line break inside brackets, or before them, is a space. */
+function joinBrackets(text: string): string {
+  let depth = 0;
+  return [...text.replace(/:[ \t]*\n\s*(?=[[{])/g, ": ")].map((c) => {
+    if ("[{".includes(c)) depth += 1;
+    if ("]}".includes(c)) depth -= 1;
+    return c === "\n" && depth > 0 ? " " : c;
+  }).join("");
+}
+
+/** The events in a workflow's `on:`, each with what is set for it, in either of YAML's styles; null when there is no `on:` to be found. */
+function eventsOf(workflow: string): Map<string, string> | null {
+  const found = /^["']?on["']?(:.*(?:\n(?:[ \t]+|- ).*|\n[ \t]*(?=\n))*)/m.exec(workflow)?.[1];
+  const on = joinBrackets(found ?? "").replace(/^:/, "");
+  if (on.trim() === "") return null;
+  const indent = (l: string) => l.search(/\S/);
+  const lines = on.split("\n").filter((l) => l.trim() !== "");
+  // One entry an event, with what is indented under it.
+  const entries = /^[[{]/.test(on.trim()) ? topLevelParts(on.trim().slice(1, -1)) : lines.reduce<string[]>((all, line) => {
+    if (indent(line) === indent(lines[0] as string)) all.push(line);
+    else all[all.length - 1] += `\n${line}`;
+    return all;
+  }, []);
+  return new Map(entries.map((entry) => {
+    const [name = ""] = /\w+/.exec(entry) ?? [];
+    return [name, entry.slice(entry.indexOf(name) + name.length)];
+  }));
 }
 
 /**
@@ -189,7 +211,7 @@ function runsOnPullRequests(workflow: string): boolean {
   if (events === null || events.has("pull_request") || events.has("pull_request_target")) return true;
   const push = events.get("push");
   if (push === undefined) return false;
-  const branches = /\bbranches:(.*(?:\n[ \t]*- .*)*)/.exec(push)?.[1];
+  const branches = /\bbranches:( *\[[^\]]*\]|.*(?:\n[ \t]*- .*)*)/.exec(push)?.[1];
   return branches === undefined ? !/\btags:/.test(push) : branches.includes("*");
 }
 
