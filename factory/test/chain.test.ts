@@ -196,6 +196,24 @@ describe("installChain", () => {
       assert.deepEqual(installChain(template, target, lock, "o/r").starters.stale.map((s) => s.since), ["bbb"]);
     });
 
+    it("names one edited since it was last named even when the template goes back: it may hold the text taken back", () => {
+      put(RUNGS, "ours\n");
+      const start = { sha: "bbb", starters: { [RUNGS]: sha256("b\n") }, staleStarters: { [RUNGS]: { textHash: sha256("ours\n"), since: "aaa", base: sha256("a\n") } } };
+      put(RUNGS, "ours and b\n");
+      const r = installChain(template, target, start, "o/r");
+      assert.deepEqual(r.staleStarters[RUNGS], { textHash: sha256("ours and b\n"), since: "aaa", base: null });
+    });
+
+    it("upgrades one put back to the template text it started from", () => {
+      put(RUNGS, "a\n");
+      for (const textHash of [null, sha256("ours\n")]) {
+        put(RUNGS, "a\n");
+        const r = installChain(template, target, { sha: "bbb", starters: { [RUNGS]: sha256("b\n") }, staleStarters: { [RUNGS]: { textHash, since: "aaa", base: sha256("a\n") } } }, "o/r");
+        assert.deepEqual(r.starters.updated, [RUNGS]);
+        assert.deepEqual(r.staleStarters, {});
+      }
+    });
+
     it("still names a stale one that was deleted and then restored, whenever the template moved", () => {
       const restored = (previous: Parameters<typeof installChain>[2]) => {
         fs.rmSync(path.join(target, RUNGS), { force: true });

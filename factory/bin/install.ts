@@ -177,7 +177,7 @@ try {
     for (const rel of chain.starters.kept) console.log(`install: kept ${rel} (the project's own)`);
     for (const rel of chain.starters.deleted) console.log(`install: left ${rel} deleted, as the project has it (the template still ships it)`);
     for (const s of chain.starters.stale) {
-      const why = s.since === null ? "it differs from the template's text and no install has on record what it started from" : "the template's text has changed since the version it was last known to be in line with (if the diff is empty, only this repo's name in it changed)";
+      const why = s.since === null ? "it differs from the template's text and no install has on record what it started from" : "the template's text has changed since the version it was last known to be in line with (an empty diff means only this repo's name changed, or the template took a change back: check the file does not still hold it)";
       const compare = s.since === null
         ? `git diff --no-index "${path.join(target, s.to)}" "${path.join(template, s.from)}"`
         : `git -C "${template}" diff ${s.since} ${sha} -- ${s.from}`;

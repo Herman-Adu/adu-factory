@@ -37,7 +37,7 @@ export interface ChainInstall {
   files: Record<string, string>;
   /** The template text of each starter as of this install, path to sha256, edited or not (goes in the lock). */
   starterHashes: Record<string, string>;
-  /** The starters named as stale and not seen in line with the template since (goes in the lock). */
+  /** The starters that may be behind the template, deleted ones included, named or not (goes in the lock). */
   staleStarters: NonNullable<FactoryLock["staleStarters"]>;
   /** The name `{{repo}}` was filled with, or null for the placeholder (goes in the lock). */
   repo: string | null;
@@ -76,7 +76,7 @@ export type PreviousInstall = Partial<Pick<FactoryLock, "sha" | "chain" | "start
 /** Every file an earlier install shipped, path to sha256: what this one may have to remove. */
 export const shippedBefore = (previous: PreviousInstall): Record<string, string> => ({ ...previous.chain, ...previous.starters });
 
-/** What the lock keeps of a starter that is behind the template. */
+/** What the lock keeps of a starter that may be behind the template. */
 type StaleRecord = NonNullable<FactoryLock["staleStarters"]>[string];
 
 /**
@@ -107,14 +107,15 @@ function starterOutcome({ have, text, installed, lastNamed, previousSha, everShi
   }
   if (have === text) return { kind: "current" };
   const textHash = sha256(have);
-  if (installed === undefined ? everShipped(have) : textHash === installed) return { kind: "updated" };
+  if (installed === undefined ? everShipped(have) : textHash === installed || textHash === lastNamed?.base) return { kind: "updated" };
   // From here on it is the project's own text. As it was when last named (or back from being deleted), nobody has merged anything into it.
   if (lastNamed && (lastNamed.textHash === null || lastNamed.textHash === textHash)) {
     return behind ? { kind: "stale", record: { ...behind, textHash } } : { kind: "kept" };
   }
-  if (installed === now) return { kind: "kept", record: behind };
-  // An edit since it was named need not have been the merge, so the older starting point stands.
-  if (behind) return { kind: "stale", record: { ...behind, textHash } };
+  // An edit since it was named need not have been the merge, so the older starting point stands. It may
+  // have been, though, so the template going back to the starting text no longer proves the file in line.
+  if (installed === now) return { kind: "kept", record: behind && { ...behind, base: null } };
+  if (behind) return { kind: "stale", record: { ...behind, textHash, base: null } };
   return { kind: "stale", record: { textHash, since: installed === undefined ? null : previousSha, base: installed ?? null } };
 }
 
