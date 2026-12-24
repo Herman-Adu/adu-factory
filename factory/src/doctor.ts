@@ -185,7 +185,7 @@ function joinBrackets(text: string): string {
 
 /** The events in a workflow's `on:`, each with what is set for it, in either of YAML's styles; null when there is no `on:` to be found. */
 function eventsOf(workflow: string): Map<string, string> | null {
-  const found = /^["']?on["']?(:.*(?:\n(?:[ \t]+|- ).*|\n[ \t]*(?=\n))*)/m.exec(workflow)?.[1];
+  const found = /^["']?on["']?(:.*(?:\n(?:[ \t]+|- |[\]}]).*|\n[ \t]*(?=\n))*)/m.exec(workflow)?.[1];
   const on = joinBrackets(found ?? "").replace(/^:/, "");
   if (on.trim() === "") return null;
   const indent = (l: string) => l.search(/\S/);
