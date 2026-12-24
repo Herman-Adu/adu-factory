@@ -155,9 +155,11 @@ export function planChain(template: string, target: string, lock: PreviousInstal
   for (const f of list) assertRegularPath(template, f.from, { required: true });
   // The destination side too: a linked `.claude/skills` or `scripts/` would carry the writes
   // (and a later cleanup) out of the target, onto files the lock never described.
+  // A starter that is itself a link, such as an AGENTS.md to CLAUDE.md, is the project's own and never written.
+  const linked = new Set(list.filter((f) => f.kind === "starter" && symlinkIn(target, f.to) === path.join(target, f.to)).map((f) => f.to));
   for (const rel of [...list.map((f) => f.to), SETTINGS]) {
-    const link = symlinkIn(target, rel);
-    if (link) throw new Error(`${link} is a symlink; the install writes real files inside the target only. Replace it with a real directory and re-run`);
+    const link = linked.has(rel) ? null : symlinkIn(target, rel);
+    if (link) throw new Error(`${link} is a symlink; the install writes real files inside the target only. Replace it with a real file or directory and re-run`);
   }
 
   const result: ChainPlan = { writes: new Map(), files: {}, starterLock: {}, repo: starterRepo(repo, previous.repo), starters: { written: [], updated: [], current: [], kept: [], deleted: [], stale: [] }, config: "kept", removed: [], warnings: [], settings: "unchanged" };
@@ -169,6 +171,10 @@ export function planChain(template: string, target: string, lock: PreviousInstal
       const text = render(bytes);
       write(f.to, text);
       result.files[f.to] = sha256(text);
+      continue;
+    }
+    if (linked.has(f.to)) {
+      result.starters.kept.push(f.to);
       continue;
     }
     const text = render(bytes, result.repo);

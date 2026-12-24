@@ -341,6 +341,20 @@ describe("installChain", () => {
     }
   });
 
+  it("keeps a starter that is a link, and never writes through it", (ctx) => {
+    fs.writeFileSync(path.join(target, "CLAUDE.md"), "ours\n");
+    try {
+      fs.symlinkSync("CLAUDE.md", path.join(target, "AGENTS.md"), "file");
+    } catch {
+      return ctx.skip("cannot create a symlink here");
+    }
+    const r = installChain(template, target, undefined, null);
+    assert.ok(r.starters.kept.includes("AGENTS.md"));
+    assert.ok(!("AGENTS.md" in r.starterLock));
+    assert.ok(fs.lstatSync(path.join(target, "AGENTS.md")).isSymbolicLink());
+    assert.equal(read(target, "CLAUDE.md"), "ours\n");
+  });
+
   it("never removes a retired file that sits behind a symlinked directory", (ctx) => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "chain-outside-"));
     try {
