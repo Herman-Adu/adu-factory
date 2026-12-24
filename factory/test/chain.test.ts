@@ -253,16 +253,18 @@ describe("installChain", () => {
       assert.equal(install("now {{repo}}\n", "o/r", history), "stale since null", "and names the edited one again");
     });
 
-    it("upgrades an untouched one that held the repo's name to a text that holds none, with or without its hash in the lock", () => {
-      const was = "Issues live on `{{repo}}`.\n";
+    it("upgrades an untouched one that held the repo's name to a text that holds none", () => {
       const now = "Issues live on the repo `origin` names.\n";
-      install(was, "acme/widgets");
+      install("Issues live on `{{repo}}`.\n", "acme/widgets");
       assert.equal(doc(), "Issues live on `acme/widgets`.\n");
       assert.equal(install(now, "acme/widgets"), "updated");
       assert.equal(doc(), now);
-      lock = undefined;
+    });
+
+    it("upgrades one that held the repo's name when the lock has no hash for it", () => {
+      const now = "Issues live on the repo `origin` names.\n";
       project("Issues live on `acme/widgets`.\n");
-      assert.equal(install(now, "acme/widgets", () => [was]), "updated");
+      assert.equal(install(now, "acme/widgets", () => ["Issues live on `{{repo}}`.\n"]), "updated");
       assert.equal(doc(), now);
     });
 

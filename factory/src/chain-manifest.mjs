@@ -106,7 +106,7 @@ export const shippedBefore = (lock) => ({
   ...Object.fromEntries(Object.entries(lock.starters ?? {}).map(([rel, s]) => [rel, s.text ?? ""])),
 });
 
-/** The name starters are filled with: the origin's, else the one the last install used, else null. */
+/** The name a `{{repo}}` in a starter is filled with (see render): the origin's, else the one the last install used, else null. */
 export const starterRepo = (origin, last) => origin ?? last ?? null;
 
 /**

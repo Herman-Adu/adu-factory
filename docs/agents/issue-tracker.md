@@ -4,9 +4,12 @@ Issues and specs live as GitHub issues on the repo that `origin` points to
 (`git remote get-url origin`). Run `gh api` inside the checkout and type
 `{owner}/{repo}` literally: gh fills it in.
 
-**An `upstream` remote wins over `origin`** when gh fills it in, so in a fork, or
-a repo synced from a template, the call goes to the wrong repo. There, set
-`GH_REPO` to `origin`'s `owner/name` first.
+**A remote named `upstream` or `github` wins over `origin`** when gh fills it in,
+so in a fork, or a repo synced from a template, the call can go to the wrong
+repo. Where `git remote` lists either, name `origin`'s repo in the same command
+as every call, since a variable set in one tool call is gone in the next:
+`GH_REPO=<owner>/<name> gh api ...`, or in PowerShell
+`$env:GH_REPO = "<owner>/<name>"; gh api ...`.
 
 ## Use `gh api`, never `gh issue` / `gh pr`
 
@@ -114,7 +117,7 @@ ticket is not a direct one, so it is counted too.
 Used by `/wayfinder`. The **map** is one issue; **children** are its tickets.
 
 - **Map**: an issue labelled `wayfinder:map` holding the Notes /
-  Decisions-so-far / Fog body.
+  Decisions-so-far / Not yet specified / Out of scope body.
 - **Child ticket**: `gh api repos/{owner}/{repo}/issues/{n}/sub_issues -F
   sub_issue_id=<child-db-id>`. Where sub-issues are unavailable, use a task
   list in the map body and `Part of #<map>` atop the child. Label

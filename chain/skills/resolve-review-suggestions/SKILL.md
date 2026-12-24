@@ -53,14 +53,14 @@ PR exactly, owner-qualified (pass `head` and `state` as fields, never
 interpolated into the URL, so a branch name containing `&` or `#` survives):
 
 ```bash
-gh api -X GET repos/{o}/{r}/pulls -f head="{o}:<branch>" -f state=open --jq '[.[]|.number]'
+gh api -X GET repos/{owner}/{repo}/pulls -F head="{owner}:<branch>" -f state=open --jq '[.[]|.number]'
 ```
 
 Accept it only when it returns exactly one open PR. If every source yields
 zero or more than one PR, ask; never guess from a branch name alone. Then:
 
 ```bash
-gh api repos/{o}/{r}/pulls/<n> --jq '{number,title,state,draft,head:.head.ref,base:.base.ref}'
+gh api repos/{owner}/{repo}/pulls/<n> --jq '{number,title,state,draft,head:.head.ref,base:.base.ref}'
 ```
 
 Abort if the PR is closed or merged. A draft is fine; leave it a draft.
@@ -80,7 +80,7 @@ are unrelated changes, stop and say so. Never stash the user's work.
 ## Phase 3 — Load unresolved threads
 
 ```bash
-gh api repos/{o}/{r}/pulls/<n>/ccr/review_threads
+gh api repos/{owner}/{repo}/pulls/<n>/ccr/review_threads
 ```
 
 Returns `[{resolved, outdated, path, line, comment_ids}]`. Keep
@@ -91,13 +91,13 @@ Returns `[{resolved, outdated, path, line, comment_ids}]`. Keep
 - **Anything else** (403, 5xx): stop and report; do not assume local.
 
 ```bash
-gh api graphql -f query='{repository(owner:"{o}",name:"{r}"){pullRequest(number:<n>){reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:50){nodes{databaseId body}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}'
+gh api graphql -F owner='{owner}' -F name='{repo}' -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequest(number:<n>){reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:50){nodes{databaseId body}pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}}}'
 ```
 
 Keep `isResolved == false`. If `hasNextPage`, repeat with `after:"<endCursor>"` until it is false: a silent cap hides threads. Likewise, for each unresolved thread whose `comments.pageInfo.hasNextPage` is true, fetch the rest (`node(id:"<thread id>"){... on PullRequestReviewThread{comments(first:50,after:"<endCursor>"){nodes{databaseId body}pageInfo{hasNextPage endCursor}}}}`) before triage, so the latest reply is read. Record each thread's `id` against its comments' `databaseId`s; Phase 7 replies with a comment id and resolves with the thread id. The CCR route carries no bodies, so fetch them:
 
 ```bash
-gh api --paginate "repos/{o}/{r}/pulls/<n>/comments?per_page=100" --jq '[.[] | {id, path, line, user: .user.login, body, diff_hunk}]'
+gh api --paginate "repos/{owner}/{repo}/pulls/<n>/comments?per_page=100" --jq '[.[] | {id, path, line, user: .user.login, body, diff_hunk}]'
 ```
 
 `--paginate` matters: the default page is 30 comments, and a join against a partial list loses author and diff context. Join on `comment_ids` (in GraphQL mode, on the thread's comment `databaseId`s, which are the same numbers as REST comment `id`s). Read the referenced code at each `path:line`.
@@ -156,8 +156,8 @@ Only **Implement** and **Already addressed**, and only after verifying the
 fix is in the pushed branch. Reply first, so the thread records why:
 
 ```bash
-gh api repos/{o}/{r}/pulls/<n>/comments/<comment_id>/replies -f body="..."
-gh api --method POST repos/{o}/{r}/pulls/<n>/ccr/comments/<comment_id>/resolve
+gh api repos/{owner}/{repo}/pulls/<n>/comments/<comment_id>/replies -f body="..."
+gh api --method POST repos/{owner}/{repo}/pulls/<n>/ccr/comments/<comment_id>/resolve
 ```
 
 Locally (CCR 404), resolve with GraphQL using the thread `id`:
