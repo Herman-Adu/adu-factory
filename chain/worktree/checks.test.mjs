@@ -32,6 +32,13 @@ describe("checksVerdict", () => {
     expect(checksVerdict([{ ...running, status: "completed", conclusion: "success" }, skipped, c]).state).toBe("ok");
   });
 
+  it("a skipped draft row with the higher id never hides the real run", () => {
+    // Seen live: a PR marked ready seconds after it opened got its draft row created after the real run's.
+    for (const [real, state] of [[["success"], "ok"], [[null, "in_progress"], "wait"], [["failure"], "fail"]]) {
+      expect(checksVerdict([run("verify", ...real), run("verify", "skipped"), conventions()]).state).toBe(state);
+    }
+  });
+
   it("a newer run outranks an older success", () => {
     expect(checksVerdict([run("verify", "success"), run("verify", null, "queued"), conventions()]).state).toBe("wait");
   });

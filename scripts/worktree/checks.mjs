@@ -4,9 +4,12 @@
 
 export const REQUIRED_CHECKS = ["verify", "conventions"];
 
-/** One check, judged by its newest run: an older row (a draft's skip) says nothing about it. */
+/**
+ * One check, judged by its newest run. A skipped row (how a draft reports) never hides a real run, whatever
+ * its id: a PR marked ready seconds after it opened can get its draft row last. `job merge` reads them the same way.
+ */
 function judge(name, runs) {
-  const newest = runs.filter((r) => r?.name === name).sort((a, b) => b.id - a.id)[0];
+  const newest = runs.filter((r) => r?.name === name).sort((a, b) => (a.conclusion === "skipped") - (b.conclusion === "skipped") || b.id - a.id)[0];
   if (!newest) return { state: "wait", reason: `no ${name} run yet` };
   if (newest.status !== "completed") return { state: "wait", reason: `${name} is ${newest.status}` };
   if (newest.conclusion === "skipped") return { state: "wait", reason: `${name} was skipped, which is not a pass; the run for a ready PR has not appeared` };
