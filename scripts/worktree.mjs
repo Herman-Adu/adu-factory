@@ -172,10 +172,13 @@ async function dev(action, dirArg, ...flags) {
     const owned = ownedListeners(s.port, dir, { table }, hadPid ? mine.pid : undefined); // before the launcher dies and takes its path with it
     if (hadPid) killTree(mine.pid);
     else if (recorded) console.error(`worktree: pid ${mine.pid} in the pid file is not this worktree's server any more; not killed`);
-    fs.rmSync(pidFile, { force: true });
     // The pid file is only a hint: a hand-started or orphaned server has none. Find whoever
     // listens and kill it only when its command line names this worktree.
     const r = await freePort(s.port, dir, { also: owned });
+    const survivor = r.foreign.find((h) => r.killed.includes(h.pid));
+    // Ours and still up: record it as the server, or the next stop could not tell whose it is.
+    if (survivor) fs.writeFileSync(pidFile, JSON.stringify({ pid: survivor.pid, port: s.port, startedAt: table.get(survivor.pid)?.started }));
+    else fs.rmSync(pidFile, { force: true });
     if (!r.free) {
       for (const h of r.foreign) console.error(`worktree: :${s.port} still held by pid ${h.pid}, not this worktree's, left running: ${h.cmd}`);
       if (r.killed.length) throw new Exit(1); // ours, and it would not die: the dir stays locked

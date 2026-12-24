@@ -46,10 +46,10 @@ const freeTcpPort = () =>
   });
 
 /** Give the repo a dev server whose command line does not name the worktree: only the record says whose it is. */
-async function withDevServer() {
+async function withDevServer(extra = "") {
   const port = await freeTcpPort();
   const server = path.join(base, "server.mjs");
-  fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});`);
+  fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});${extra}`);
   const devServer = { command: ["node", server], port };
   fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, devServer, verify: { steps: ["test"] } }));
   return port;
@@ -92,6 +92,19 @@ describe("worktree.mjs remove", { timeout: 120_000 }, () => {
     expect(res.status).toBe(0);
     process.kill(other.pid, 0); // throws if it died
     expect(fs.existsSync(tree)).toBe(false);
+  });
+
+  // Windows kills outright, so nothing survives there.
+  it("keeps the worktree while its server survives the kill, also on a second try", { skip: process.platform === "win32" }, async () => {
+    const port = await withDevServer(' process.on("SIGTERM", () => {});');
+    expect(run("dev", "start", tree).status).toBe(0);
+    const { pid } = JSON.parse(fs.readFileSync(path.join(tree, ".dev-server.json"), "utf8"));
+    spawned.push({ kill: () => process.kill(pid, "SIGKILL") });
+    for (const attempt of [1, 2]) {
+      expect(`${attempt}: exit ${run("remove", "feat/1-x").status}`).toBe(`${attempt}: exit 1`);
+      expect(fs.existsSync(tree)).toBe(true);
+    }
+    expect(await answers(port)).toBe(true);
   });
 
   it("frees the port the server was started on, not only the configured one", async () => {

@@ -77,6 +77,8 @@ describe("ownsPid", () => {
     const deps = { table: pathless, listeners: [11, 12] };
     expect(ownedListeners(3000, "C:/w/a", deps, 10)).toEqual([11]);
     expect(ownedListeners(3000, "C:/w/a", deps)).toEqual([]);
+    const deep = new Map(Array.from({ length: 10 }, (_, i) => [i + 10, { ppid: i + 9, cmd: "sh" }])); // pnpm, turbo and their shells
+    expect(ownedListeners(3000, "C:/w/a", { table: deep, listeners: [19] }, 10)).toEqual([19]);
   });
   it("refuses when the process table could not be read", () => {
     expect(ownsPid(10, "C:/w/a", new Map())).toBe(false);

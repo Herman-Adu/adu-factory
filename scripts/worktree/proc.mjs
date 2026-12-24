@@ -109,7 +109,8 @@ export function descendantsOf(pid, table) {
 }
 
 /** True when a process that started at `started` is the one recorded, right after its spawn, at `recordedAt`.
- * `ps` gives whole seconds derived from the boot time, so it can read late; Windows is exact. NaN or undefined says no. */
+ * `ps` gives whole seconds derived from the boot time, so it can read early or late; Windows is exact. NaN or
+ * undefined says no, and so does a clock that was set since: the server is then left running and named. */
 const RECORD_MS = 2000;
 const LATE_MS = process.platform === "win32" ? 0 : 2000;
 const isRecorded = (started, recordedAt) => started >= recordedAt - RECORD_MS && started <= recordedAt + LATE_MS;
@@ -221,8 +222,9 @@ export async function waitPortFree(port, timeoutMs = 10000, intervalMs = 250) {
 
 /** Pids listening on `port` that belong to `dir` now, or run beneath `launcher`, a pid known to be its server. Capture these before killing the launcher:
  * a listener whose own command line lacks the path loses its path-bearing ancestor with it. */
-export function ownedListeners(port, dir, deps, launcher) {
-  return holdersOf(port, deps).filter((h) => h.chain.some((c) => c.pid === launcher || mentionsDir(c.cmd, dir))).map((h) => h.pid);
+export function ownedListeners(port, dir, { table = processTable(), ...deps } = {}, launcher = undefined) {
+  const beneath = launcher === undefined ? [] : descendantsOf(launcher, table);
+  return holdersOf(port, { table, ...deps }).filter((h) => beneath.includes(h.pid) || h.chain.some((c) => mentionsDir(c.cmd, dir))).map((h) => h.pid);
 }
 
 /**
