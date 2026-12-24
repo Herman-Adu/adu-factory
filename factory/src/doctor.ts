@@ -7,7 +7,7 @@ import { requiredSources, type RequiredSource } from "../../scripts/worktree/che
 import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { hashText } from "./agents.ts";
-import { installsAndVerifies } from "./ci-commands.ts";
+import { installsAndVerifies, positional } from "./ci-commands.ts";
 import { ChecksSchema, FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
 
 export type Level = "ok" | "warn" | "fail";
@@ -160,10 +160,37 @@ function reportsAs(job: string, check: string): boolean {
   return new RegExp(`^${literal.join(".*")}( \\(.*| / .*)?$`).test(check);
 }
 
-/** May a pull request start this workflow? A push may, to the PR's own branch, unless the push is limited to some branches or tags. One whose `on:` cannot be found may. */
+/**
+ * The events in a workflow's `on:`, each with the lines set for it; null when there is no `on:` to be found.
+ * `on: push`, `on: [push]` and a list under it have events with nothing set.
+ */
+function eventsOf(workflow: string): Map<string, string> | null {
+  const [, inline = "", body = ""] = /^["']?on["']?:(.*)((?:\n(?:[ \t]+|- ).*|\n[ \t]*(?=\n))*)/m.exec(workflow) ?? [];
+  if (inline.trim() === "" && body.trim() === "") return null;
+  const events = new Map((inline.match(/\w+/g) ?? []).map((name) => [name, ""]));
+  const lines = body.split("\n").filter((l) => l.trim() !== "");
+  const indent = (l: string) => l.search(/\S/);
+  let current = "";
+  for (const line of lines) {
+    if (indent(line) === indent(lines[0] as string)) {
+      current = /\w+/.exec(line)?.[0] ?? "";
+      events.set(current, "");
+    } else events.set(current, `${events.get(current)}${line}\n`);
+  }
+  return events;
+}
+
+/**
+ * May a pull request start this workflow? A push may, to the PR's own branch, unless it is limited to tags or to branches
+ * named in full. One whose `on:` cannot be found may.
+ */
 function runsOnPullRequests(workflow: string): boolean {
-  const on = /^["']?on["']?:.*(?:\n(?:[ \t]+|- ).*|\n[ \t]*(?=\n))*/m.exec(workflow)?.[0];
-  return on === undefined || /\bpull_request/.test(on) || (/\bpush\b/.test(on) && !/\b(branches|tags):/.test(on));
+  const events = eventsOf(workflow);
+  if (events === null || events.has("pull_request") || events.has("pull_request_target")) return true;
+  const push = events.get("push");
+  if (push === undefined) return false;
+  const branches = /\bbranches:(.*(?:\n[ \t]*- .*)*)/.exec(push)?.[1];
+  return branches === undefined ? !/\btags:/.test(push) : branches.includes("*");
 }
 
 /** The names under which the jobs of these workflows report on a pull request. */
@@ -216,13 +243,13 @@ export function checkPackage(probe: Probe, pm: PackageManager | null): Finding[]
 }
 
 /** A flag that sends the package manager to another package.json, or lets a script be missing. */
-const ELSEWHERE = /^(-w|-ws|-C|-F|-r|--(workspaces?|workspace-root|prefix|dir|cwd|filter|recursive|if-present)(=.*)?)$/;
+const ELSEWHERE = /^(-w|-ws|-C|-F|-r|--(workspaces?|workspace-root|prefix|dir|cwd|filter|recursive|if-present))(=.*)?$/;
 
 /** What pnpm and yarn do themselves, so that `pnpm audit` is not read as short for `pnpm run audit`. */
 const OWN_COMMANDS = new Set((
   "access add approve-builds audit autoclean bin cache cat-file cat-index check ci completion config constraints create dedupe deploy dlx doctor env exec explain "
   + "fetch find-hash generate-lock-entry get global help i import info init install install-test it la licenses link list ll ln login logout ls node npm outdated owner pack "
-  + "patch patch-commit patch-remove plugin policies prune publish rb rebuild remove restart rm root search self-update server set setup stage start stop store tag team un "
+  + "patch patch-commit patch-remove plugin policies prune publish rb rebuild recursive remove restart rm root search self-update server set setup stage start stop store tag team un "
   + "uninstall unlink unplug up update upgrade upgrade-interactive version versions view why workspace workspaces").split(" "));
 
 /**
@@ -232,12 +259,12 @@ const OWN_COMMANDS = new Set((
  */
 function scriptsNeeded(command: string, pm: PackageManager, installed: (name: string) => boolean): string[] {
   const parts = command.replace(/["']/g, "").split(/[&|;()]+/).map((part) => ownWords(part.trim().split(/\s+/)));
-  if (parts.some(([tool]) => tool === "cd" || tool === "pushd")) return [];
+  if (parts.some((words) => words.includes("cd") || words.includes("pushd"))) return [];
   return parts.flatMap(([tool, ...rest]) => {
     const end = rest.indexOf("--");
     const args = end === -1 ? rest : rest.slice(0, end);
     if (tool !== pm.name || args.some((a) => ELSEWHERE.test(a))) return [];
-    const [verb, script] = args.filter((a) => !a.startsWith("-"));
+    const [verb, script] = positional(args);
     if (verb === "test") return ["test"];
     const run = verb === "run" || verb === "run-script";
     const name = run ? script : pm.name !== "npm" && !OWN_COMMANDS.has(verb ?? "") ? verb : undefined;

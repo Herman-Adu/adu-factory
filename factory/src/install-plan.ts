@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { hashText, lf, lstatOrNull } from "./agents.ts";
+import { symlinkIn } from "./chain.ts";
 import { FACTORY_DIRS, STATIONS, chainFiles, factoryFiles, shippedBefore } from "./chain-manifest.mjs";
 import type { FactoryLock } from "./schemas.ts";
 
@@ -26,8 +27,8 @@ export interface OwnedFile {
   vendored: boolean;
 }
 
-/** Every file under `rel`, with `/` separators; none when it is absent. */
-function filesUnder(root: string, rel: string): string[] {
+/** Every file and link under `rel`, with `/` separators; none when it is absent or itself a link. */
+export function filesUnder(root: string, rel: string): string[] {
   const dir = path.join(root, rel);
   if (!lstatOrNull(dir)?.isDirectory()) return [];
   return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -118,6 +119,7 @@ export const acceptedPath = (typed: string): string => path.posix.normalize(type
 const skillFolder = (rel: string): string | null => /^\.claude\/skills\/[^/]+(?=\/)/.exec(rel)?.[0] ?? null;
 
 /**
+ * A path that is a link or lies behind one is in no list: the caller has to refuse it, whatever it leads to.
  * @param retired files install takes away wherever it finds them
  * @param accept paths a person accepted, as `acceptedPath` returns them
  */
@@ -141,7 +143,9 @@ export function planOwned({ target, files, retired, lock, histories, accept }: {
     if (vendored && histories.upstream() === null) plan.unchecked.push(rel);
   };
 
+  const real = (rel: string) => symlinkIn(target, rel) === null;
   for (const f of files) {
+    if (!real(f.to)) continue;
     const at = path.join(target, f.to);
     if (lstatOrNull(at) === null) {
       plan.added.push(f.to);
@@ -160,7 +164,7 @@ export function planOwned({ target, files, retired, lock, histories, accept }: {
   // factory/agents is replaced as a whole, so a file only the project has there would go too. Nothing takes the place of
   // these, so the text must be one the template had under that name: a copy of ours under a new name is the project's own.
   const shipped = new Set(files.map((f) => f.to));
-  const goes = [...retired.filter((rel) => lstatOrNull(path.join(target, rel)) !== null), ...filesUnder(target, AGENTS).filter((rel) => !shipped.has(rel))];
+  const goes = [...retired.filter((rel) => lstatOrNull(path.join(target, rel)) !== null), ...filesUnder(target, AGENTS).filter((rel) => !shipped.has(rel))].filter(real);
   for (const rel of goes) judge(rel, fs.readFileSync(path.join(target, rel)), plan.removed, false, (text) => histories.at(rel).some((old) => lf(old) === text));
   return plan;
 }
@@ -171,9 +175,9 @@ export function unusableAccepts(accept: string[], files: OwnedFile[], plan: Owne
   return accept.filter((a) => !names.has(a));
 }
 
-/** The repo's scripts a text names: from the root, with `./` or a variable for the root before it or not. */
+/** The repo's scripts a text names: from the root, with `./`, a variable or a `$(command)` for the root before it or not, and Windows separators too. */
 const scriptsNamed = (text: string) =>
-  [...text.matchAll(/(?<![\w./-])(?:\.\/|"?\$\{?\w+\}?"?\/)?(scripts\/[\w./-]*\w)/g)].map((m) => path.posix.normalize(m[1] as string));
+  [...text.replaceAll("\\", "/").matchAll(/(?<![\w./-])(?:\.\/|"?\$(?:\{?\w+\}?|\([^)\n]*\))"?\/)?(scripts\/[\w./-]*\w)/g)].map((m) => path.posix.normalize(m[1] as string));
 
 /**
  * Files that belonged to stations or engine code this install replaces, and that nothing here uses: what else lies in

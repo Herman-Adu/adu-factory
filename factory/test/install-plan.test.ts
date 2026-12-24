@@ -53,10 +53,12 @@ describe("install over what a repo already has", () => {
       "CLAUDE.md": "ours\n",
       "package.json": JSON.stringify({ scripts: { verify: "npm run lint", lint: "eslint .", test: "node --test" }, dependencies: {} }),
       "apps/cms/package.json": JSON.stringify({ dependencies: { "@strapi/strapi": "5" } }),
-      [STATION]: "Run `./scripts/create.sh`, then scripts/missing.sh and scripts/verify.mjs.\n",
+      [STATION]: "Run `./scripts/create.sh`, then scripts/missing.sh and scripts/verify.mjs.\n`$(git rev-parse --show-toplevel)/scripts/root.sh`, .\\scripts\\win.ps1\n",
       ".claude/skills/start-work/old-notes.md": "x\n",
       ".claude/commands/make-pr.md": "sh \"$ROOT/scripts/pr.sh\" and docs/scripts/other.sh\n",
       "scripts/pr.sh": "x\n",
+      "scripts/root.sh": "x\n",
+      "scripts/win.ps1": "x\n",
       "scripts/create.sh": "x\n",
       "scripts/other.sh": "x\n",
       "scripts/worktree/dev.sh": "x\n",
@@ -80,7 +82,7 @@ describe("install over what a repo already has", () => {
       for (const f of [TDD, STATION, old, "CLAUDE.md"]) assert.ok(!added.includes(f), f);
       assert.deepEqual(section(o, "replaced: differs"), [old]);
       assert.match(section(o, "kept, the project's own").join("\n"), /^CLAUDE\.md \(may be stale/);
-      assert.deepEqual(section(o, "left behind"), [".claude/commands/make-pr.md", ".claude/skills/start-work/old-notes.md", "scripts/create.sh", "scripts/pr.sh", "scripts/worktree/dev.sh"]);
+      assert.deepEqual(section(o, "left behind"), [".claude/commands/make-pr.md", ".claude/skills/start-work/old-notes.md", "scripts/create.sh", "scripts/pr.sh", "scripts/root.sh", "scripts/win.ps1", "scripts/worktree/dev.sh"]);
       assert.deepEqual(section(o, "package.json scripts whose name"), ['"verify" is now "npm run lint", and the chain needs "node scripts/verify.mjs"']);
       assert.match(o, /proposed worktree\.config\.json[^]*"steps": \[\s+"lint",\s+"test"\s+\]/);
       assert.match(o, /proposed factory\/config\.json[^]*"strapi-schema"/);
@@ -210,6 +212,18 @@ describe("install over what a repo already has", () => {
     assert.ok(!section(r.out, "added").includes(TDD));
     assert.equal(h.install(target).code, 1);
     assert.equal(fs.readFileSync(path.join(target, ".agents/tdd/SKILL.md"), "utf8"), "ours\n");
+
+    // A link that stands for one file, where install would remove or replace it.
+    const own = h.repo("file-links", { "own.ts": "ours\n", "factory/src/x": "x\n", "factory/agents/x": "x\n" });
+    const linked = ["factory/src/sweep.ts", "factory/agents/approver.agent.md", "factory/agents/ours.agent.md"];
+    for (const rel of linked) fs.symlinkSync(path.join(own, "own.ts"), path.join(own, rel), "file");
+    fs.symlinkSync(path.join(own, "gone"), path.join(own, "factory/agents/dangling.agent.md"), "file");
+    const { out, code } = h.install(own);
+    assert.equal(code, 1);
+    for (const rel of [...linked, "factory/agents/dangling.agent.md"]) {
+      assert.ok(out.includes(`${path.join(own, rel)} is a symlink`), out);
+      assert.ok(fs.lstatSync(path.join(own, rel)).isSymbolicLink());
+    }
   });
 });
 

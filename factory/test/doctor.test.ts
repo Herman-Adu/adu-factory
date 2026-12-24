@@ -325,10 +325,10 @@ describe("the scripts the checks name", () => {
   });
   it("is ok when they exist, and does not guess at a command that may run something else", () => {
     for (const c of ["npm run typecheck", "npm test", "npx eslint .", "node x.mjs", "npm run lint -w web", "npm --prefix web run lint", "cd web && npm run lint", "npm run lint --if-present"]) assert.equal(at([c]).level, "ok", c);
-    assert.equal(at(["npm run lint -ws"]).level, "ok");
+    for (const c of ["npm run lint -ws", "npm run lint -w=web", "npm run --loglevel error test", 'bash -c "cd web && npm run lint"']) assert.equal(at([c]).level, "ok", c);
     for (const c of ['pnpm run "/^lint:.*/"', "pnpm audit", "pnpm eslint .", "pnpm --filter web run lint", "pnpm -r run lint"]) assert.equal(at([c], pnpm).level, "ok", c);
     const bin = { "node_modules/.bin/eslint": "" };
-    for (const [c, pm] of [["yarn run eslint", yarn1], ["yarn eslint .", yarn1], ["pnpm eslint .", pnpm], ["pnpm audit", pnpm]] as const) assert.equal(at([c], pm, bin).level, "ok", c);
+    for (const [c, pm] of [["yarn run eslint", yarn1], ["yarn eslint .", yarn1], ["pnpm eslint .", pnpm], ["pnpm audit", pnpm], ["pnpm recursive run lint", pnpm], ["pnpm run --reporter silent test", pnpm], ["pnpm --reporter append-only typecheck", pnpm], ["yarn --mutex network test", yarn1]] as const) assert.equal(at([c], pm, bin).level, "ok", c);
     for (const [c, pm] of [["yarn run lint", yarn1], ["yarn lint", yarn1], ["pnpm lint", pnpm], ["pnpm run eslint", pnpm]] as const) assert.equal(at([c], pm, bin).level, "fail", c);
   });
   it("leaves a missing package.json to its own finding", () => assert.deepEqual(checkScripts(probe({}), npm, ["test"]), []));
@@ -343,8 +343,8 @@ describe("the check names the workflows report", () => {
   });
   it("counts only workflows a pull request can start", () => {
     const names = (on: string) => jobNamesOnPullRequests([`${on}\n\nenv:\n  X: pull_request\njobs:\n  a:\n    steps: []\n`]).length;
-    for (const on of ["on: [push, pull_request]", "on:\n- pull_request", "on:\n  push:\n    branches: [main]\n\n  pull_request:", "on: push", '"on":\n  pull_request_target:']) assert.equal(names(on), 1, on);
-    for (const on of ["on:\n  push:\n    branches: [main]", "on:\n  schedule:\n    - cron: x", "on: workflow_dispatch", "on:\n  push:\n    tags: ['v*']"]) assert.equal(names(on), 0, on);
+    for (const on of ["on: [push, pull_request]", "on:\n- pull_request", "on:\n  push:\n    branches: [main]\n\n  pull_request:", "on: push", "on:\n  push:\n    branches: [main, 'feat/**']", "on:\n  push:\n    branches:\n      - '**'\n    tags: [v1]", "on:\n  push:\n  workflow_run:\n    branches: [main]", '"on":\n  pull_request_target:']) assert.equal(names(on), 1, on);
+    for (const on of ["on:\n  push:\n    branches: [main]", "on:\n  schedule:\n    - cron: x", "on: workflow_dispatch", "on:\n  workflow_dispatch:\n    inputs:\n      pull_request:\n        type: string", "on:\n  push:\n    branches: [main]\n    tags: ['v*']", "on:\n  push:\n    tags: ['v*']"]) assert.equal(names(on), 0, on);
   });
 });
 

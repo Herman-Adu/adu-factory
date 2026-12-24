@@ -34,7 +34,7 @@ import { assertRegularPath, hashText, installAgents, loadAgents } from "../src/a
 import { applyChain, linkProblem, planChain, symlinkIn, templateHistory, type ChainPlan } from "../src/chain.ts";
 import { CHAIN_SCRIPTS, exitCodeOf, formatFindings, reason } from "../src/doctor.ts";
 import { diagnose, ghGet, realProbe } from "../src/doctor-run.ts";
-import { acceptedPath, leftBehind, ownedFiles, planOwned, realHistories, unusableAccepts } from "../src/install-plan.ts";
+import { acceptedPath, filesUnder, leftBehind, ownedFiles, planOwned, realHistories, unusableAccepts } from "../src/install-plan.ts";
 import { ciProblems, dryRunReport, leftoversReport, stoppedProblems } from "../src/install-report.ts";
 import { setupTarget } from "../src/setup.ts";
 import { installClaudeVerdict } from "../src/claude-version.ts";
@@ -177,7 +177,7 @@ assertRegularPath(template, CONVENTIONS, { required: true });
 // A symlink at a path the install replaces would carry the delete-and-recreate (and any
 // rollback) out of the target, so refuse it here, before anything is touched.
 const links = new Set<string>();
-for (const rel of [...FACTORY_DIRS, ...factoryFiles(template), ...keepIfPresent, WORKTREE_JSON, "factory/agents", LOCK]) {
+for (const rel of [...FACTORY_DIRS, ...factoryFiles(template), ...RETIRED, ...filesUnder(target, "factory/agents"), ...keepIfPresent, WORKTREE_JSON, "factory/agents", LOCK]) {
   const link = symlinkIn(target, rel);
   if (link !== null) links.add(link);
 }
@@ -233,8 +233,7 @@ let leftovers: string[];
 try {
   chain = planChain(template, target, previous, remote, history, pm);
   for (const problem of [...[...links].map(linkProblem), ...chain.problems]) if (!problems.includes(problem)) problems.push(problem);
-  // A file behind a link is not looked at: the link has to go first.
-  owned = planOwned({ target, files: files.filter((f) => symlinkIn(target, f.to) === null), retired: RETIRED.filter((f) => symlinkIn(target, f) === null), lock: previous, histories, accept });
+  owned = planOwned({ target, files, retired: RETIRED, lock: previous, histories, accept });
   leftovers = leftBehind(target, files, [...chain.removed, ...owned.removed, ...owned.accepted, ...owned.stopped]);
 } catch (e) {
   fail(`${(e as Error).message}. Nothing was changed.`);
