@@ -1,7 +1,11 @@
 // What the work chain ships, and where each file lands in a repo that has it.
 //
-// Lives in factory/src because install copies that directory into a target and never
-// chain/, so anything factory/src imports has to sit beside it.
+// Lives in factory/src because install copies that directory into a target and never chain/.
+// What factory/ imports must be there in an installed repo: another file of factory/, or an owned
+// chain file at the place it ships to (`scripts/worktree/*.mjs`, with a `.d.mts` for its types).
+// The template has those as its generated copy, so the import path is the same in both, and there
+// is one worktree engine. This file imports neither: sync generates scripts/ from it, so it has to
+// load while scripts/ is missing or broken.
 //
 // One list, two consumers: chain/sync.mjs generates the template's own copy from
 // it and CI fails on drift; factory/bin/install.ts copies it into a target and

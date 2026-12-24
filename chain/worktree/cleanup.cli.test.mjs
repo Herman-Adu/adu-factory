@@ -1,7 +1,8 @@
-// Teardown for a repo with no devServer in worktree.config.json: a library repo has nothing
-// to stop, and finish-work must still be able to remove its worktree.
-import { execFileSync, spawnSync } from "node:child_process";
+// Teardown through the CLI, on real git and real processes: `cleanup` (finish-work's) takes the
+// branch too, `remove` (the factory's) leaves it to the caller. Both stop the dev server first.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,8 +14,9 @@ const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "wo
 let base;
 let repo;
 let tree;
+const spawned = [];
 beforeEach(() => {
-  base = fs.mkdtempSync(path.join(os.tmpdir(), "cleanup-cli-"));
+  base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cleanup-cli-")));
   repo = path.join(base, "repo");
   tree = path.join(base, "worktrees", "feat-1-x");
   fs.mkdirSync(repo);
@@ -25,15 +27,117 @@ beforeEach(() => {
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
   git("worktree", "add", "-q", "-b", "feat/1-x", tree);
 });
-afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+afterEach(() => {
+  for (const c of spawned.splice(0)) c.kill();
+  // A test that failed before its stop must not leave a server running.
+  if (fs.existsSync(path.join(tree, ".dev-server.json"))) run("dev", "stop", tree);
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+const run = (...args) => spawnSync(process.execPath, [ENGINE, ...args], { cwd: repo, encoding: "utf8" });
+const branches = () => execFileSync("git", ["branch", "--list", "feat/1-x"], { cwd: repo, encoding: "utf8" }).trim();
+
+const freeTcpPort = () =>
+  new Promise((resolve) => {
+    const s = net.createServer().listen(0, () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+
+/** Give the repo a dev server whose command line does not name the worktree: only the record says whose it is. */
+async function withDevServer(extra = "") {
+  const port = await freeTcpPort();
+  const server = path.join(base, "server.mjs");
+  fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});${extra}`);
+  const devServer = { command: ["node", server], port };
+  fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, devServer, verify: { steps: ["test"] } }));
+  return port;
+}
+const answers = (port) => fetch(`http://localhost:${port}/`).then((r) => r.ok, () => false);
 
 describe("worktree.mjs cleanup", () => {
   it("removes the worktree and its branch when the repo has no devServer", () => {
-    const res = spawnSync(process.execPath, [ENGINE, "cleanup", "feat/1-x"], { cwd: repo, encoding: "utf8" });
+    const res = run("cleanup", "feat/1-x");
     expect(res.stderr).not.toContain("no devServer");
     expect(res.status).toBe(0);
     expect(fs.existsSync(tree)).toBe(false);
-    const branches = execFileSync("git", ["branch", "--list", "feat/1-x"], { cwd: repo, encoding: "utf8" });
-    expect(branches.trim()).toBe("");
+    expect(branches()).toBe("");
+  });
+});
+
+describe("worktree.mjs remove", { timeout: 120_000 }, () => {
+  it("stops the worktree's dev server, removes the worktree and leaves the branch", async () => {
+    const port = await withDevServer();
+    const up = run("dev", "start", tree);
+    expect(up.status).toBe(0);
+    expect(await answers(port)).toBe(true);
+
+    const res = run("remove", "feat/1-x");
+    expect(res.stderr).toContain(`:${port} is free`);
+    expect(res.status).toBe(0);
+    expect(await answers(port)).toBe(false);
+    expect(fs.existsSync(tree)).toBe(false);
+    expect(branches()).toContain("feat/1-x");
+  });
+
+  it("does not kill a recorded pid that now belongs to another process", async () => {
+    const port = await withDevServer();
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    spawned.push(other);
+    fs.writeFileSync(path.join(tree, ".dev-server.json"), JSON.stringify({ pid: other.pid, port, startedAt: Date.now() - 60_000 }));
+
+    const res = run("remove", "feat/1-x");
+    expect(res.stderr).toContain(`pid ${other.pid} in the pid file is not this worktree's server any more; not killed`);
+    expect(res.status).toBe(0);
+    process.kill(other.pid, 0); // throws if it died
+    expect(fs.existsSync(tree)).toBe(false);
+  });
+
+  // Windows kills outright, so nothing survives there.
+  it("keeps the worktree while its server survives the kill, also on a second try", { skip: process.platform === "win32" }, async () => {
+    const port = await withDevServer(' process.on("SIGTERM", () => {});');
+    expect(run("dev", "start", tree).status).toBe(0);
+    const { pid } = JSON.parse(fs.readFileSync(path.join(tree, ".dev-server.json"), "utf8"));
+    spawned.push({ kill: () => process.kill(pid, "SIGKILL") });
+    for (const attempt of [1, 2]) {
+      const res = run("remove", "feat/1-x");
+      expect(`${attempt}: exit ${res.status}`).toBe(`${attempt}: exit 1`);
+      expect(res.stderr).toContain(`pid ${pid}, this worktree's server, which did not stop`);
+      expect(fs.existsSync(tree)).toBe(true);
+    }
+    expect(await answers(port)).toBe(true);
+  });
+
+  it("frees the port the server was started on, not only the configured one", async () => {
+    await withDevServer();
+    const port = await freeTcpPort();
+    // The launcher is gone and its server lives on, so the port is all that leads to it.
+    const orphan = spawn(process.execPath, ["-e", `require("http").createServer((q, r) => r.end("ok")).listen(${port}, () => process.send("up"))`, tree], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    spawned.push(orphan);
+    await new Promise((resolve) => orphan.once("message", resolve));
+    fs.writeFileSync(path.join(tree, ".dev-server.json"), JSON.stringify({ pid: 2 ** 30, port, startedAt: Date.now() }));
+
+    const res = run("remove", "feat/1-x");
+    expect(res.stderr).toContain(`:${port} is free`);
+    expect(res.status).toBe(0);
+    expect(await answers(port)).toBe(false);
+  });
+
+  it("keeps a worktree with uncommitted files, and names them", () => {
+    fs.writeFileSync(path.join(tree, "stray.txt"), "unsaved");
+    const res = run("remove", "feat/1-x");
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/uncommitted or untracked files[\s\S]*stray\.txt/);
+    expect(fs.existsSync(path.join(tree, "stray.txt"))).toBe(true);
+  });
+
+  it("is done when no worktree has the branch, but not while its directory is still on disk", () => {
+    execFileSync("git", ["worktree", "remove", tree], { cwd: repo });
+    expect(run("remove", "feat/1-x").status).toBe(0);
+    fs.mkdirSync(tree);
+    const res = run("remove", "feat/1-x");
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("is still on disk");
   });
 });

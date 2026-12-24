@@ -3,7 +3,7 @@
 //   node factory/accept/phase1.ts <sandbox-checkout>              part 1
 //   node factory/accept/phase1.ts <sandbox-checkout> --after-merge part 2, once a human merged A's PR
 //
-// It runs the SANDBOX's installed copy of bin/job, bin/gate and bin/worktree,
+// It runs the SANDBOX's installed copy of bin/job, bin/gate and scripts/worktree.mjs,
 // so it proves the install as well as the template. Exits 0 only if every
 // assertion held. Each run uses fresh branch names, so a re-run never collides.
 import { spawnSync } from "node:child_process";
@@ -49,7 +49,7 @@ function mustOk(o: Out, what: string): Out {
 }
 
 function worktree(branch: string): string {
-  const out = mustOk(run(process.execPath, [bin("worktree"), "create", branch]), `worktree create ${branch}`);
+  const out = mustOk(run(process.execPath, [path.join(sandbox, "scripts/worktree.mjs"), "create", branch]), `worktree create ${branch}`);
   return out.stdout.trim().split(/\r?\n/).at(-1) as string;
 }
 

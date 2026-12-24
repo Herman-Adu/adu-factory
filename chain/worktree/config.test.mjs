@@ -1,6 +1,10 @@
 import { describe, expect, it } from "../test-kit.mjs";
 
-import { parseConfig } from "./config.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { parseConfig, readConfig } from "./config.mjs";
 
 describe("parseConfig", () => {
   it("a repo listing only typecheck and test is a complete config", () => {
@@ -58,6 +62,16 @@ describe("parseConfig", () => {
     expect(() => parseConfig(raw)).toThrow(re);
   });
 
+  it.each([
+    [{ devserver: null }, /unknown key "devserver"/],
+    [{ devServer: { command: ["x"], port: 3000, helth: "/" } }, /unknown key "devServer\.helth"/],
+    [{ verify: { steps: ["test"], step: "x" } }, /unknown key "verify\.step"/],
+    [{ a: 1, b: 2 }, /unknown keys "a", "b"/],
+  ])("refuses a key it does not know, by name: %s", ([patch, re]) => {
+    const raw = { schemaVersion: 1, verify: { steps: ["test"] }, ...patch };
+    expect(() => parseConfig(raw)).toThrow(re);
+  });
+
   it("accepts colon-named scripts, which npm uses for namespacing", () => {
     expect(parseConfig({ schemaVersion: 1, verify: { steps: ["skills:check"] } }).verify.steps).toEqual(["skills:check"]);
   });
@@ -76,5 +90,16 @@ describe("parseConfig review mode", () => {
 
   it.each(["Local", "none", "", true, null])("refuses %s", (mode) => {
     expect(() => cfg(mode)).toThrow(/"review" must be one of/);
+  });
+});
+
+describe("readConfig", () => {
+  it("names the file when it is missing or not JSON", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "config-"));
+    const file = path.join(dir, "worktree.config.json");
+    expect(() => readConfig(file)).toThrow(/^Error: worktree\.config\.json: ENOENT/);
+    fs.writeFileSync(file, "{not json");
+    expect(() => readConfig(file)).toThrow(/^Error: worktree\.config\.json: .*JSON/);
+    fs.rmSync(dir, { recursive: true });
   });
 });

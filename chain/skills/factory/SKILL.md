@@ -3,7 +3,7 @@ name: factory
 description: "Work the factory queue: /factory run drains every open issue carrying the queue label, up to the concurrency limit, and resumes jobs from their recorded stage. /factory run <n> runs one issue. /factory <anything else> is talking to the factory: a question, feedback, a rejection, an answer, or a new feature."
 argument-hint: "run [<issue-number>] | <anything>"
 disable-model-invocation: true
-allowed-tools: Bash(node factory/bin/job.ts:*), Bash(node factory/bin/gate.ts:*), Bash(node factory/bin/worktree.ts:*), Read
+allowed-tools: Bash(node factory/bin/job.ts:*), Bash(node factory/bin/gate.ts:*), Bash(node scripts/worktree.mjs name:*), Bash(node scripts/worktree.mjs create:*), Read
 ---
 
 # Factory
@@ -78,8 +78,8 @@ After intake a job in `build` goes straight on to `build-run`.
 **Gate step.** Make or find the job's worktree, then run the gate in it:
 
 ```bash
-node factory/bin/worktree.ts name <n>             # prints the worktree's name
-node factory/bin/worktree.ts create <name>        # last stdout line is the path
+node scripts/worktree.mjs name <n>               # prints the worktree's name
+node scripts/worktree.mjs create <name>          # last stdout line is the path
 node factory/bin/gate.ts <n> <that path>
 ```
 

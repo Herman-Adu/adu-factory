@@ -14,7 +14,7 @@ import { gateReport, protectedViolations, writeGateReport } from "../src/gate.ts
 import { rejectJob } from "../src/human.ts";
 import { ChecksSchema, ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
 import { IllegalMove, recordVerdict, refusal, transition } from "../src/stages.ts";
-import { createJob, newJob, readJob } from "../src/store.ts";
+import { createJob, loadConfig, newJob, readJob } from "../src/store.ts";
 
 const factoryDir = path.resolve(import.meta.dirname, "..");
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
@@ -139,6 +139,14 @@ describe("a change to a protected path", () => {
   it("is a gate violation for every protected pattern, so the gate fails the branch", () => {
     const hit = protectedViolations(["src/a.ts", "factory/agents/builder.agent.md", ".github/workflows/ci.yml", ".claude/settings.json"], config.protectedPaths);
     assert.deepEqual(hit, ["factory/agents/builder.agent.md", ".github/workflows/ci.yml", ".claude/settings.json"]);
+  });
+  it("covers the worktree engine and its config in every repo, whatever its own list says", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "protected-"));
+    fs.mkdirSync(path.join(root, "factory"));
+    fs.writeFileSync(path.join(root, "factory/config.json"), JSON.stringify({ ...config, protectedPaths: ["mine/**"] }));
+    const spine = ["worktree.config.json", "scripts/worktree.mjs", "scripts/worktree/proc.mjs"];
+    assert.deepEqual(protectedViolations(["mine/a", "src/a.ts", ...spine], loadConfig(root).protectedPaths), ["mine/a", ...spine]);
+    fs.rmSync(root, { recursive: true });
   });
   it("is told to the builder by name in its prompt, with the order to stop", () => {
     const p = buildPrompt({ ...promptInput(), config });

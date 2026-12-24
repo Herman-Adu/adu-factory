@@ -2,11 +2,13 @@
 //
 // Always refreshed: factory/src, factory/bin, factory/dashboard, and the work chain (scripts/, the station skills and Matt's pinned set in .claude/skills,
 // the Stop hook in .claude/settings.json), each chain file hashed in the lock.
-// Never overwritten if present: factory/config.json, checks.json, worktree.json,
+// Never overwritten if present: factory/config.json, checks.json,
 // .github/workflows/conventions.yml (a project often has its own; the template's is
 // written only when there is none), worktree.config.json (they are the project's own).
 // Upgraded only while the project has not edited them: CLAUDE.md, AGENTS.md, docs/agents/*. An edited one is
 // kept, and named while it may be behind the template; a deleted one stays deleted (src/chain.ts).
+// Removed: what the factory had before it ran on the chain's worktree engine, its own engine files and
+// factory/worktree.json. That one stops the install instead while it says something worktree.config.json does not.
 // Never written: factory/addenda, what the project adds to an agent's prompt; each file is hashed in the lock.
 // Writes factory.lock.json with the template's commit. The copy is all-or-nothing: if it
 // fails partway, every path it touched is restored and the old lock stays.
@@ -27,6 +29,8 @@ import { installClaudeVerdict } from "../src/claude-version.ts";
 import { FactoryLockSchema, type FactoryLock } from "../src/schemas.ts";
 import { configVersionProblem, loadConfig } from "../src/store.ts";
 import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
+import { WORKTREE_JSON, retireWorktreeJson, type Retirement } from "../src/worktree-json.ts";
+import { readConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { chainFiles, repoOfRemote, shippedBefore } from "../src/chain-manifest.mjs";
 
 const CONVENTIONS = ".github/workflows/conventions.yml";
@@ -76,8 +80,36 @@ const sha = git(template, "rev-parse", "HEAD");
 const configProblem = configVersionProblem(path.join(target, "factory/config.json"));
 if (configProblem !== null) fail(configProblem);
 
+const CONFIG = "worktree.config.json";
+
+/**
+ * The same refusals for worktree.config.json: the engine being copied rejects a key it does not know, and the
+ * retired factory/worktree.json may hold settings that are nowhere else. Null when the project has no such file.
+ */
+function checkWorktreeConfig(project: string): Retirement | null {
+  const own = path.join(project, CONFIG);
+  const hasOwn = fs.existsSync(own);
+  const file = hasOwn ? own : path.join(template, "chain/templates", CONFIG);
+  let config: ChainConfig;
+  try {
+    config = readConfig(file);
+  } catch (e) {
+    fail(`${(e as Error).message}. Fix ${file} and re-run; nothing was changed.`);
+  }
+  const old = path.join(project, WORKTREE_JSON);
+  if (!fs.existsSync(old)) return null;
+  const found = retireWorktreeJson(fs.readFileSync(old, "utf8"), config);
+  if (!found.remove) {
+    fail(`${WORKTREE_JSON} is retired, ${CONFIG} is the only worktree config now, and the two differ${hasOwn ? "" : ` (this repo has no ${CONFIG}, so it was compared with the one install writes)`}:\n- ${found.differences.join("\n- ")}\nPut what still applies in ${CONFIG}, delete ${WORKTREE_JSON}, and re-run; nothing was changed.`);
+  }
+  return found;
+}
+const retirement = checkWorktreeConfig(target);
+
 const refreshed = ["factory/src", "factory/bin", "factory/dashboard"];
-const keepIfPresent = ["factory/config.json", "factory/checks.json", "factory/worktree.json", CONVENTIONS];
+const keepIfPresent = ["factory/config.json", "factory/checks.json", CONVENTIONS];
+/** Shipped before the factory ran on the chain's engine. They would not even load now, and the copy below deletes nothing. */
+const RETIRED = ["factory/bin/worktree.ts", "factory/src/worktree.ts", "factory/src/sweep.ts"];
 
 // Everything copied must be real files in the pinned commit: a symlink would be copied
 // as a link (or followed) and bring in content the SHA below does not describe. That
@@ -92,7 +124,7 @@ assertRegularPath(template, CONVENTIONS, { required: true });
 
 // A symlink at a path the install replaces would carry the delete-and-recreate (and any
 // rollback) out of the target, so refuse it here, before anything is touched.
-for (const rel of [...refreshed, ...keepIfPresent, "factory/agents", LOCK]) {
+for (const rel of [...refreshed, ...keepIfPresent, WORKTREE_JSON, "factory/agents", LOCK]) {
   let cur = target;
   for (const part of rel.split("/")) {
     cur = path.join(cur, part);
@@ -131,7 +163,7 @@ try {
 // leaves the target is ignored here, as installChain ignores it.
 const inside = (rel: string) => !path.isAbsolute(rel) && !path.relative(target, path.resolve(target, rel)).split(path.sep).includes("..");
 const touched = [
-  ...refreshed, ...keepIfPresent, "factory/agents", SETTINGS, LOCK,
+  ...refreshed, ...keepIfPresent, WORKTREE_JSON, "factory/agents", SETTINGS, LOCK,
   ...chainFiles(template).map((f) => f.to),
   ...Object.keys(shippedBefore(previous ?? {})).filter(inside),
 ];
@@ -144,6 +176,16 @@ try {
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.cpSync(from, to, { recursive: true, force: true });
       console.log(`install: wrote ${rel}`);
+    }
+    for (const rel of RETIRED) {
+      if (!fs.existsSync(path.join(target, rel))) continue;
+      fs.rmSync(path.join(target, rel));
+      console.log(`install: removed ${rel} (the factory runs on scripts/worktree.mjs now)`);
+    }
+    if (retirement !== null) {
+      fs.rmSync(path.join(target, WORKTREE_JSON));
+      console.log(`install: removed ${WORKTREE_JSON} (${CONFIG} is the only worktree config now)`);
+      for (const d of retirement.differences) console.warn(`install: warning: the ${WORKTREE_JSON} starter no longer applies to the factory's worktrees: ${d}. Set it there if this project needs it`);
     }
     for (const rel of keepIfPresent) {
       const to = path.join(target, rel);

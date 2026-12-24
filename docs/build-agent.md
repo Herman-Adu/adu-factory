@@ -7,7 +7,7 @@ The builder turns a job in `build` into a draft PR. The agent is `factory/agents
 node factory/bin/job.ts build-run <issue>
 ```
 
-The spine makes the worktree through `factory/bin/worktree.ts` (`name`, then `create`), launches the
+The spine makes the worktree through the chain's engine, `scripts/worktree.mjs` (`name`, then `create`), launches the
 builder in it, reads the report, and records the outcome. The ticket reaches the builder as a file
 (`intake-input.json`, written by the intake run), never in the prompt, and the agent treats it as data.
 

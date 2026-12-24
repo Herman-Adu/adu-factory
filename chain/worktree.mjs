@@ -5,7 +5,8 @@
 //   node scripts/worktree.mjs name <issue-number>        prints the branch for an issue
 //   node scripts/worktree.mjs create <branch> [base]     last stdout line = absolute path
 //   node scripts/worktree.mjs dev start|stop <worktree> [--port N]
-//   node scripts/worktree.mjs cleanup <branch>
+//   node scripts/worktree.mjs remove <branch>            stops its dev server and removes its worktree; the branch stays
+//   node scripts/worktree.mjs cleanup <branch>           remove, then delete the branch
 //   node scripts/worktree.mjs port                          exit 0 free, 3 held (names the holder)
 //   node scripts/worktree.mjs gate <pr> [head-sha] [--waive-review "<reason>"]   (with "review": "local" in worktree.config.json, passes for any head and records a local-review comment)
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
@@ -26,12 +27,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, waitPortFree } from "./worktree/proc.mjs";
+import { freePort, holdersOf, isAlive, isPortFree, killTree, ownedListeners, ownerOf, ownsPid, probe, processTable, waitPortFree } from "./worktree/proc.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { checksVerdict } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
-import { parseConfig } from "./worktree/config.mjs";
+import { readConfig } from "./worktree/config.mjs";
 import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
 import { finish, Stop } from "./worktree/finish.mjs";
@@ -48,8 +49,12 @@ const callBudget = () => (waitDeadline === null ? CALL_MS : Math.max(1000, Math.
 const execFileSync = (cmd, args, opts = {}) => runSync(cmd, args, { timeout: callBudget(), killSignal: "SIGKILL", ...opts });
 const spawnSync = (cmd, args, opts = {}) => spawnRun(cmd, args, { timeout: callBudget(), killSignal: "SIGKILL", ...opts });
 
-const git = (args, cwd) =>
-  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (args, cwd, opts = {}) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts }).trim();
+
+// Writing or deleting a whole tree takes as long as the repo is big, and killed half-way it leaves a
+// broken worktree. Neither waits on a network, so neither needs the cap.
+const UNCAPPED = { timeout: 0 };
 
 function canonicalRoot() {
   const common = path.resolve(git(["rev-parse", "--git-common-dir"]));
@@ -58,7 +63,7 @@ function canonicalRoot() {
 
 const loadConfig = (root) => {
   try {
-    return parseConfig(JSON.parse(fs.readFileSync(path.join(root, "worktree.config.json"), "utf8")));
+    return readConfig(path.join(root, "worktree.config.json"));
   } catch (e) {
     die(e.message, 2);
   }
@@ -110,9 +115,10 @@ function create(branch, baseArg) {
   if (nest) die(`refusing to nest: ${nest}`);
   if (fs.existsSync(dir)) die(`${dir} exists but is not a worktree of this repo`);
 
-  git(["fetch", "origin", "--", base], root);
+  // A first fetch of a big repo is slow, and one killed half-way starts from nothing the next time.
+  git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
-  git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root);
+  git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
   console.error(`worktree: created ${dir} from origin/${base}`);
   setup(cfg, root, dir);
 }
@@ -144,10 +150,6 @@ async function dev(action, dirArg, ...flags) {
   if (!dirArg) die("usage: dev start|stop <worktree> [--port N]", 2);
   const dir = path.resolve(dirArg);
   const cfgServer = requireDevServer(canonicalRoot());
-  const pi = flags.indexOf("--port");
-  const port = pi >= 0 ? Number(flags[pi + 1]) : cfgServer.port;
-  if (!Number.isInteger(port) || port < 1024) die("--port needs an integer >= 1024", 2);
-  const s = { ...cfgServer, port };
   const pidFile = path.join(dir, PID_FILE);
   let mine = null;
   try {
@@ -155,21 +157,33 @@ async function dev(action, dirArg, ...flags) {
   } catch {
     /* no state file, or unreadable: treat as not running */
   }
+  const pi = flags.indexOf("--port");
+  // A stop goes to the port the server was started on, which need not be the configured one.
+  const port = pi >= 0 ? Number(flags[pi + 1]) : ((action === "stop" ? mine?.port : null) ?? cfgServer.port);
+  if (!Number.isInteger(port) || port < 1024) die("--port needs an integer >= 1024", 2);
+  const s = { ...cfgServer, port };
 
   if (action === "stop") {
-    // A recorded pid may have been recycled by an unrelated process: kill it only while it, or
-    // a child, still carries this worktree's path. The port scan below catches the rest.
+    // A recorded pid may have been recycled by an unrelated process: kill it only while it is
+    // provably the one recorded (`ownsPid`). The port scan below catches the rest.
     const recorded = Boolean(mine && isAlive(mine.pid));
-    const hadPid = recorded && ownsPid(mine.pid, dir);
-    const owned = ownedListeners(s.port, dir); // before the launcher dies and takes its path with it
+    const table = processTable();
+    const hadPid = recorded && ownsPid(mine.pid, dir, table, mine.startedAt);
+    const owned = ownedListeners(s.port, dir, { table }, hadPid ? mine.pid : undefined); // before the launcher dies and takes its path with it
     if (hadPid) killTree(mine.pid);
     else if (recorded) console.error(`worktree: pid ${mine.pid} in the pid file is not this worktree's server any more; not killed`);
-    fs.rmSync(pidFile, { force: true });
     // The pid file is only a hint: a hand-started or orphaned server has none. Find whoever
     // listens and kill it only when its command line names this worktree.
     const r = await freePort(s.port, dir, { also: owned });
+    const survivor = r.foreign.find((h) => r.killed.includes(h.pid));
+    // Ours and still up: record it as the server, or the next stop could not tell whose it is.
+    if (survivor) fs.writeFileSync(pidFile, JSON.stringify({ pid: survivor.pid, port: s.port, startedAt: table.get(survivor.pid)?.started }));
+    else fs.rmSync(pidFile, { force: true });
     if (!r.free) {
-      for (const h of r.foreign) console.error(`worktree: :${s.port} still held by pid ${h.pid}, not this worktree's, left running: ${h.cmd}`);
+      for (const h of r.foreign) {
+        const whose = r.killed.includes(h.pid) ? "this worktree's server, which did not stop when told to; end it by hand and re-run" : "not this worktree's, left running";
+        console.error(`worktree: :${s.port} still held by pid ${h.pid}, ${whose}: ${h.cmd}`);
+      }
       if (r.killed.length) throw new Exit(1); // ours, and it would not die: the dir stays locked
       return;
     }
@@ -204,7 +218,7 @@ async function dev(action, dirArg, ...flags) {
     shell: process.platform === "win32", windowsHide: true,
   });
   child.unref();
-  fs.writeFileSync(pidFile, JSON.stringify({ pid: child.pid, port: s.port }));
+  fs.writeFileSync(pidFile, JSON.stringify({ pid: child.pid, port: s.port, startedAt: Date.now() }));
   }
 
   // Gate on the response code, not the port: a listening socket proves nothing.
@@ -237,17 +251,15 @@ async function portStatus() {
   throw new Exit(3);
 }
 
-async function cleanup(branch) {
-  if (!branch) die("usage: cleanup <branch>", 2);
-  const root = canonicalRoot();
+/** The one removal, for finish-work and the factory: stop the branch's dev server, then remove its worktree. */
+async function removeTree(root, branch) {
   const tree = listTrees(root).find((t) => t.branch === branch);
   if (!tree) {
     // A branch made before worktrees existed (or already removed): only the branch is left.
-    console.error(`worktree: no worktree has ${branch}; removing the branch only`);
+    console.error(`worktree: no worktree has ${branch}; only the branch is left`);
     // Unregistered is not removed: an earlier cleanup can fail between the two, leaving the directory.
     const left = worktreeDir(root, branch);
     if (fs.existsSync(left)) die(`${left} is still on disk although git no longer lists it; remove it by hand once nothing holds it, then re-run`);
-    deleteBranch(root, branch);
     return;
   }
   // The refusal is the point: removing the directory the session stands in half-removes it.
@@ -262,7 +274,7 @@ async function cleanup(branch) {
   if (dirty) die(`${tree.path} has uncommitted or untracked files; commit or remove them first:
 ${dirty}`);
   try {
-    git(["worktree", "remove", tree.path], root);
+    git(["worktree", "remove", tree.path], root, UNCAPPED);
   } catch (e) {
     // On Windows git can unregister the tree and then fail to delete a directory a
     // just-killed dev server still holds. Once unregistered, finish the delete with retries.
@@ -272,6 +284,17 @@ ${dirty}`);
   git(["worktree", "prune"], root);
   if (fs.existsSync(tree.path)) die(`${tree.path} is still on disk; remove it by hand once nothing holds it`);
   console.error(`worktree: removed ${tree.path}`);
+}
+
+async function remove(branch) {
+  if (!branch) die("usage: remove <branch>", 2);
+  await removeTree(canonicalRoot(), branch);
+}
+
+async function cleanup(branch) {
+  if (!branch) die("usage: cleanup <branch>", 2);
+  const root = canonicalRoot();
+  await removeTree(root, branch);
   deleteBranch(root, branch);
 }
 
@@ -649,6 +672,7 @@ try {
   else if (cmd === "name") name(...rest);
   else if (cmd === "create") create(...rest);
   else if (cmd === "dev") await dev(...rest);
+  else if (cmd === "remove") await remove(...rest);
   else if (cmd === "cleanup") await cleanup(...rest);
   else if (cmd === "port") await portStatus();
   else if (cmd === "gate") gate(...rest);
@@ -660,7 +684,7 @@ try {
   else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {
