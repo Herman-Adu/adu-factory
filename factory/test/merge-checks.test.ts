@@ -1,9 +1,15 @@
 // The wait for required checks, with a fake clock and no sleeping: no network, no real time.
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { describe, it } from "node:test";
 
 import { cancelledRunIds, toCheckStates, toRequiredContexts } from "../src/github.ts";
 import { CHECKS_INTERVAL_MS, CHECKS_TIMEOUT_MS, waitForChecks, type CheckState } from "../src/merge-checks.ts";
+
+// Through require, as chain.test.ts does: the chain ships plain .mjs with no types.
+const { checksVerdict } = createRequire(import.meta.url)("../../chain/worktree/checks.mjs") as {
+  checksVerdict: (runs: object[], afterId?: number) => { state: string; reason: string };
+};
 
 /** A clock that only moves when `sleep` is called, and a script of what each read of the states returns. */
 function fake(required: string[], script: Array<Record<string, CheckState>>) {
@@ -139,6 +145,24 @@ describe("the GitHub readers", () => {
       { id: 3, name: "conventions", status: "completed", conclusion: "cancelled" },
     ];
     assert.deepEqual(toCheckStates(runs, []), { verify: "cancelled", conventions: "cancelled" });
+  });
+
+  it("picks the same deciding run as finish does, for every pair of rows in either order", () => {
+    const rows = [
+      { status: "completed", conclusion: "success" },
+      { status: "completed", conclusion: "failure" },
+      { status: "completed", conclusion: "cancelled" },
+      { status: "completed", conclusion: "skipped" },
+      { status: "in_progress", conclusion: null },
+    ];
+    // finish has no re-run, so a cancelled check is a failure there.
+    const asFinish: Record<CheckState, string> = { pass: "ok", pending: "wait", fail: "fail", cancelled: "fail" };
+    const conventions = { id: 9, name: "conventions", status: "completed", conclusion: "success" };
+    for (const older of rows) for (const newer of rows) {
+      const verify = [{ id: 1, name: "verify", ...older }, { id: 2, name: "verify", ...newer }];
+      const ours = toCheckStates(verify, [])["verify"] as CheckState;
+      assert.equal(checksVerdict([...verify, conventions]).state, asFinish[ours], `${older.conclusion} then ${newer.conclusion}`);
+    }
   });
 
   it("finds the workflow run behind each cancelled required check, once", () => {

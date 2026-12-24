@@ -6,14 +6,17 @@ export const REQUIRED_CHECKS = ["verify", "conventions"];
 
 /**
  * One check, judged by its newest run. A skipped row (how a draft reports) never hides a real run, whatever
- * its id: a PR marked ready seconds after it opened can get its draft row last. `job merge` reads them the same way.
+ * its id: a PR marked ready seconds after it opened can get its draft row last. `toCheckStates`
+ * (factory/src/github.ts) picks the row the same way; the template's merge-checks.test.ts holds the two together.
  */
 function judge(name, runs) {
-  const newest = runs.filter((r) => r?.name === name).sort((a, b) => (a.conclusion === "skipped") - (b.conclusion === "skipped") || b.id - a.id)[0];
-  if (!newest) return { state: "wait", reason: `no ${name} run yet` };
-  if (newest.status !== "completed") return { state: "wait", reason: `${name} is ${newest.status}` };
-  if (newest.conclusion === "skipped") return { state: "wait", reason: `${name} was skipped, which is not a pass; the run for a ready PR has not appeared` };
-  if (newest.conclusion !== "success") return { state: "fail", reason: `${name} concluded ${newest.conclusion}` };
+  const rows = runs.filter((r) => r?.name === name);
+  const real = rows.filter((r) => r.conclusion !== "skipped");
+  const deciding = (real.length > 0 ? real : rows).sort((a, b) => b.id - a.id)[0];
+  if (!deciding) return { state: "wait", reason: `no ${name} run yet` };
+  if (deciding.status !== "completed") return { state: "wait", reason: `${name} is ${deciding.status}` };
+  if (deciding.conclusion === "skipped") return { state: "wait", reason: `${name} was skipped, which is not a pass; the run for a ready PR has not appeared` };
+  if (deciding.conclusion !== "success") return { state: "fail", reason: `${name} concluded ${deciding.conclusion}` };
   return { state: "ok", reason: `${name} passed` };
 }
 
