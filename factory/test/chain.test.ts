@@ -253,6 +253,14 @@ describe("installChain", () => {
       assert.equal(install("now {{repo}}\n", "o/r", history), "stale since null", "and names the edited one again");
     });
 
+    it("upgrades an untouched one that held the repo's name to a text that holds none", () => {
+      const now = "Issues live on the repo `origin` names.\n";
+      install("Issues live on `{{repo}}`.\n", "acme/widgets");
+      assert.equal(doc(), "Issues live on `acme/widgets`.\n");
+      assert.equal(install(now, "acme/widgets"), "updated");
+      assert.equal(doc(), now);
+    });
+
     it("trusts the lock over history: a project that went back to an older text chose it", () => {
       install("b\n");
       project("a\n");
@@ -273,16 +281,11 @@ describe("installChain", () => {
     });
   });
 
-  it("fills {{repo}} in a starter from the target's remote, else leaves a placeholder", () => {
-    installChain(template, target, undefined, "acme/widgets");
-    assert.match(read(target, "docs/agents/issue-tracker.md"), /GitHub issues on `acme\/widgets`/);
-    const other = fs.mkdtempSync(path.join(os.tmpdir(), "chain-install-"));
-    try {
-      installChain(template, other, undefined, null);
-      assert.match(read(other, "docs/agents/issue-tracker.md"), /on `<owner>\/<repo>`/);
-    } finally {
-      fs.rmSync(other, { recursive: true, force: true });
-    }
+  it("writes no repo name into any starter: a repo that is itself a template passes them on", () => {
+    const named = installChain(template, target, undefined, "acme/widgets");
+    const starters = Object.keys(named.starterLock);
+    assert.ok(starters.includes("docs/agents/issue-tracker.md"));
+    for (const rel of starters) assert.doesNotMatch(read(target, rel), /acme\/widgets|Herman-Adu\/|\{\{repo\}\}|<owner>\/<repo>/, rel);
   });
 
   it("merges the Stop hook into existing settings, keeps the rest, and is idempotent", () => {

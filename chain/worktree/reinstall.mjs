@@ -82,7 +82,7 @@ function* files(root, rel) {
   }
 }
 
-/** The target's origin URL, or "" with none: install fills starters with the last install's name then, or a placeholder. */
+/** The target's origin URL, or "" with none (the manifest's `starterRepo` then falls back). */
 function originUrl(cwd) {
   try {
     return git(cwd, ["remote", "get-url", "origin"]);

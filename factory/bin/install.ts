@@ -167,7 +167,7 @@ let remote: string | null = null;
 try {
   remote = repoOfRemote(git(target, "remote", "get-url", "origin"));
 } catch {
-  // No origin: starters keep the name the last install used, or get an <owner>/<repo> placeholder.
+  // No origin: `starterRepo` falls back.
 }
 
 // Everything the copy below may create, replace or delete. A path the lock names that
