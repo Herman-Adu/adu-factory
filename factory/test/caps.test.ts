@@ -2,10 +2,10 @@
 // The fixtures are the observed result objects, trimmed to the fields the spine reads. Both must be rejected.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { acceptRun, recordIntake } from "../src/intake-result.ts";
 import { ConfigSchema } from "../src/schemas.ts";
 import { transition } from "../src/stages.ts";
@@ -41,7 +41,7 @@ for (const c of capCases) {
       assert.equal(acceptRun({ ...run, structured_output: out }, config).ok, false);
     });
     it("records nothing on the job", () => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-"));
+      const root = tempDir("factory-");
       const job = transition(newJob(31, "docs", now, "t"), "intake", config, "t", now);
       createJob(root, job);
       const r = recordIntake(root, 31, run, config, now);

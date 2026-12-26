@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { EXIT_WITH_TEST } from "../test-fixtures.mjs";
 import { expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -25,7 +26,7 @@ it("dev start fails and names the server that does not answer as expected, not t
   const [web, api] = held.map((s) => s.address().port);
   await Promise.all(held.map((s) => new Promise((resolve) => s.close(resolve))));
   const script = path.join(base, "both.mjs");
-  fs.writeFileSync(script, `import http from "node:http"; for (const p of [${web}, ${api}]) http.createServer((q, r) => { r.statusCode = p === ${api} ? 500 : 200; r.end(); }).listen(p);`);
+  fs.writeFileSync(script, `import http from "node:http"; for (const p of [${web}, ${api}]) http.createServer((q, r) => { r.statusCode = p === ${api} ? 500 : 200; r.end(); }).listen(p);${EXIT_WITH_TEST}`);
   const devServers = { command: ["node", script], services: [{ name: "web", port: web }, { name: "api", port: api }] };
   fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, devServers, verify: { steps: ["test"] } }));
   try {

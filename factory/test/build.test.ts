@@ -2,10 +2,10 @@
 // leave build, and how a run is recorded. The live run is a separate, on-demand suite (factory/live).
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { loadAgents, modelFor } from "../src/agents.ts";
 import { buildRefusal, closesIssue, parseBuildMd, type BuildFacts } from "../src/build.ts";
 import { npm, pnpm, yarn1, yarn4 } from "./package-managers.ts";
@@ -142,12 +142,11 @@ describe("a change to a protected path", () => {
     assert.deepEqual(hit, ["factory/agents/builder.agent.md", ".github/workflows/ci.yml", ".claude/settings.json"]);
   });
   it("covers the worktree engine and its config in every repo, whatever its own list says", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "protected-"));
+    const root = tempDir("protected-");
     fs.mkdirSync(path.join(root, "factory"));
     fs.writeFileSync(path.join(root, "factory/config.json"), JSON.stringify({ ...config, protectedPaths: ["mine/**"] }));
     const spine = ["worktree.config.json", "scripts/worktree.mjs", "scripts/worktree/proc.mjs"];
     assert.deepEqual(protectedViolations(["mine/a", "src/a.ts", ...spine], loadConfig(root).protectedPaths), ["mine/a", ...spine]);
-    fs.rmSync(root, { recursive: true });
   });
   it("is told to the builder by name in its prompt, with the order to stop", () => {
     const p = buildPrompt({ ...promptInput(), config });
@@ -247,7 +246,7 @@ describe("the launch", () => {
     assert.ok(!/Ticket body|acceptance criteria:/i.test(p));
   });
   it("on a later round the prompt lists the files to read", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "build-fb-"));
+    const dir = tempDir("build-fb-");
     for (const f of ["round-1-gate.md", "build.prev-1.md", "round-2-gate.md", "round-1-pr-body.md", "intake-input.json"]) fs.writeFileSync(path.join(dir, f), "x");
     assert.deepEqual(feedbackFiles(dir, 2).map((f) => path.basename(f)), ["build.prev-1.md", "round-1-gate.md"]);
     assert.deepEqual(feedbackFiles(dir, 1).map((f) => path.basename(f)), ["build.prev-1.md"]);
@@ -276,7 +275,7 @@ describe("gateReport", () => {
 
 describe("writeGateReport", () => {
   it("a pre-review gate run again after a failed merge is the last report the builder gets", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-report-"));
+    const dir = tempDir("gate-report-");
     const g = (phase: GateResult["phase"], passed: boolean): GateResult => ({ round: 1, phase, passed, at: now.toISOString(), protectedViolations: [], results: [] });
     const last = () => feedbackFiles(dir, 2).map((f) => fs.readFileSync(f, "utf8").split("\n")[0]);
     writeGateReport(dir, g("pre-review", true));
@@ -293,7 +292,7 @@ const result = (over: Record<string, unknown> = {}) => JSON.stringify({ type: "r
 
 /** A job folder ready to build in `round`, holding these files from earlier rounds. */
 function setup(round = 1, files: Record<string, string> = {}): { root: string; jobDir: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "build-run-test-"));
+  const root = tempDir("build-run-test-");
   fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
   createJob(root, { ...atBuild(), round });
   const jobDir = path.join(root, "factory/jobs/issue-7");

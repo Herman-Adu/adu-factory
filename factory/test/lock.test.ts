@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { acquireLock } from "../src/lock.ts";
 
 const now = new Date("2026-12-01T00:00:00Z");
-const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "lock-")), "build.lock");
+const file = () => path.join(tempDir("lock-"), "build.lock");
 
 describe("acquireLock", () => {
   it("takes a free lock and records this pid", () => {

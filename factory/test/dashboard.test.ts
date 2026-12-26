@@ -4,10 +4,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { Refused, jobFolder, listFiles, readJobFile } from "../dashboard/files.ts";
 import { renderMarkdown } from "../dashboard/markdown.ts";
 import { readBoard } from "../dashboard/model.ts";
@@ -21,7 +21,7 @@ const config = loadConfig(template);
 const at = new Date("2026-12-01T00:00:00Z");
 
 function sandbox() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dash-"));
+  const root = tempDir("dash-");
   fs.mkdirSync(path.join(root, "factory/jobs"), { recursive: true });
   return root;
 }
@@ -212,7 +212,7 @@ describe("the board model", () => {
   });
 
   it("has no jobs folder, and no jobs, without failing", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dash-"));
+    const root = tempDir("dash-");
     assert.deepEqual(readBoard(root, config, null).jobs, []);
   });
 });
@@ -377,7 +377,7 @@ describe("the dashboard server", () => {
   });
 
   it("picks up the jobs folder when it is made after the server starts", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dash-"));
+    const root = tempDir("dash-");
     fs.mkdirSync(path.join(root, "factory"));
     const d = await start(root);
     const stream = await listen(d.port);

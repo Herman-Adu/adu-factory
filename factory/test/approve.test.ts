@@ -1,10 +1,10 @@
 // The approver, with a stub model and no network: what it must say, how a run is recorded, and where the job goes.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { loadAgents, modelFor } from "../src/agents.ts";
 import { acceptApproval, approveJsonSchema, decideApproval, decisionFile, escalationComment, renderDecision } from "../src/approve.ts";
 import { APPROVE_MAX_BUDGET_USD, APPROVE_MAX_TURNS, approveArgs, approvePrompt } from "../src/approve-launch.ts";
@@ -128,7 +128,7 @@ describe("launch flags", () => {
 const passedGate = (round = 1): GateResult => ({ round, phase: "pre-review", passed: true, at: now.toISOString(), protectedViolations: [], results: [] });
 
 function setup(over: Partial<Job> = {}, opts: { reviews?: boolean; diff?: boolean; keepAgents?: boolean } = {}): { root: string; jobDir: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "approve-run-test-"));
+  const root = tempDir("approve-run-test-");
   if (opts.keepAgents !== false) fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
   createJob(root, { ...newJob(7, "docs", now, "t"), stage: "approve", risk: "low", pr: 12, gate: passedGate(), ...over });
   const jobDir = path.join(root, "factory/jobs/issue-7");

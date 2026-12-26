@@ -3,15 +3,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+
+import { tempDir } from "../../chain/test-fixtures.mjs";
 
 const bin = path.resolve(import.meta.dirname, "../bin/job.ts");
 const config = path.resolve(import.meta.dirname, "../config.json");
 
 function sandbox() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-"));
+  const root = tempDir("factory-");
   fs.mkdirSync(path.join(root, "factory"));
   fs.copyFileSync(config, path.join(root, "factory/config.json"));
   return root;

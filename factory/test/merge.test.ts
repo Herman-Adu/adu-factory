@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { mergeLine, mergeRefusal, reconcileJob, runMerge, type MergeDeps } from "../src/merge.ts";
 import { CHECKS_TIMEOUT_MS, checksWait } from "../src/merge-checks.ts";
 import { pushBranch, pushRefusal, syncBranch } from "../src/merge-observe.ts";
@@ -23,7 +23,7 @@ const now = new Date("2026-12-16T00:00:00Z");
 const gateResult = (over: Partial<GateResult> = {}): GateResult => ({ round: 1, phase: "pre-merge", passed: true, at: now.toISOString(), protectedViolations: [], results: [], ...over });
 
 function setup(over: Partial<Job> = {}, approver: "APPROVE" | "ESCALATE" | null = "APPROVE"): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "merge-test-"));
+  const root = tempDir("merge-test-");
   let job: Job = { ...newJob(7, "docs", now, "t"), stage: "approve", risk: "low", pr: 12, ...over };
   if (approver !== null) job = recordVerdict(job, "approver", approver, now);
   createJob(root, job);
@@ -524,7 +524,7 @@ describe("pushRefusal and syncBranch", () => {
   const identify = (cwd: string) => { git(cwd, "config", "user.email", "t@t"); git(cwd, "config", "user.name", "t"); git(cwd, "config", "commit.gpgsign", "false"); };
 
   function repos() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sync-test-"));
+    const dir = tempDir("sync-test-");
     const origin = path.join(dir, "origin.git");
     const work = path.join(dir, "work");
     git(dir, "init", "--bare", "-b", "main", origin);

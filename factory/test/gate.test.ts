@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { globToRegExp, protectedViolations, runGate, withGateLock } from "../src/gate.ts";
 
 describe("protected paths", () => {
@@ -33,7 +33,7 @@ describe("protected paths", () => {
 });
 
 describe("withGateLock", () => {
-  const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "gate-lock-"));
+  const dir = () => tempDir("gate-lock-");
   it("holds the lock while it runs, refuses a second gate, and lets go also after a throw", () => {
     const d = dir();
     withGateLock(d, () => assert.throws(() => withGateLock(d, () => assert.fail("ran")), /another run holds .*gate\.lock/));
@@ -51,7 +51,7 @@ describe("withGateLock", () => {
 describe("runGate", () => {
   /** A bare origin with main, plus a clone whose branch edits one file, or moves `from` to `changed`. */
   function fixture(changed: string, from?: string) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-"));
+    const dir = tempDir("gate-");
     const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, stdio: "pipe" });
     const origin = path.join(dir, "origin.git");
     git(dir, "init", "--bare", "-b", "main", origin);
@@ -77,7 +77,7 @@ describe("runGate", () => {
   }
   const opts = (work: string, command: string) => ({
     checks: { schemaVersion: 1 as const, checks: [{ name: "c", command, timeoutSeconds: 20 }] },
-    worktree: work, jobDir: fs.mkdtempSync(path.join(os.tmpdir(), "gate-job-")), protectedPaths: ["factory/**"], base: "main", round: 1, phase: "pre-review" as const,
+    worktree: work, jobDir: tempDir("gate-job-"), protectedPaths: ["factory/**"], base: "main", round: 1, phase: "pre-review" as const,
   });
 
   it("passes a green check on an ordinary change", () => {

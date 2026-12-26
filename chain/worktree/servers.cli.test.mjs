@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { EXIT_WITH_TEST } from "../test-fixtures.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { listenersOn, processTable } from "./proc.mjs";
 import { waitHealthy } from "./servers.mjs";
@@ -35,7 +36,7 @@ function configure(web, api, args) {
   fs.writeFileSync(script, `import http from "node:http";
 const [web, api] = process.argv.slice(2).map(Number);
 http.createServer((q, r) => r.end("ok")).listen(web);
-http.createServer((q, r) => { r.statusCode = q.url === "/_health" ? 204 : 404; r.end(); }).listen(api);`);
+http.createServer((q, r) => { r.statusCode = q.url === "/_health" ? 204 : 404; r.end(); }).listen(api);${EXIT_WITH_TEST}`);
   const devServers = {
     command: ["node", script, ...args],
     services: [{ name: "web", port: web }, { name: "api", port: api, health: "/_health", expect: 204 }],
@@ -121,7 +122,7 @@ describe("worktree.mjs dev with several servers", { timeout: 180_000 }, () => {
     // The launcher starts the servers as a child that outlives it (Windows ends one that is not detached), and nothing on the command line names the worktree.
     const file = path.join(repo, "worktree.config.json");
     const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
-    fs.writeFileSync(path.join(base, "launch.mjs"), `import { spawn } from "node:child_process"; spawn(process.execPath, process.argv.slice(2), { stdio: "inherit", detached: true }); setInterval(() => {}, 1000);`);
+    fs.writeFileSync(path.join(base, "launch.mjs"), `import { spawn } from "node:child_process"; spawn(process.execPath, process.argv.slice(2), { stdio: "inherit", detached: true }); setInterval(() => {}, 1000);${EXIT_WITH_TEST}`);
     cfg.devServers.command = ["node", path.join(base, "launch.mjs"), ...cfg.devServers.command.slice(1)];
     fs.writeFileSync(file, JSON.stringify(cfg));
     const orphan = () => {
@@ -139,10 +140,25 @@ describe("worktree.mjs dev with several servers", { timeout: 180_000 }, () => {
     expect([await answers(web), await answers(api)]).toEqual([0, 0]);
   });
 
+  // A program that finds no console opens one of its own, in a window, and its `conhost` is then its child.
+  it("opens no window for a server", { skip: process.platform !== "win32" }, async () => {
+    const [web, api] = await freePorts(2);
+    configure(web, api, [String(web), String(api)]);
+    expect(run("dev", "start", one).status).toBe(0);
+    const [server] = listenersOn(web);
+    const table = processTable();
+    expect(table.has(server)).toBe(true);
+    expect([...table.values()].filter((p) => p.ppid === server).map((p) => p.cmd)).toEqual([]);
+    // What starts it names no checkout, or a stop in that one would take this server for its own.
+    const { pid } = JSON.parse(fs.readFileSync(path.join(one, ".dev-server.json"), "utf8")).servers[0];
+    expect(table.get(pid).cmd).toContain(path.join(base, "both.mjs"));
+    expect(table.get(pid).cmd).not.toContain(path.dirname(ENGINE));
+  });
+
   it("{port} alone is enough for one service, also with --port and in a devServer", async () => {
     const [port, other] = await freePorts(2);
     const script = path.join(base, "one.mjs");
-    fs.writeFileSync(script, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(Number(process.argv[2]));`);
+    fs.writeFileSync(script, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(Number(process.argv[2]));${EXIT_WITH_TEST}`);
     const command = ["node", script, "{port}"];
     const write = (over) => fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, ...over, verify: { steps: ["test"] } }));
     write({ devServers: { command, services: [{ name: "web", port }] } });

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
 import { afterEach, describe, expect, it } from "../test-kit.mjs";
 
 import { chainOf, descendantsOf, freePort, isAlive, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, parseListeners, processTable, runCommand, waitPortFree } from "./proc.mjs";
@@ -62,7 +63,7 @@ describe("ownsPid", () => {
   it("reads a path that is not ASCII as it is", { skip: process.platform === "win32" }, async () => {
     const before = process.env.LC_ALL;
     process.env.LC_ALL = "C.UTF-8";
-    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "/home/josé/wt"], { stdio: "ignore" });
+    const child = spawn(process.execPath, ["-e", `setInterval(() => {}, 1000);${EXIT_WITH_TEST}`, "/home/josé/wt"], { stdio: "ignore" });
     try {
       await new Promise((resolve) => child.once("spawn", resolve));
       expect(processTable().get(child.pid).cmd).toContain("/home/josé/wt");
@@ -132,7 +133,7 @@ const freeTcpPort = () =>
 
 /** A listener whose command line carries `marker` (a path), optionally closing after `closeAfterMs`. */
 async function listen(port, marker, closeAfterMs) {
-  const code = `require("net").createServer().listen(${port},()=>process.send("listening"));${closeAfterMs ? `setTimeout(()=>process.exit(0),${closeAfterMs});` : ""}`;
+  const code = `require("net").createServer().listen(${port},()=>process.send("listening"));${closeAfterMs ? `setTimeout(()=>process.exit(0),${closeAfterMs});` : ""}${EXIT_WITH_TEST}`;
   const child = spawn(process.execPath, ["-e", code, marker], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
   spawned.push(child);
   // The child says when it listens. Probing the port would bind it, and could take it from the child.
@@ -206,10 +207,10 @@ describe("freePort", () => {
 
 describe("runCommand", { timeout: 60_000 }, () => {
   it("ends a command at its own limit, with everything it started", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "env-run-"));
+    const dir = tempDir("env-run-");
     const child = path.join(dir, "child.mjs");
     const beat = path.join(dir, "beat");
-    fs.writeFileSync(child, `import fs from "node:fs"; setInterval(() => fs.writeFileSync(${JSON.stringify(beat)}, String(Date.now())), 50);`);
+    fs.writeFileSync(child, `import fs from "node:fs"; setInterval(() => fs.writeFileSync(${JSON.stringify(beat)}, String(Date.now())), 50);${EXIT_WITH_TEST}`);
     fs.writeFileSync(path.join(dir, "parent.mjs"), `import { spawn } from "node:child_process"; spawn(process.execPath, [${JSON.stringify(child)}], { stdio: "inherit" });`);
     const res = await runCommand(["node", path.join(dir, "parent.mjs")], { cwd: dir, limit: 1500 });
     expect(res.ok).toBe(false);
@@ -217,7 +218,6 @@ describe("runCommand", { timeout: 60_000 }, () => {
     const last = fs.readFileSync(beat, "utf8");
     await new Promise((r) => setTimeout(r, 500));
     expect(fs.readFileSync(beat, "utf8")).toBe(last);
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("listens for a signal once, however many commands run, and not after them", { skip: process.platform === "win32" }, async () => {
@@ -230,15 +230,14 @@ describe("runCommand", { timeout: 60_000 }, () => {
 
   // Windows kills outright, so nothing can ignore it there.
   it("also ends a child that ignores the first signal, when nothing pipes its output", { skip: process.platform === "win32" }, async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "env-run-"));
+    const dir = tempDir("env-run-");
     const pidFile = path.join(dir, "pid");
-    const child = `process.on("SIGTERM", () => {}); require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
-    const parent = `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore" }); setInterval(() => {}, 1000);`;
+    const child = `process.on("SIGTERM", () => {}); require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);${EXIT_WITH_TEST}`;
+    const parent = `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore" }); setInterval(() => {}, 1000);${EXIT_WITH_TEST}`;
     const res = await runCommand([process.execPath, "-e", parent], { cwd: dir, limit: 1500, output: "inherit" });
     expect(res.ok).toBe(false);
     await new Promise((r) => setTimeout(r, 200));
     expect(isAlive(Number(fs.readFileSync(pidFile, "utf8")))).toBe(false);
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("names a command that does not exist", async () => {

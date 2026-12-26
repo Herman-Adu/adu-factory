@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import {
   acceptRun, agentInput, decideIntake, intakeJsonSchema, intakeResultSchema, recordIntake, RAW_RESULT_FILE, INPUT_FILE, writeAgentInput,
 } from "../src/intake-result.ts";
@@ -104,7 +105,7 @@ describe("config riskFloor", () => {
 
 describe("recordIntake", () => {
   function setup(surface = "docs") {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-"));
+    const root = tempDir("factory-");
     const job = transition(newJob(31, surface, now, "t"), "intake", config, "t", now);
     createJob(root, job);
     return { root, job };
@@ -194,7 +195,7 @@ describe("agent input", () => {
   });
 
   it("writeAgentInput writes the file into the job folder, clean of the label and untrusted text", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-"));
+    const root = tempDir("factory-");
     const file = writeAgentInput(root, issue, "the parent");
     assert.equal(file, path.join(root, "factory/jobs/issue-31", INPUT_FILE));
     const text = fs.readFileSync(file, "utf8");
@@ -206,7 +207,7 @@ describe("agent input", () => {
 
 describe("configVersionProblem", () => {
   const write = (content: string) => {
-    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "factory-")), "config.json");
+    const f = path.join(tempDir("factory-"), "config.json");
     fs.writeFileSync(f, content);
     return f;
   };

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
+import { EXIT_WITH_TEST } from "../../chain/test-fixtures.mjs";
 import { cleanupJob, type CleanupDeps } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
 
@@ -89,7 +90,7 @@ describe("gitCleanupDeps: against a real repository and remote", { timeout: 120_
   async function withDevServer({ dir, root }: ReturnType<typeof repo>): Promise<number> {
     const port = await freeTcpPort();
     const server = path.join(dir, "server.mjs");
-    fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});`);
+    fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});${EXIT_WITH_TEST}`);
     const config = { schemaVersion: 1, devServer: { command: ["node", server], port }, verify: { steps: ["test"] } };
     fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify(config));
     return port;
@@ -169,7 +170,7 @@ describe("gitCleanupDeps: against a real repository and remote", { timeout: 120_
   it("does not kill a recorded pid that now belongs to another process", async () => {
     const r = repo();
     const port = await withDevServer(r);
-    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const other = spawn(process.execPath, ["-e", `setInterval(() => {}, 1000);${EXIT_WITH_TEST}`], { stdio: "ignore" });
     undo.push(() => other.kill());
     fs.writeFileSync(path.join(r.wt, ".dev-server.json"), JSON.stringify({ pid: other.pid, port, startedAt: Date.now() - 60_000 }));
     assert.deepEqual(cleanupJob(7, gitCleanupDeps(r.root)), []);

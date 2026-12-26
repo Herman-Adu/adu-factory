@@ -31,7 +31,7 @@ describe("installChain", () => {
       "scripts/skills-vendor.mjs", ".claude/skills/start-work/SKILL.md", ".claude/skills/finish-work/SKILL.md",
       ".claude/skills/tdd/SKILL.md", ".claude/skills/vendor.lock.json", ".claude/skills/LICENSE.mattpocock-skills",
     ]) assert.ok(fs.existsSync(path.join(target, f)), `${f} missing`);
-    assert.ok(!Object.keys(r.files).some((f) => /\.test\.mjs$|test-kit|fake-gh/.test(f)));
+    assert.ok(!Object.keys(r.files).some((f) => /\.test\.mjs$|test-(kit|fixtures|temp-check)|fake-gh/.test(f)));
     assert.ok(!fs.existsSync(path.join(target, "scripts/worktree/gate.test.mjs")));
     // The lock records exactly what was written.
     for (const [rel, hash] of Object.entries(r.files)) assert.equal(sha256(read(target, rel)), hash, rel);

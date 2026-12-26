@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { fakeBin } from "../fake-bin.mjs";
+import { EXIT_WITH_TEST } from "../test-fixtures.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -50,7 +51,7 @@ const freeTcpPort = () =>
 async function withDevServer(extra = "") {
   const port = await freeTcpPort();
   const server = path.join(base, "server.mjs");
-  fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});${extra}`);
+  fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});${extra}${EXIT_WITH_TEST}`);
   const devServer = { command: ["node", server], port };
   fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, devServer, verify: { steps: ["test"] } }));
   return port;
@@ -63,7 +64,7 @@ describe("worktree.mjs dev start --port", { timeout: 120_000 }, () => {
   const PM = `const [pm, , , ...rest] = process.argv.slice(2);
 const args = pm === "npm" ? rest.slice(rest.indexOf("--") + 1 || rest.length) : rest;
 if (args[0] !== "-p") throw new Error("the script got " + JSON.stringify(args));
-require("http").createServer((q, r) => r.end("ok")).listen(Number(args[1]));`;
+require("http").createServer((q, r) => r.end("ok")).listen(Number(args[1]));${EXIT_WITH_TEST}`;
 
   it.each(["npm", "pnpm", "yarn"])("the port reaches the script under %s", async (pm) => {
     const env = fakeBin(path.join(base, "bin"), ["npm", "pnpm", "yarn"], PM);
@@ -111,7 +112,7 @@ describe("worktree.mjs remove", { timeout: 120_000 }, () => {
 
   it("does not kill a recorded pid that now belongs to another process", async () => {
     const port = await withDevServer();
-    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const other = spawn(process.execPath, ["-e", `setInterval(() => {}, 1000);${EXIT_WITH_TEST}`], { stdio: "ignore" });
     spawned.push(other);
     fs.writeFileSync(path.join(tree, ".dev-server.json"), JSON.stringify({ pid: other.pid, port, startedAt: Date.now() - 60_000 }));
 
@@ -141,7 +142,7 @@ describe("worktree.mjs remove", { timeout: 120_000 }, () => {
     await withDevServer();
     const port = await freeTcpPort();
     // The launcher is gone and its server lives on, so the port is all that leads to it.
-    const orphan = spawn(process.execPath, ["-e", `require("http").createServer((q, r) => r.end("ok")).listen(${port}, () => process.send("up"))`, tree], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    const orphan = spawn(process.execPath, ["-e", `require("http").createServer((q, r) => r.end("ok")).listen(${port}, () => process.send("up"));${EXIT_WITH_TEST}`, tree], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
     spawned.push(orphan);
     await new Promise((resolve) => orphan.once("message", resolve));
     fs.writeFileSync(path.join(tree, ".dev-server.json"), JSON.stringify({ pid: 2 ** 30, port, startedAt: Date.now() }));
