@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { gitRaw, withoutHooks } from "./git.mjs";
+import { gitWithoutHooks } from "./git.mjs";
 import { failure, isInside } from "./lib.mjs";
 
 /** Every link under `dir`, found without following any, which readdir's own `recursive` does with a junction. All of the
@@ -27,7 +27,7 @@ function leadsOut(link, root) {
 }
 
 /** The tracked files that are not on disk, by git's own spelling. */
-const missing = (root) => gitRaw(root, [...withoutHooks(root), "ls-files", "--deleted", "-z"]).split("\0").filter(Boolean);
+const missing = (root) => gitWithoutHooks(root, ["ls-files", "--deleted", "-z"]).split("\0").filter(Boolean);
 
 /**
  * Take the links that lead out of the clean worktree `dir` away, never what they lead to. What is on disk decides, not
@@ -60,9 +60,9 @@ export function unlinkOutward(dir, onGone) {
     const went = missing(root).filter((file) => !before.has(file));
     try {
       // `--index` notes the new files' sizes, which line endings can change, or git would see a change.
-      if (went.length) gitRaw(root, [...withoutHooks(root), "checkout-index", "--index", "-z", "--stdin"], went.join("\0"));
+      if (went.length) gitWithoutHooks(root, ["checkout-index", "--index", "-z", "--stdin"], { input: went.join("\0") });
     } catch (e) {
-      throw new Error(`the files git tracks there could not be put back (${failure(e)}), so the worktree is kept`);
+      throw new Error(`the files git tracks there could not be put back (${failure(e)}), so the worktree is kept${stuck ? `; ${stuck.message}` : ""}`);
     }
   } finally {
     for (const link of taken) if (!fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) onGone(nameOf(link));

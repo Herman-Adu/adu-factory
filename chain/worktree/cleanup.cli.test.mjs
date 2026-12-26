@@ -354,15 +354,37 @@ describe("worktree.mjs remove, with a link that leaves the worktree", { timeout:
   });
 
   // Only Linux tells a hook which git command set it off. A git that takes no hook from the config runs none whatever the engine does.
-  it("sets off no hook the config names when it puts a file back", { skip: process.platform !== "linux" }, () => {
-    fs.symlinkSync(shared, path.join(tree, "outside"));
-    inTree("add", "-A");
+  for (const [where, name, scope] of [["the config", "Mine.x", "--local"], ["the config, under a name with an equals sign,", "a=b", "--local"], ["the worktree's own config", "mine", "--worktree"]]) {
+    it(`sets off no hook that ${where} names once a link is taken`, { skip: process.platform !== "linux" }, () => {
+      fs.symlinkSync(shared, path.join(tree, "outside"));
+      inTree("add", "-A");
+      inTree("commit", "-q", "-m", "link");
+      inTree("config", "extensions.worktreeConfig", "true");
+      const log = path.join(base, "hook.log");
+      inTree("config", scope, `hook.${name}.event`, "post-index-change");
+      inTree("config", scope, `hook.${name}.command`, `tr '\\0' ' ' < /proc/$PPID/cmdline >> '${log}'; :`); // git adds the hook's arguments at the end
+      expect(run("remove", "feat/1-x").status).toBe(0);
+      const ran = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+      expect(ran).not.toContain("checkout-index");
+      expect(ran).not.toContain("--ignore-submodules"); // the status inside `git worktree remove`
+    });
+  }
+
+  it("names a stuck link also when the tracked files cannot be put back", { skip: process.platform === "win32" || process.getuid() === 0 }, () => {
+    fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "locked/\n");
+    const locked = path.join(tree, "locked");
+    fs.mkdirSync(locked);
+    link(shared, path.join(locked, "media"));
+    link(shared, path.join(tree, "a-tracked-one"));
+    inTree("add", "a-tracked-one");
     inTree("commit", "-q", "-m", "link");
-    const log = path.join(base, "hook.log");
-    inTree("config", "hook.Mine.x.event", "post-index-change");
-    inTree("config", "hook.Mine.x.command", `tr '\\0' ' ' < /proc/$PPID/cmdline >> '${log}'; :`); // git adds the hook's arguments at the end
-    expect(run("remove", "feat/1-x").status).toBe(0);
-    expect(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").not.toContain("checkout-index");
+    fs.writeFileSync(path.join(repo, ".git", "worktrees", "feat-1-x", "index.lock"), "");
+    fs.chmodSync(locked, 0o555);
+    const res = run("remove", "feat/1-x");
+    fs.chmodSync(locked, 0o755);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("could not be put back");
+    expect(res.stderr).toContain("locked/media links to a place outside the worktree and could not be unlinked");
   });
 
   // A folder nobody may write to keeps its entries. Windows has no such mode, and root may write anywhere.
