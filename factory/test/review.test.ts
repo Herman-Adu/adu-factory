@@ -2,10 +2,10 @@
 // run and recorded, and where the job goes next. The live run is a separate, on-demand suite (factory/live).
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { cliAgents, loadAgents, modelFor, tierFor } from "../src/agents.ts";
 import { feedbackFiles } from "../src/build-launch.ts";
 import { acceptReview, decideReview, earlierFindings, nextAfterReview, renderEarlier, renderReview, reviewFile, reviewJsonSchema, type EarlierFinding } from "../src/review.ts";
@@ -281,7 +281,7 @@ describe("launch flags", () => {
 
 describe("feedbackFiles", () => {
   it("lists the previous round's reviews, and not its diff", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "review-fb-"));
+    const dir = tempDir("review-fb-");
     fs.mkdirSync(path.join(dir, "round-1"));
     fs.mkdirSync(path.join(dir, "round-2"));
     for (const f of ["round-1/review-spec.md", "round-1/review-ui.md", "round-1/diff.patch", "round-2/review-spec.md", "round-1-gate.md"]) fs.writeFileSync(path.join(dir, f), "x");
@@ -293,7 +293,7 @@ describe("feedbackFiles", () => {
 // --- runReviews with stub reviewers --------------------------------------------------------------
 
 function setup(over: Partial<Job> = {}, risk: Risk = "low", surface = "docs", keepAgents = true): { root: string; jobDir: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "review-run-test-"));
+  const root = tempDir("review-run-test-");
   if (keepAgents) fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
   createJob(root, { ...newJob(7, surface, now, "t"), stage: "review", risk, ...over });
   const jobDir = path.join(root, "factory/jobs/issue-7");

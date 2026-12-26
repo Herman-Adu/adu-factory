@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { tempDir } from "../test-fixtures.mjs";
+import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 import { fetchWithoutPruning, parsePruneDryRun, sweepStale } from "./sweep.mjs";
 
@@ -65,7 +65,7 @@ const remoteRefs = () =>
     .split("\n").filter(Boolean);
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "sweep-"));
+  dir = tempDir("sweep-");
   emptyConfig = path.join(dir, "empty.gitconfig");
   fs.writeFileSync(emptyConfig, "");
   const bare = path.join(dir, "origin.git");
@@ -80,8 +80,6 @@ beforeEach(() => {
   run(path.join(dir, "work"), "branch", "-M", "main");
   run(path.join(dir, "work"), "push", "-q", "-u", "origin", "main");
 }, 60_000);
-
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
 
 describe("sweepStale", { timeout: 60_000 }, () => {
   it("reproduces the bug: a plain prune strands a squash-merged branch that -d could have deleted", () => {

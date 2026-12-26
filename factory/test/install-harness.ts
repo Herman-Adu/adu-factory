@@ -2,8 +2,9 @@
 // git's https are pointed at a closed port, and a `claude` new enough for install stands in for this machine's.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+
+import { tempDir } from "../../chain/test-fixtures.mjs";
 
 const here = path.resolve(import.meta.dirname, "../..");
 /** The variable as this process spells it: `Path` on Windows, and a second spelling would be ignored. */
@@ -35,7 +36,7 @@ export interface Installer {
 }
 
 export function installer(): Installer {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "install-test-"));
+  const tmp = tempDir("install-test-");
   const template = path.join(tmp, "template");
   // The working tree, uncommitted edits included: install refuses a dirty template, so it is committed in the copy.
   for (const f of git(here, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")) {

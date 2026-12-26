@@ -2,11 +2,11 @@
 // outside the worktree, as a container engine does, so a stack left behind is there to be seen.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
+import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { parseStatus, stopEnvironment, wasStarted } from "./environment.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -17,7 +17,7 @@ describe("worktree.mjs env", { timeout: 120_000 }, () => {
   let one;
   let two;
   beforeEach(() => {
-    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "env-cli-")));
+    base = fs.realpathSync(tempDir("env-cli-"));
     repo = path.join(base, "repo");
     one = path.join(base, "worktrees", "feat-1-x");
     two = path.join(base, "worktrees", "feat-2-y");
@@ -31,7 +31,6 @@ describe("worktree.mjs env", { timeout: 120_000 }, () => {
     git("worktree", "add", "-q", "-b", "feat/2-y", two);
     configure();
   });
-  afterEach(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const run = (...args) => spawnSync(process.execPath, [ENGINE, ...args], { cwd: repo, encoding: "utf8" });
   const stack = (tree) => path.join(base, `${path.basename(tree)}.stack`);
@@ -110,7 +109,7 @@ act[process.argv[2]]();`);
   // Windows has no signal to send. What a Ctrl-C does there is described at SIGNALS in proc.mjs.
   it("an interrupted stop ends the removal: the worktree is kept", { skip: process.platform === "win32" }, async () => {
     const began = path.join(base, "began");
-    fs.writeFileSync(path.join(base, "stack.mjs"), `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(began)}, ""); setInterval(() => {}, 1000);`);
+    fs.writeFileSync(path.join(base, "stack.mjs"), `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(began)}, ""); setInterval(() => {}, 1000);${EXIT_WITH_TEST}`);
     const engine = spawn(process.execPath, [ENGINE, "remove", "feat/1-x"], { cwd: repo, stdio: "ignore" });
     const ended = new Promise((resolve) => engine.once("exit", (code, signal) => resolve(signal)));
     while (!fs.existsSync(began)) await new Promise((r) => setTimeout(r, 50));
@@ -150,7 +149,9 @@ act[process.argv[2]]();`);
 
   it("a stop that runs over its limit is a failed one: it stays on record as ours", async () => {
     run("env", "start", one);
-    const problem = await stopEnvironment({ stop: ["node", "-e", "setInterval(Date,1000)"] }, one, 500);
+    const forever = path.join(base, "forever.mjs");
+    fs.writeFileSync(forever, `setInterval(() => {}, 1000);${EXIT_WITH_TEST}`);
+    const problem = await stopEnvironment({ stop: ["node", forever] }, one, 500);
     expect(problem).toContain("did not end within");
     expect(wasStarted(one)).toBe(true);
   });

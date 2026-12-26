@@ -1,10 +1,10 @@
 // The queue and create rules, with no model, no network and no clock.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import type { Role } from "../src/agents.ts";
 import { toQueueIssues } from "../src/github.ts";
 import type { IssueFacts } from "../src/intake.ts";
@@ -118,7 +118,7 @@ describe("planQueue", () => {
   });
 
   it("a killed run resumes: a job left mid-step is handed out, and its dead owner's lock can be taken", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "resume-"));
+    const dir = tempDir("resume-");
     for (const stage of ["intake", "build", "gate"] as const) {
       const lock = path.join(dir, `${stage}.lock`);
       fs.writeFileSync(lock, JSON.stringify({ startedAt: "x", pid: 99999999 }));
@@ -127,7 +127,6 @@ describe("planQueue", () => {
       assert.equal(rows[0]!.stage, stage);
       assert.equal(acquireLock(lock, t0, () => false), null, "the dead owner's lock is taken over");
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("a queued job resumes at intake", () => {

@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { beforeEach, describe, it, mock } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
 
 let dir: string;
 const at = (...p: string[]) => path.join(dir, ...p);
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "txn-"));
+  dir = tempDir("txn-");
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe("allOrNothing", () => {
   it("returns the work's result and leaves no backup behind", () => {
@@ -90,7 +89,7 @@ describe("allOrNothing", () => {
   });
 
   it("never deletes or restores through a symlink", (t) => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "txn-out-"));
+    const outside = tempDir("txn-out-");
     t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
     fs.writeFileSync(path.join(outside, "keep.txt"), "outside");
     try {

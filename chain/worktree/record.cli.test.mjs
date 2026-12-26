@@ -2,12 +2,12 @@
 // `npm run` steps that really run, and `gh` answered by a preload so nothing reaches the network.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { fakeGh } from "../fake-gh.mjs";
-import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { tempDir } from "../test-fixtures.mjs";
+import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { recordGate } from "./record.mjs";
 
 const CHAIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -47,7 +47,7 @@ return ${JSON.stringify(JSON.stringify(pulls))};`,
 const openPr = (sha = head()) => answerGh([{ number: 9, state: "open", merged_at: null, head: { ref: "feat/7-x", sha } }]);
 
 beforeEach(() => {
-  base = fs.mkdtempSync(path.join(os.tmpdir(), "record-cli-"));
+  base = tempDir("record-cli-");
   repo = path.join(base, "repo");
   fs.mkdirSync(repo);
   answerGh([]);
@@ -61,7 +61,6 @@ beforeEach(() => {
   wt = path.join(base, "worktrees", "feat-7-x");
   git(repo, "worktree", "add", "-q", "-b", "feat/7-x", wt);
 });
-afterEach(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 describe("the implement rung follows the record for the head", () => {
   it("names verify as the worktree's own package manager runs it", () => {

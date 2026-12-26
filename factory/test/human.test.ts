@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import type { Role } from "../src/agents.ts";
 import { answerJob, feedback, newIssue, rejectJob, REJECTION_FILE } from "../src/human.ts";
 import { hasReply, slotRefusal, summaryTable } from "../src/queue.ts";
@@ -22,7 +22,7 @@ const roles: ReadonlySet<Role> = new Set<Role>();
 const jobDir = (root: string, n: number) => storeJobDir(root, jobId(n));
 
 function sandbox(concurrency = config.concurrency) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-human-"));
+  const root = tempDir("factory-human-");
   fs.mkdirSync(path.join(root, "factory"));
   fs.writeFileSync(path.join(root, "factory/config.json"), JSON.stringify({ ...config, concurrency }));
   return root;

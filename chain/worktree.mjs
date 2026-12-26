@@ -256,6 +256,14 @@ function recordListeners(dir) {
   }));
 }
 
+// What starts the command on Windows, and stays until it ends. A detached process has no console there, so
+// `windowsHide` has none to hide, and the first program beneath it that wants a console opens one, in a window. So this one
+// is detached, and gives the command a hidden console that all beneath it share.
+// Source and not a file: this engine mostly runs from the main checkout, and a path in it would claim every worktree's server for that.
+const HIDDEN_SHELL = `const child = require("child_process").spawn(process.argv.slice(1).join(" "), { shell: true, windowsHide: true, stdio: "inherit" });
+child.once("error", (e) => { console.error(e.message); process.exit(1); });
+child.once("exit", (code) => process.exit(code ?? 1));`;
+
 /** Launch the command on ports nobody holds, and record it. Returns the services with the ports they got. */
 async function startServers(root, dir, { command, services: configured }, port) {
   const [first] = configured;
@@ -278,10 +286,9 @@ async function startServers(root, dir, { command, services: configured }, port) 
   }
   const log = fs.openSync(path.join(dir, LOG_FILE), "w");
   const [cmd, ...args] = append ? withArgs(command, ["-p", String(port)]) : fillPorts(command, services);
-  const child = spawn(cmd, args, {
-    cwd: dir, detached: true, stdio: ["ignore", log, log],
-    shell: process.platform === "win32", windowsHide: true,
-  });
+  const options = { cwd: dir, detached: true, stdio: ["ignore", log, log] };
+  // The shell finds npm.cmd and the like.
+  const child = process.platform === "win32" ? spawn(process.execPath, ["-e", HIDDEN_SHELL, cmd, ...args], options) : spawn(cmd, args, options);
   child.unref();
   const startedAt = Date.now();
   writeServers(dir, services.map((s) => ({ name: s.name, port: s.port, pid: child.pid, startedAt })));

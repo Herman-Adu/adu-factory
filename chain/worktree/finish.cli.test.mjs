@@ -2,12 +2,12 @@
 // with the rung block. A real repo and worktree; `gh` answered by a preload, so no network.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { fakeGh } from "../fake-gh.mjs";
-import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { tempDir } from "../test-fixtures.mjs";
+import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
 
@@ -31,7 +31,7 @@ return JSON.stringify(pulls.find((p) => args.some((a) => a.endsWith("/pulls/" + 
 }
 
 beforeEach(() => {
-  base = fs.mkdtempSync(path.join(os.tmpdir(), "finish-cli-"));
+  base = tempDir("finish-cli-");
   repo = path.join(base, "repo");
   tree = path.join(base, "worktrees", "feat-7-x");
   fs.mkdirSync(repo);
@@ -43,7 +43,6 @@ beforeEach(() => {
   git("worktree", "add", "-q", "-b", "feat/7-x", tree);
   answerGh([]);
 });
-afterEach(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 const run = (cwd, ...args) =>
   spawnSync(process.execPath, [...gh, ENGINE, "finish", ...args], { cwd, encoding: "utf8" });

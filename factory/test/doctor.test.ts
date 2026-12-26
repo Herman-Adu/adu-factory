@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import {
   checkAddenda, checkAdminBypass, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
@@ -297,7 +297,7 @@ describe("addenda", () => {
   });
   it("fails without a lock", () => assert.equal(checkAddenda(probe({})).level, "fail"));
   it("the real probe sees a drifted addendum on disk", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-addenda-"));
+    const dir = tempDir("doctor-addenda-");
     fs.mkdirSync(path.join(dir, "factory/addenda"), { recursive: true });
     fs.writeFileSync(path.join(dir, file), "edited");
     fs.writeFileSync(path.join(dir, "factory.lock.json"), lock({ agents: { "approver.agent.md": sha("a") }, addenda: { "approver.addendum.md": sha("x") } }));
@@ -387,7 +387,7 @@ describe("runDoctor", () => {
 
 describe("setup is repeatable", () => {
   it("ensureGitignore appends once", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
+    const dir = tempDir("doctor-");
     fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/");
     assert.deepEqual(ensureGitignore(dir), ["factory/jobs/"]);
     const once = fs.readFileSync(path.join(dir, ".gitignore"), "utf8");
@@ -405,7 +405,7 @@ describe("setup is repeatable", () => {
 });
 
 describe("setupTarget (what install runs after the copy)", () => {
-  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "doctor-setup-"));
+  const tmp = () => tempDir("doctor-setup-");
   const fakeGithub = (have: string[]) => {
     const created: string[] = [];
     return { created, github: { labels: () => [...have, ...created], create: (n: string) => { created.push(n); } } };
@@ -418,14 +418,12 @@ describe("setupTarget (what install runs after the copy)", () => {
     const second = setupTarget(dir, ["a", "b", "c"], g.github);
     assert.deepEqual(second, { gitignoreAdded: [], labelsCreated: [] });
     assert.deepEqual(g.created, ["b", "c"]);
-    fs.rmSync(dir, { recursive: true });
   });
   it("a GitHub failure or no origin is reported, never thrown, and .gitignore is still set up", () => {
     const dir = tmp();
     const down = { labels: () => { throw new Error("gh: HTTP 401\nmore"); }, create: () => {} };
     assert.deepEqual(setupTarget(dir, ["a"], down), { gitignoreAdded: ["factory/jobs/"], labelsCreated: null, labelsError: "gh: HTTP 401" });
     assert.deepEqual(setupTarget(dir, ["a"], null), { gitignoreAdded: [], labelsCreated: null, labelsError: "no GitHub origin" });
-    fs.rmSync(dir, { recursive: true });
   });
 });
 
@@ -443,7 +441,7 @@ describe("the doctor writes nothing", () => {
     fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort()
       .map((f) => `${f}:${fs.readFileSync(f, "utf8")}`);
   it("the real probe over a real directory leaves every file as it was", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-ro-"));
+    const dir = tempDir("doctor-ro-");
     execFileSync("git", ["init", "-q"], { cwd: dir });
     fs.mkdirSync(path.join(dir, "factory"));
     fs.copyFileSync(path.join(import.meta.dirname, "../config.json"), path.join(dir, "factory/config.json"));
@@ -452,6 +450,5 @@ describe("the doctor writes nothing", () => {
     const findings = diagnose(dir);
     assert.ok(findings.length >= 8, "every check ran");
     assert.deepEqual(snapshot(dir), before);
-    fs.rmSync(dir, { recursive: true });
   });
 });

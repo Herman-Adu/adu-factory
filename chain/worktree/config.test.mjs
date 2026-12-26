@@ -1,7 +1,7 @@
+import { tempDir } from "../test-fixtures.mjs";
 import { describe, expect, it } from "../test-kit.mjs";
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { checksLimitMs, parseConfig, readConfig } from "./config.mjs";
@@ -178,11 +178,10 @@ describe("parseConfig environment", () => {
 
 describe("readConfig", () => {
   it("names the file when it is missing or not JSON", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "config-"));
+    const dir = tempDir("config-");
     const file = path.join(dir, "worktree.config.json");
     expect(() => readConfig(file)).toThrow(/^Error: worktree\.config\.json: ENOENT/);
     fs.writeFileSync(file, "{not json");
     expect(() => readConfig(file)).toThrow(/^Error: worktree\.config\.json: .*JSON/);
-    fs.rmSync(dir, { recursive: true });
   });
 });

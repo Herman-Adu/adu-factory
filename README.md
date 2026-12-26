@@ -20,6 +20,8 @@ chain/
   skills/                   the four station skills (start-work, make-pr, resolve-review-suggestions, finish-work), repo-neutral
   test-kit.mjs              maps the engine's vitest-style tests onto node:test
   fake-gh.mjs               answers `gh` in-process for the engine's CLI tests
+  test-fixtures.mjs         for tests: a temp folder that is removed after them, free ports, and a line that ends a process with its test
+  test-temp-check.mjs       fails a test run that leaves anything in the temp directory
   fake-bin.mjs              stand-ins for commands such as pnpm and yarn, for the same tests
   (the list of what ships lives in factory/src/chain-manifest.mjs: install copies factory/src, never chain/)
   sync.mjs                  generates this repo's own scripts/, .claude/ and docs/agents/ from chain/; --check fails on drift

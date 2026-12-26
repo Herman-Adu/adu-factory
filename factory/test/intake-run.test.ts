@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { postRecordedIntake, runIntake, type IntakeRunDeps } from "../src/intake-run.ts";
 import { hasReply } from "../src/queue.ts";
 import type { IssueFacts } from "../src/intake.ts";
@@ -19,7 +19,7 @@ const surface = config.surfaces[0] as string;
 const issue: IssueFacts = { number: 7, state: "open", isPullRequest: false, labels: [`surface:${surface}`], body: "do a thing", parentIssueUrl: null, comments: [] };
 
 function setup(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "intake-run-test-"));
+  const root = tempDir("intake-run-test-");
   fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
   createJob(root, transition(newJob(7, surface, now, "t"), "intake", config, "t", now));
   return root;

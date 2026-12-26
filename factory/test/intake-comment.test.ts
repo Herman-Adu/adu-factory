@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { defang, intakeComment, postIntakeComment } from "../src/intake-comment.ts";
 import { recordIntake, type Decision, type IntakeResult } from "../src/intake-result.ts";
 import { ConfigSchema } from "../src/schemas.ts";
@@ -83,7 +83,7 @@ describe("no links, no mentions, no live markdown", () => {
 
 describe("post after record, once", () => {
   function setup() {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "factory-"));
+    const root = tempDir("factory-");
     createJob(root, transition(newJob(31, "docs", now, "t"), "intake", config, "t", now));
     return root;
   }

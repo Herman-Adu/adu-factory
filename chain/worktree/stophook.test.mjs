@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { tempDir } from "../test-fixtures.mjs";
 import { describe, expect, it } from "../test-kit.mjs";
 
 import { decide } from "./stophook.mjs";
@@ -187,7 +187,7 @@ describe("decide", () => {
 
 describe("rungs-stop-hook", () => {
   const run = (input) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stophook-"));
+    const dir = tempDir("stophook-");
     const transcript = path.join(dir, "transcript.jsonl");
     fs.writeFileSync(transcript, t(cmd("make-pr"), asst("pushing")));
     const hook = fileURLToPath(new URL("../rungs-stop-hook.mjs", import.meta.url));

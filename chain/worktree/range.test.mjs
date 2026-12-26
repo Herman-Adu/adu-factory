@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir } from "../test-fixtures.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 import { COPILOT, copilotReviewVerdict, FIX_SUBJECT } from "./gate.mjs";
@@ -26,7 +26,7 @@ function commit(file, text, msg) {
 }
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "range-"));
+  dir = tempDir("range-");
   emptyConfig = path.join(dir, "..", `empty-${path.basename(dir)}.gitconfig`);
   fs.writeFileSync(emptyConfig, "");
   git("init", "-q", "-b", "main");

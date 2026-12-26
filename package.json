@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"factory/test/*.test.ts\" \"chain/worktree/*.test.mjs\" \"chain/skills/*.test.mjs\"",
+    "test": "node --test --test-global-setup=chain/test-temp-check.mjs \"factory/test/*.test.ts\" \"chain/*.test.mjs\" \"chain/worktree/*.test.mjs\" \"chain/skills/*.test.mjs\"",
     "verify": "node chain/verify.mjs",
     "phase1:accept": "node factory/accept/phase1.ts",
     "chain:sync": "node chain/sync.mjs",

@@ -2,10 +2,10 @@
 // proof that it has no write path of its own: no write tool, and no command but the spine's own.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { installChain } from "./install-chain.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
@@ -95,7 +95,7 @@ describe("the factory skill", () => {
   });
 
   it("is installed with the template", () => {
-    const target = fs.mkdtempSync(path.join(os.tmpdir(), "factory-skill-"));
+    const target = tempDir("factory-skill-");
     try {
       const r = installChain(template, target, undefined, null);
       assert.ok(fs.existsSync(path.join(target, ".claude/skills/factory/SKILL.md")));

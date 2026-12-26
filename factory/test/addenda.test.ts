@@ -1,10 +1,10 @@
 // Project addenda: text a project adds to a pinned agent's prompt, kept in its own files and hashed on its own in the lock.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { ADDENDA_DIR, hashAddenda, loadProjectAgents, pinAddenda } from "../src/addenda.ts";
 import { hashDrift, loadAgents } from "../src/agents.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
@@ -14,7 +14,7 @@ const pinned = (name: string) => loadAgents(agentsDir).find((a) => a.name === na
 const RULE = "- Any change to the booking calendar.";
 
 function project(addenda: Record<string, string> = {}): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "addenda-"));
+  const root = tempDir("addenda-");
   fs.cpSync(agentsDir, path.join(root, "factory/agents"), { recursive: true });
   for (const [f, text] of Object.entries(addenda)) put(root, f, text);
   return root;

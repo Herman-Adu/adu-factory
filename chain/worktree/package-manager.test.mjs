@@ -1,7 +1,7 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
+import { tempDir } from "../test-fixtures.mjs";
 import { describe, expect, it } from "../test-kit.mjs";
 import { ownWords, packageManagerOf, readPackageManager, runScript, strayLockfiles, withArgs } from "./package-manager.mjs";
 
@@ -48,11 +48,10 @@ describe("which package manager a repo uses", () => {
   it("names package.json when it is not JSON", () => expect(() => of({ "package.json": "{" })).toThrow(/package\.json: /));
 
   it("reads a directory, and one with no files is npm", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pm-"));
+    const dir = tempDir("pm-");
     expect(readPackageManager(dir).name).toBe("npm");
     fs.writeFileSync(path.join(dir, "pnpm-lock.yaml"), "");
     expect(readPackageManager(dir).name).toBe("pnpm");
-    fs.rmSync(dir, { recursive: true });
   });
 });
 
