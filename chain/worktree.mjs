@@ -36,6 +36,7 @@ import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } fr
 import { checksReader, unreported } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { checksLimitMs, readConfig } from "./worktree/config.mjs";
+import { unlinkOutward } from "./worktree/links.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
@@ -419,6 +420,8 @@ async function removeTree(root, branch) {
   const dirty = git(["-C", tree.path, "status", "--porcelain"], root);
   if (dirty) die(`${tree.path} has uncommitted or untracked files; commit or remove them first:
 ${dirty}`);
+  // Before anything deletes: on Windows git would follow them into the main checkout.
+  for (const link of unlinkOutward(tree.path)) console.error(`worktree: unlinked ${link}, which leads out of the worktree; what it leads to is kept`);
   try {
     git(["worktree", "remove", tree.path], root, UNCAPPED);
   } catch (e) {

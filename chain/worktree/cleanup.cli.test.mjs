@@ -160,3 +160,92 @@ describe("worktree.mjs remove", { timeout: 120_000 }, () => {
     expect(res.stderr).toContain("is still on disk");
   });
 });
+
+describe("worktree.mjs remove, with a link that leaves the worktree", { timeout: 120_000 }, () => {
+  const UPLOADS = "app/public/uploads";
+  const inTree = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: tree, stdio: "ignore" });
+  const link = (target, at) => fs.symlinkSync(target, at, "junction"); // a symlink everywhere but on Windows
+  let shared;
+  // A folder git ignores but for its placeholder, shared with the main checkout: nothing in git can bring its files back.
+  beforeEach(() => {
+    shared = path.join(repo, UPLOADS);
+    fs.mkdirSync(path.join(tree, UPLOADS), { recursive: true });
+    fs.writeFileSync(path.join(tree, UPLOADS, ".gitkeep"), "");
+    fs.writeFileSync(path.join(tree, ".gitignore"), `${UPLOADS}/*\n!${UPLOADS}/.gitkeep\n`);
+    inTree("add", "-A");
+    inTree("commit", "-q", "-m", "uploads");
+    fs.mkdirSync(shared, { recursive: true });
+    fs.writeFileSync(path.join(shared, ".gitkeep"), "");
+    fs.writeFileSync(path.join(shared, "photo.txt"), "the only copy");
+  });
+  const shareUploads = () => {
+    fs.rmSync(path.join(tree, UPLOADS), { recursive: true });
+    link(shared, path.join(tree, UPLOADS));
+  };
+
+  // On Linux git sees the symlink itself, so a folder with a tracked file in it cannot be one in a clean worktree.
+  it("keeps the files on the other side of a junction", { skip: process.platform !== "win32" }, () => {
+    shareUploads();
+    const res = run("remove", "feat/1-x");
+    expect(fs.readdirSync(shared).toSorted().join()).toBe(".gitkeep,photo.txt");
+    expect(res.stderr).toContain(`unlinked ${UPLOADS}`);
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(tree)).toBe(false);
+  });
+
+  it("keeps the files behind a link in an ignored folder, however deep", () => {
+    fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "node_modules/\n");
+    const deep = path.join(tree, "node_modules", ".store", "pkg");
+    fs.mkdirSync(deep, { recursive: true });
+    link(shared, path.join(deep, "media"));
+    const res = run("remove", "feat/1-x");
+    expect(fs.readFileSync(path.join(shared, "photo.txt"), "utf8")).toBe("the only copy");
+    expect(res.stderr).toContain("unlinked node_modules/.store/pkg/media");
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(tree)).toBe(false);
+  });
+
+  it("leaves a link that stays inside the worktree alone, and one to nothing", () => {
+    fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "links/\n");
+    fs.mkdirSync(path.join(tree, "links"));
+    link(path.join(tree, "app"), path.join(tree, "links", "inside"));
+    link(path.join(base, "nowhere"), path.join(tree, "links", "dangling"));
+    const res = run("remove", "feat/1-x");
+    expect(res.stderr).not.toContain("unlinked");
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(tree)).toBe(false);
+  });
+
+  it("removes a worktree with links that git tracks, inside it and out of it", (t) => {
+    try {
+      fs.symlinkSync("app", path.join(tree, "inside"), "dir");
+    } catch (e) {
+      if (e.code !== "EPERM") throw e;
+      return t.skip("Windows needs developer mode to make a symlink");
+    }
+    fs.symlinkSync(shared, path.join(tree, "outside"), "dir");
+    inTree("config", "core.symlinks", "true");
+    inTree("add", "-A");
+    inTree("commit", "-q", "-m", "links");
+    const res = run("remove", "feat/1-x");
+    expect(res.stderr).not.toContain("uncommitted");
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(path.join(shared, "photo.txt"))).toBe(true);
+    expect(fs.existsSync(tree)).toBe(false);
+  });
+
+  // A folder nobody may write to keeps its entries. Windows has no such mode, and root may write anywhere.
+  it("keeps the worktree when a link cannot be taken away", { skip: process.platform === "win32" || process.getuid() === 0 }, () => {
+    fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "locked/\n");
+    const locked = path.join(tree, "locked");
+    fs.mkdirSync(locked);
+    link(shared, path.join(locked, "media"));
+    fs.chmodSync(locked, 0o555);
+    const res = run("remove", "feat/1-x");
+    fs.chmodSync(locked, 0o755);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("locked/media links to a place outside the worktree and could not be unlinked");
+    expect(fs.existsSync(path.join(tree, UPLOADS, ".gitkeep"))).toBe(true);
+    expect(fs.existsSync(path.join(shared, "photo.txt"))).toBe(true);
+  });
+});
