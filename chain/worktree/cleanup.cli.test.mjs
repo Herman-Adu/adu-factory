@@ -193,20 +193,58 @@ describe("worktree.mjs remove, with a link that leaves the worktree", { timeout:
     expect(fs.existsSync(tree)).toBe(false);
   });
 
-  it("runs no hook of the repo that could make the link again", { skip: process.platform !== "win32" }, () => {
+  // Git runs the first for a checkout, the second whenever it writes the index, as the status inside `worktree remove` can.
+  for (const hook of ["post-checkout", "post-index-change"]) {
+    it(`keeps the files when a ${hook} hook makes the link again`, { skip: process.platform !== "win32" }, () => {
+      shareUploads();
+      const again = path.join(base, "again.cjs");
+      const at = JSON.stringify(path.join(tree, UPLOADS));
+      fs.writeFileSync(again, `const fs = require("fs"); fs.rmSync(${at}, { recursive: true, force: true }); fs.symlinkSync(${JSON.stringify(shared)}, ${at}, "junction");`);
+      fs.writeFileSync(path.join(repo, ".git", "hooks", hook), `#!/bin/sh\nexec node '${again.replaceAll("\\", "/")}'\n`, { mode: 0o755 });
+      const res = run("remove", "feat/1-x");
+      expect(fs.readdirSync(shared).toSorted().join()).toBe(".gitkeep,photo.txt");
+      expect(res.status).toBe(0);
+    });
+  }
+
+  it("removes a worktree whose tracked files git writes back with other line endings", { skip: process.platform !== "win32" }, () => {
+    inTree("config", "core.autocrlf", "true");
+    fs.writeFileSync(path.join(tree, UPLOADS, ".gitkeep"), "kept\n");
+    inTree("commit", "-q", "-a", "-m", "text");
+    fs.writeFileSync(path.join(shared, ".gitkeep"), "kept\n");
     shareUploads();
-    const again = path.join(base, "again.cjs");
-    const at = JSON.stringify(path.join(tree, UPLOADS));
-    fs.writeFileSync(again, `const fs = require("fs"); fs.rmSync(${at}, { recursive: true, force: true }); fs.symlinkSync(${JSON.stringify(shared)}, ${at}, "junction");`);
-    fs.writeFileSync(path.join(repo, ".git", "hooks", "post-checkout"), `#!/bin/sh\nexec node '${again.replaceAll("\\", "/")}'\n`, { mode: 0o755 });
     const res = run("remove", "feat/1-x");
-    expect(fs.readdirSync(shared).toSorted().join()).toBe(".gitkeep,photo.txt");
+    expect(res.stderr).not.toContain("fatal");
     expect(res.status).toBe(0);
+    expect(fs.existsSync(path.join(shared, "photo.txt"))).toBe(true);
+  });
+
+  it("removes a worktree whose link is spelled in another case than git has it", { skip: process.platform !== "win32" }, () => {
+    fs.rmSync(path.join(tree, UPLOADS), { recursive: true });
+    link(shared, path.join(tree, "app/public/Uploads"));
+    const res = run("remove", "feat/1-x");
+    expect(res.stderr).toContain("unlinked app/public/Uploads,");
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(path.join(shared, "photo.txt"))).toBe(true);
+  });
+
+  it("names the link it took when the tracked files cannot be put back", { skip: process.platform !== "win32" }, () => {
+    fs.writeFileSync(path.join(tree, ".gitattributes"), ".gitkeep filter=broken\n");
+    inTree("add", "-A");
+    inTree("commit", "-q", "-m", "filter");
+    shareUploads();
+    inTree("config", "filter.broken.smudge", "exit 1");
+    inTree("config", "filter.broken.required", "true");
+    inTree("config", "filter.broken.clean", "cat");
+    const res = run("remove", "feat/1-x");
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain(`${UPLOADS} was unlinked, but the files git tracks there could not be put back`);
+    expect(fs.existsSync(path.join(shared, "photo.txt"))).toBe(true);
   });
 
   it("keeps the files behind a link in an ignored folder, however deep", () => {
     fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "node_modules/\n");
-    // What git reads as a pattern is a plain name here, and on Linux a backslash is one too.
+    // On Linux a backslash is a letter like any other.
     const odd = process.platform === "win32" ? "pkg [é]" : "pkg\\ [é]";
     const deep = path.join(tree, "node_modules", ".store", odd);
     fs.mkdirSync(deep, { recursive: true });

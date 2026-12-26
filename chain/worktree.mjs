@@ -37,6 +37,7 @@ import { checksReader, unreported } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { unlinkOutward } from "./worktree/links.mjs";
+import { NO_HOOKS } from "./worktree/git.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
@@ -423,7 +424,7 @@ ${dirty}`);
   // Before anything deletes: on Windows git would follow them out of the worktree.
   unlinkOutward(tree.path, (link) => console.error(`worktree: unlinked ${link}, which leads out of the worktree; what it leads to is kept`));
   try {
-    git(["worktree", "remove", tree.path], root, UNCAPPED);
+    git([...NO_HOOKS, "worktree", "remove", tree.path], root, UNCAPPED);
   } catch (e) {
     // On Windows git can unregister the tree and then fail to delete a directory a
     // just-killed dev server still holds. Once unregistered, finish the delete with retries.
