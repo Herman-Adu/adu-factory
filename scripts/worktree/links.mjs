@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { gitRaw, NO_HOOKS } from "./git.mjs";
+import { gitRaw, withoutHooks } from "./git.mjs";
 import { failure, isInside } from "./lib.mjs";
 
 /** Every link under `dir`, found without following any, which readdir's own `recursive` does with a junction. All of the
@@ -27,7 +27,7 @@ function leadsOut(link, root) {
 }
 
 /** The tracked files that are not on disk, by git's own spelling. */
-const missing = (root) => gitRaw(root, [...NO_HOOKS, "ls-files", "--deleted", "-z"]).split("\0").filter(Boolean);
+const missing = (root) => gitRaw(root, [...withoutHooks(root), "ls-files", "--deleted", "-z"]).split("\0").filter(Boolean);
 
 /**
  * Take the links that lead out of the clean worktree `dir` away, never what they lead to. What is on disk decides, not
@@ -44,24 +44,28 @@ export function unlinkOutward(dir, onGone) {
   const nameOf = (link) => path.relative(root, link).split(path.sep).join("/");
   const before = new Set(missing(root)); // git was told not to look at these, or the worktree would not be clean
   const taken = [];
-  try {
-    for (const link of links) {
-      try {
-        fs.unlinkSync(link);
-      } catch (e) {
-        throw new Error(`${nameOf(link)} links to a place outside the worktree and could not be unlinked (${failure(e)}); deleting the worktree could delete what is there`);
-      }
+  let stuck = null;
+  for (const link of links) {
+    try {
+      fs.unlinkSync(link);
       taken.push(link);
+    } catch (e) {
+      stuck = new Error(`${nameOf(link)} links to a place outside the worktree and could not be unlinked (${failure(e)}); deleting the worktree could delete what is there`);
+      break;
     }
-    // After the last link is gone: a file put back earlier could be written through one that is still there.
+  }
+  try {
+    // Also when a link is stuck, or the next run would find a worktree with changes. Nothing is written through that link:
+    // what is missing behind it was missing before.
     const went = missing(root).filter((file) => !before.has(file));
     try {
       // `--index` notes the new files' sizes, which line endings can change, or git would see a change.
-      if (went.length) gitRaw(root, [...NO_HOOKS, "checkout-index", "--index", "-z", "--stdin"], went.join("\0"));
+      if (went.length) gitRaw(root, [...withoutHooks(root), "checkout-index", "--index", "-z", "--stdin"], went.join("\0"));
     } catch (e) {
       throw new Error(`the files git tracks there could not be put back (${failure(e)}), so the worktree is kept`);
     }
   } finally {
     for (const link of taken) if (!fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) onGone(nameOf(link));
   }
+  if (stuck) throw stuck;
 }

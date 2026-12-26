@@ -100,6 +100,16 @@ describe("worktree.mjs remove", { timeout: 120_000 }, () => {
     expect(await answers(port)).toBe(false);
   });
 
+  it("leaves the server of a worktree it will not remove running", async () => {
+    const port = await withDevServer();
+    expect(run("dev", "start", tree).status).toBe(0);
+    execFileSync("git", ["worktree", "lock", tree], { cwd: repo });
+    const res = run("remove", "feat/1-x");
+    expect(res.stderr).toContain("is locked");
+    expect(res.status).toBe(1);
+    expect(await answers(port)).toBe(true);
+  });
+
   it("does not kill a recorded pid that now belongs to another process", async () => {
     const port = await withDevServer();
     const other = spawn(process.execPath, ["-e", `setInterval(() => {}, 1000);${EXIT_WITH_TEST}`], { stdio: "ignore" });
@@ -343,6 +353,18 @@ describe("worktree.mjs remove, with a link that leaves the worktree", { timeout:
     expect(fs.existsSync(tree)).toBe(false);
   });
 
+  // Only Linux tells a hook which git command set it off. A git that takes no hook from the config runs none whatever the engine does.
+  it("sets off no hook the config names when it puts a file back", { skip: process.platform !== "linux" }, () => {
+    fs.symlinkSync(shared, path.join(tree, "outside"));
+    inTree("add", "-A");
+    inTree("commit", "-q", "-m", "link");
+    const log = path.join(base, "hook.log");
+    inTree("config", "hook.Mine.x.event", "post-index-change");
+    inTree("config", "hook.Mine.x.command", `tr '\\0' ' ' < /proc/$PPID/cmdline >> '${log}'; :`); // git adds the hook's arguments at the end
+    expect(run("remove", "feat/1-x").status).toBe(0);
+    expect(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "").not.toContain("checkout-index");
+  });
+
   // A folder nobody may write to keeps its entries. Windows has no such mode, and root may write anywhere.
   it("keeps the worktree when a link cannot be taken away, and names those that were", { skip: process.platform === "win32" || process.getuid() === 0 }, () => {
     fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "locked/\nfirst\n");
@@ -350,6 +372,9 @@ describe("worktree.mjs remove, with a link that leaves the worktree", { timeout:
     fs.mkdirSync(locked);
     link(shared, path.join(locked, "media"));
     link(shared, path.join(tree, "first"));
+    link(shared, path.join(tree, "a-tracked-one"));
+    inTree("add", "a-tracked-one");
+    inTree("commit", "-q", "-m", "link");
     fs.chmodSync(locked, 0o555);
     const res = run("remove", "feat/1-x");
     fs.chmodSync(locked, 0o755);
@@ -357,6 +382,7 @@ describe("worktree.mjs remove, with a link that leaves the worktree", { timeout:
     expect(res.stderr).toContain("unlinked first,");
     expect(res.stderr).toContain("locked/media links to a place outside the worktree and could not be unlinked");
     expect(fs.existsSync(path.join(tree, UPLOADS, ".gitkeep"))).toBe(true);
+    expect(run("remove", "feat/1-x").status).toBe(0); // what went the first time does not stand in the way of the second
     expect(fs.existsSync(path.join(shared, "photo.txt"))).toBe(true);
   });
 });

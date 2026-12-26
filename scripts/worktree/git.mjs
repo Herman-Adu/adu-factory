@@ -8,6 +8,16 @@ export const gitRaw = (cwd, args, input = "") => execFileSync("git", args, { cwd
 /** The same, trimmed: for a sha, a path or a status. */
 export const git = (cwd, args) => gitRaw(cwd, args).trim();
 
-/** Goes before a git command that writes files or the index and may set off no hook, nor fsmonitor, which is one too.
- *  `hooksPath` covers the hooks directory; a newer git also takes hooks from the config, which only `enabled` turns off. */
-export const NO_HOOKS = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "hook.post-checkout.enabled=false", "hook.post-index-change.enabled=false"].flatMap((o) => ["-c", o]);
+/** What goes before a git command in `cwd` that writes files or the index and may set off no hook, nor fsmonitor, which is
+ *  one too. `hooksPath` covers the hooks directory. Since 2.54 git also takes hooks from its config, and each is switched
+ *  off by its own name: one switch for a whole event works in 2.56 and not in 2.54. */
+export function withoutHooks(cwd) {
+  let keys = "";
+  try {
+    keys = gitRaw(cwd, ["config", "-z", "--name-only", "--get-regexp", "^hook\\..*\\.event$"]);
+  } catch (e) {
+    if (e.status !== 1) throw e; // 1: the config names none
+  }
+  const named = [...new Set(keys.split("\0").filter(Boolean))].map((key) => key.replace(/event$/, "enabled=false"));
+  return ["core.hooksPath=/dev/null", "core.fsmonitor=false", ...named].flatMap((option) => ["-c", option]);
+}
