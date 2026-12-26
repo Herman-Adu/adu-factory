@@ -26,35 +26,42 @@ function leadsOut(link, root) {
   }
 }
 
-/** Put back the tracked files that are gone. No hook may run, for it could make the link again. `--index` notes the new
- *  files' sizes, which line endings can change, so that git still sees a clean worktree. */
-function restoreTracked(root) {
-  const deleted = gitRaw(root, [...NO_HOOKS, "ls-files", "--deleted", "-z"]);
-  if (deleted) gitRaw(root, [...NO_HOOKS, "checkout-index", "--index", "-z", "--stdin"], deleted);
-}
+/** The tracked files that are not on disk, by git's own spelling. */
+const missing = (root) => gitRaw(root, [...NO_HOOKS, "ls-files", "--deleted", "-z"]).split("\0").filter(Boolean);
 
 /**
  * Take the links that lead out of the clean worktree `dir` away, never what they lead to. What is on disk decides, not
- * the config, which may have changed since a link was made. The worktree was clean, so a tracked file that is gone now went
- * with a link: it is put back, and the worktree stays clean. That can be a symlink of git's own, which it does not follow.
- * Throws when a link cannot be taken away or a file cannot be put back: nothing may delete the worktree then.
+ * the config, which may have changed since a link was made. The tracked files that went with a link are put back, so that
+ * the worktree stays clean; that can be a symlink of git's own, which git does not follow. Throws when a link cannot be
+ * taken away or a file cannot be put back: nothing may delete the worktree then.
  * @param {string} dir
- * @param {(rel: string) => void} onGone gets each link that is gone, relative to `dir`, as it goes
+ * @param {(rel: string) => void} onGone gets each link that is gone, relative to `dir`, also when this throws
  */
 export function unlinkOutward(dir, onGone) {
   const root = fs.realpathSync.native(dir);
-  for (const link of linksUnder(root).filter((l) => leadsOut(l, root))) {
-    const rel = path.relative(root, link).split(path.sep).join("/");
-    try {
-      fs.unlinkSync(link);
-    } catch (e) {
-      throw new Error(`${rel} links to a place outside the worktree and could not be unlinked (${failure(e)}); deleting the worktree could delete what is there`);
+  const links = linksUnder(root).filter((link) => leadsOut(link, root));
+  if (!links.length) return;
+  const nameOf = (link) => path.relative(root, link).split(path.sep).join("/");
+  const before = new Set(missing(root)); // git was told not to look at these, or the worktree would not be clean
+  const taken = [];
+  try {
+    for (const link of links) {
+      try {
+        fs.unlinkSync(link);
+      } catch (e) {
+        throw new Error(`${nameOf(link)} links to a place outside the worktree and could not be unlinked (${failure(e)}); deleting the worktree could delete what is there`);
+      }
+      taken.push(link);
     }
+    // After the last link is gone: a file put back earlier could be written through one that is still there.
+    const went = missing(root).filter((file) => !before.has(file));
     try {
-      restoreTracked(root);
+      // `--index` notes the new files' sizes, which line endings can change, or git would see a change.
+      if (went.length) gitRaw(root, [...NO_HOOKS, "checkout-index", "--index", "-z", "--stdin"], went.join("\0"));
     } catch (e) {
-      throw new Error(`${rel} was unlinked, but the files git tracks there could not be put back (${failure(e)}); what it led to is kept`);
+      throw new Error(`the files git tracks there could not be put back (${failure(e)}), so the worktree is kept`);
     }
-    if (!fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) onGone(rel);
+  } finally {
+    for (const link of taken) if (!fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) onGone(nameOf(link));
   }
 }

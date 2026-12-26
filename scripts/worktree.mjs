@@ -396,6 +396,17 @@ async function portStatus() {
   if (held.length) throw new Exit(3);
 }
 
+/** Why git would not remove this worktree however clean it is, or null: asked first, so that nothing is stopped or unlinked for a removal that cannot happen. */
+function neverRemoved(root, dir) {
+  if (sameDir(root, dir)) return "is the main checkout, not a worktree of it";
+  const gitPath = (name) => path.resolve(dir, git(["-C", dir, "rev-parse", "--git-path", name], root));
+  if (fs.existsSync(gitPath("locked"))) return `is locked; \`git worktree unlock "${dir}"\` first`;
+  // As git decides it: a submodule's repository is kept here, or one is checked out.
+  const submodules = git(["-C", dir, "ls-files", "--stage", "-z"], root, { maxBuffer: 64 * 1024 * 1024 }).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
+  if (fs.existsSync(gitPath("modules")) || submodules.some((sub) => fs.existsSync(path.join(dir, sub, ".git")))) return "has a submodule, and git removes no worktree with one; remove it by hand";
+  return null;
+}
+
 /** The one removal, for finish-work and the factory: stop the branch's dev servers and environment, then remove its worktree. */
 async function removeTree(root, branch) {
   const tree = listTrees(root).find((t) => t.branch === branch);
@@ -411,6 +422,8 @@ async function removeTree(root, branch) {
   if (isInside(process.cwd(), tree.path)) {
     die(`cwd ${process.cwd()} is inside ${tree.path}. Run from the main checkout: ${root}`, 4);
   }
+  const never = neverRemoved(root, tree.path);
+  if (never) die(`${tree.path} ${never}`);
   const cfg = loadConfig(root);
   const servers = serversOf(cfg);
   // A repo with no server has nothing to stop, unless one is on record from before the config dropped it.

@@ -238,8 +238,66 @@ describe("worktree.mjs remove, with a link that leaves the worktree", { timeout:
     inTree("config", "filter.broken.clean", "cat");
     const res = run("remove", "feat/1-x");
     expect(res.status).toBe(1);
-    expect(res.stderr).toContain(`${UPLOADS} was unlinked, but the files git tracks there could not be put back`);
+    expect(res.stderr).toMatch(/unlinked app\/public\/uploads,[\s\S]*the files git tracks there could not be put back/);
     expect(fs.existsSync(path.join(shared, "photo.txt"))).toBe(true);
+  });
+
+  // Two shared folders, and a file git was told not to look at that is missing from both sides of the second.
+  it("puts back only what went with a link, and nothing through another link", { skip: process.platform !== "win32" }, () => {
+    const two = path.join(repo, "two");
+    fs.mkdirSync(path.join(tree, "two"));
+    for (const name of [".gitkeep", "gone.txt"]) fs.writeFileSync(path.join(tree, "two", name), "");
+    inTree("add", "-A");
+    inTree("commit", "-q", "-m", "two");
+    fs.mkdirSync(two);
+    fs.writeFileSync(path.join(two, ".gitkeep"), "");
+    inTree("update-index", "--assume-unchanged", "two/gone.txt");
+    shareUploads();
+    fs.rmSync(path.join(tree, "two"), { recursive: true });
+    link(two, path.join(tree, "two"));
+    const res = run("remove", "feat/1-x");
+    expect(res.stderr).toContain("unlinked two,");
+    expect(res.status).toBe(0);
+    expect(fs.readdirSync(two).join()).toBe(".gitkeep");
+  });
+
+  describe("that git would not remove", () => {
+    const at = () => path.join(tree, "node_modules", "media");
+    beforeEach(() => {
+      fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "node_modules/\n");
+      fs.mkdirSync(path.dirname(at()), { recursive: true });
+      link(shared, at());
+    });
+    const refused = (why) => {
+      const res = run("remove", "feat/1-x");
+      expect(res.stderr).toContain(why);
+      expect(res.stderr).not.toContain("unlinked");
+      expect(res.status).toBe(1);
+      expect(fs.existsSync(path.join(at(), "photo.txt"))).toBe(true);
+    };
+
+    it("keeps the links of a locked worktree", () => {
+      execFileSync("git", ["worktree", "lock", tree], { cwd: repo });
+      refused("is locked");
+    });
+
+    it("keeps the links of a worktree with a submodule", () => {
+      const other = path.join(base, "other");
+      fs.cpSync(repo, other, { recursive: true, filter: (p) => path.basename(p) !== "worktrees" });
+      inTree("-c", "protocol.file.allow=always", "submodule", "add", "-q", other, "sub");
+      inTree("commit", "-q", "-m", "sub");
+      refused("has a submodule");
+    });
+
+    it("keeps the links of the main checkout", () => {
+      const own = path.join(repo, "node_modules", "media");
+      fs.mkdirSync(path.dirname(own));
+      link(shared, own);
+      const res = spawnSync(process.execPath, [ENGINE, "remove", "main"], { cwd: tree, encoding: "utf8" });
+      expect(res.stderr).toContain("is the main checkout");
+      expect(res.status).toBe(1);
+      expect(fs.existsSync(path.join(own, "photo.txt"))).toBe(true);
+    });
   });
 
   it("keeps the files behind a link in an ignored folder, however deep", () => {
