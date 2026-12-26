@@ -2,18 +2,13 @@
 // waits out the engine's whole health limit, a minute.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
+import { EXIT_WITH_TEST, freePorts, tempDir } from "../test-fixtures.mjs";
 import { expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
-
-const listen = () => new Promise((resolve) => {
-  const s = net.createServer().listen(0, () => resolve(s));
-});
 
 it("dev start fails and names the server that does not answer as expected, not the one that does", { timeout: 150_000 }, async () => {
   const base = fs.realpathSync(tempDir("servers-cli-"));
@@ -21,9 +16,7 @@ it("dev start fails and names the server that does not answer as expected, not t
   const run = (...args) => spawnSync(process.execPath, [ENGINE, ...args], { cwd: repo, encoding: "utf8" });
   fs.mkdirSync(repo);
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
-  const held = [await listen(), await listen()];
-  const [web, api] = held.map((s) => s.address().port);
-  await Promise.all(held.map((s) => new Promise((resolve) => s.close(resolve))));
+  const [web, api] = await freePorts(2);
   const script = path.join(base, "both.mjs");
   fs.writeFileSync(script, `import http from "node:http"; for (const p of [${web}, ${api}]) http.createServer((q, r) => { r.statusCode = p === ${api} ? 500 : 200; r.end(); }).listen(p);${EXIT_WITH_TEST}`);
   const devServers = { command: ["node", script], services: [{ name: "web", port: web }, { name: "api", port: api }] };

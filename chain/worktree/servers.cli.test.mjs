@@ -1,11 +1,10 @@
 // Several dev servers behind one command, through the CLI, on real git and real processes.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
+import { EXIT_WITH_TEST, freePorts, tempDir } from "../test-fixtures.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { descendantsOf, listenersOn, processTable } from "./proc.mjs";
 import { waitHealthy } from "./servers.mjs";
@@ -18,16 +17,6 @@ let one;
 let two;
 const run = (...args) => spawnSync(process.execPath, [ENGINE, ...args], { cwd: repo, encoding: "utf8" });
 const answers = (port, route = "/") => fetch(`http://localhost:${port}${route}`).then((r) => r.status, () => 0);
-
-/** `n` free ports, all held at once while they are picked, so no two are the same. */
-async function freePorts(n) {
-  const held = await Promise.all(Array.from({ length: n }, () => new Promise((resolve) => {
-    const s = net.createServer().listen(0, () => resolve(s));
-  })));
-  const ports = held.map((s) => s.address().port);
-  await Promise.all(held.map((s) => new Promise((resolve) => s.close(resolve))));
-  return ports;
-}
 
 /** One command that serves two ports: the first answers 200 on /, the second 204 on /_health and 404 elsewhere. */
 function configure(web, api, args) {

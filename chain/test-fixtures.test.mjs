@@ -29,14 +29,10 @@ describe("a test run that is stopped partway", { timeout: 60_000 }, () => {
     fs.writeFileSync(file, `
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import { it } from "node:test";
-import { EXIT_WITH_TEST } from ${url("test-fixtures.mjs")};
+import { EXIT_WITH_TEST, freePorts } from ${url("test-fixtures.mjs")};
 it("is stopped while its server is up", async () => {
-  const probe = net.createServer();
-  await new Promise((resolve) => probe.listen(0, resolve));
-  const { port } = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
+  const [port] = await freePorts(1);
   fs.writeFileSync("server.mjs", 'import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(' + port + ');' + EXIT_WITH_TEST);
   fs.writeFileSync("worktree.config.json", JSON.stringify({ schemaVersion: 1, devServer: { command: ["node", "server.mjs"], port }, verify: { steps: ["test"] } }));
   const up = spawnSync(process.execPath, [${JSON.stringify(path.join(here, "worktree.mjs"))}, "dev", "start", "."], { encoding: "utf8" });

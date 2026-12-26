@@ -2,11 +2,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
-import { EXIT_WITH_TEST, tempDir } from "../../chain/test-fixtures.mjs";
+import { EXIT_WITH_TEST, freePorts, tempDir } from "../../chain/test-fixtures.mjs";
 import { cleanupJob, type CleanupDeps } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
 
@@ -79,15 +78,9 @@ describe("gitCleanupDeps: against a real repository and remote", { timeout: 120_
     git(wt, "push", "origin", "feat/7-x");
     return { dir, root, wt, remote };
   }
-  const freeTcpPort = () => new Promise<number>((resolve) => {
-    const s = net.createServer().listen(0, () => {
-      const { port } = s.address() as net.AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
   /** A dev server whose command line does not name the worktree: only the engine's record says whose it is. */
   async function withDevServer({ dir, root }: ReturnType<typeof repo>): Promise<number> {
-    const port = await freeTcpPort();
+    const [port] = (await freePorts(1)) as [number];
     const server = path.join(dir, "server.mjs");
     fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});${EXIT_WITH_TEST}`);
     const config = { schemaVersion: 1, devServer: { command: ["node", server], port }, verify: { steps: ["test"] } };

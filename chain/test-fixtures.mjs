@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { after } from "node:test";
 
+import { isPortFree } from "./worktree/proc.mjs";
+
 /**
  * A line for the source of any process a test starts, CommonJS or a module: it exits soon after the test process is
  * gone. A stopped run skips its cleanup, and a detached server would keep its port. It watches the test process by its
@@ -23,4 +25,18 @@ export function tempDir(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   made.push(dir);
   return dir;
+}
+
+/**
+ * `n` ports that nobody holds. They lie below the ones a system hands out by itself (from 32768 on Linux, from 49152 on
+ * Windows and macOS): one of those, or the one the engine moves a server to from there, can go to a test that runs beside
+ * this one before the server has bound it.
+ */
+export async function freePorts(n) {
+  const ports = [];
+  while (ports.length < n) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    if (!ports.includes(port) && (await isPortFree(port))) ports.push(port);
+  }
+  return ports;
 }

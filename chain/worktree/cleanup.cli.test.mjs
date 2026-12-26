@@ -2,12 +2,11 @@
 // branch too, `remove` (the factory's) leaves it to the caller. Both stop the dev server first.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { fakeBin } from "../fake-bin.mjs";
-import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
+import { EXIT_WITH_TEST, freePorts, tempDir } from "../test-fixtures.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -38,17 +37,9 @@ afterEach(() => {
 const run = (...args) => spawnSync(process.execPath, [ENGINE, ...args], { cwd: repo, encoding: "utf8" });
 const branches = () => execFileSync("git", ["branch", "--list", "feat/1-x"], { cwd: repo, encoding: "utf8" }).trim();
 
-const freeTcpPort = () =>
-  new Promise((resolve) => {
-    const s = net.createServer().listen(0, () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
-    });
-  });
-
 /** Give the repo a dev server whose command line does not name the worktree: only the record says whose it is. */
 async function withDevServer(extra = "") {
-  const port = await freeTcpPort();
+  const [port] = await freePorts(1);
   const server = path.join(base, "server.mjs");
   fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port});${extra}${EXIT_WITH_TEST}`);
   const devServer = { command: ["node", server], port };
@@ -67,9 +58,9 @@ require("http").createServer((q, r) => r.end("ok")).listen(Number(args[1]));${EX
 
   it.each(["npm", "pnpm", "yarn"])("the port reaches the script under %s", async (pm) => {
     const env = fakeBin(path.join(base, "bin"), ["npm", "pnpm", "yarn"], PM);
-    const devServer = { command: [pm, "run", "dev"], port: await freeTcpPort() };
+    const devServer = { command: [pm, "run", "dev"], port: (await freePorts(1))[0] };
     fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, devServer, verify: { steps: ["test"] } }));
-    const port = await freeTcpPort();
+    const [port] = await freePorts(1);
     const up = spawnSync(process.execPath, [ENGINE, "dev", "start", tree, "--port", String(port)], { cwd: repo, encoding: "utf8", env, timeout: 90_000 });
     expect(up.stdout + up.stderr).toContain(`up: http://localhost:${port}`);
     expect(run("dev", "stop", tree).status).toBe(0);
@@ -139,7 +130,7 @@ describe("worktree.mjs remove", { timeout: 120_000 }, () => {
 
   it("frees the port the server was started on, not only the configured one", async () => {
     await withDevServer();
-    const port = await freeTcpPort();
+    const [port] = await freePorts(1);
     // The launcher is gone and its server lives on, so the port is all that leads to it.
     const orphan = spawn(process.execPath, ["-e", `require("http").createServer((q, r) => r.end("ok")).listen(${port}, () => process.send("up"));${EXIT_WITH_TEST}`, tree], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
     spawned.push(orphan);

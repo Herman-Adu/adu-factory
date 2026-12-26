@@ -25,9 +25,9 @@ export function globalSetup() {
   }
   root = fs.mkdtempSync(path.join(os.tmpdir(), `${PREFIX}${process.pid}-`));
   // What os.tmpdir() reads: the first on POSIX, the others on Windows. Every test process inherits them.
+  process.env.TMPDIR = process.env.TEMP = process.env.TMP = root;
   // npm keeps a cache of compiled code in the temp directory, for every run to use: it is no test's.
   process.env.NODE_DISABLE_COMPILE_CACHE = "1";
-  process.env.TMPDIR = process.env.TEMP = process.env.TMP = root;
 }
 
 export function globalTeardown() {

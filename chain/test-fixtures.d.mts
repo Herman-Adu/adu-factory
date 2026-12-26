@@ -3,3 +3,5 @@
 export const EXIT_WITH_TEST: string;
 /** A new folder in the temp directory, removed once the tests of the calling file have run. */
 export function tempDir(prefix: string): string;
+/** `n` ports that nobody holds, and that the system gives to no other program by itself. */
+export function freePorts(n: number): Promise<number[]>;

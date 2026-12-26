@@ -81,7 +81,6 @@ beforeEach(() => {
   run(path.join(dir, "work"), "push", "-q", "-u", "origin", "main");
 }, 60_000);
 
-
 describe("sweepStale", { timeout: 60_000 }, () => {
   it("reproduces the bug: a plain prune strands a squash-merged branch that -d could have deleted", () => {
     const work = path.join(dir, "work");

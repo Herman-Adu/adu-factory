@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
+import { EXIT_WITH_TEST, freePorts, tempDir } from "../test-fixtures.mjs";
 import { afterEach, describe, expect, it } from "../test-kit.mjs";
 
 import { chainOf, descendantsOf, freePort, isAlive, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, parseListeners, processTable, runCommand, waitPortFree } from "./proc.mjs";
@@ -123,14 +122,6 @@ afterEach(() => {
   tmp = undefined;
 });
 
-const freeTcpPort = () =>
-  new Promise((resolve) => {
-    const s = net.createServer().listen(0, () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
-    });
-  });
-
 /** A listener whose command line carries `marker` (a path), optionally closing after `closeAfterMs`. */
 async function listen(port, marker, closeAfterMs) {
   const code = `require("net").createServer().listen(${port},()=>process.send("listening"));${closeAfterMs ? `setTimeout(()=>process.exit(0),${closeAfterMs});` : ""}${EXIT_WITH_TEST}`;
@@ -150,7 +141,7 @@ async function listen(port, marker, closeAfterMs) {
 describe("freePort", () => {
   it("kills the worktree's own orphan, found with no pid file", async () => {
     tmp = tempDir("wt-own-");
-    const port = await freeTcpPort();
+    const [port] = await freePorts(1);
     const child = await listen(port, tmp);
     expect(listenersOn(port)).toContain(child.pid);
     const r = await freePort(port, tmp, { timeoutMs: 5000 });
@@ -159,7 +150,7 @@ describe("freePort", () => {
 
   it("kills a pathless listener captured before its launcher died, and fails the stop when it survives", { timeout: 30000 }, async () => {
     tmp = tempDir("wt-orphan-");
-    const port = await freeTcpPort();
+    const [port] = await freePorts(1);
     const child = await listen(port, "next-server"); // nothing in its command line names tmp
     // Read once: a Windows read takes seconds, and one per freePort call overran the limit.
     const table = processTable();
@@ -174,7 +165,7 @@ describe("freePort", () => {
 
   it("never touches a process from another checkout", async () => {
     tmp = tempDir("wt-mine-");
-    const port = await freeTcpPort();
+    const [port] = await freePorts(1);
     const child = await listen(port, path.join(os.tmpdir(), "some-other-checkout"));
     const r = await freePort(port, tmp, { timeoutMs: 600 });
     expect(r.killed).toEqual([]);
@@ -186,21 +177,21 @@ describe("freePort", () => {
 
   it("waits for a port that frees late", async () => {
     tmp = tempDir("wt-late-");
-    const port = await freeTcpPort();
+    const [port] = await freePorts(1);
     await listen(port, tmp, 700);
     expect(await waitPortFree(port, 5000, 50)).toBe(true);
   });
 
   it("gives up at the timeout when the port stays busy", async () => {
     tmp = tempDir("wt-busy-");
-    const port = await freeTcpPort();
+    const [port] = await freePorts(1);
     await listen(port, "x");
     expect(await waitPortFree(port, 300, 50)).toBe(false);
   });
 
   it("does not kill a stale pid-file target: nothing listening means nothing to kill", async () => {
     tmp = tempDir("wt-stale-");
-    const port = await freeTcpPort();
+    const [port] = await freePorts(1);
     expect(await freePort(port, tmp, { timeoutMs: 300 })).toEqual({ killed: [], foreign: [], free: true });
   });
 });
