@@ -2,19 +2,19 @@
 // worktree gone. A real repo, with `gh` answered by a preload: no network.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { fakeGh } from "../fake-gh.mjs";
-import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { tempDir } from "../test-fixtures.mjs";
+import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
 
 let base;
 let repo;
 beforeEach(() => {
-  base = fs.mkdtempSync(path.join(os.tmpdir(), "rungs-cli-"));
+  base = tempDir("rungs-cli-");
   repo = path.join(base, "repo");
   fs.mkdirSync(repo);
   const git = (...a) => execFileSync("git", a, { cwd: repo, stdio: "ignore" });
@@ -23,7 +23,6 @@ beforeEach(() => {
   git("add", "-A");
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
 });
-afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
 const pull = (number, ref, extra) => ({ number, state: "closed", merged_at: null, head: { ref, repo: { full_name: "o/r" } }, base: { repo: { full_name: "o/r" } }, ...extra });
 

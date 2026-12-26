@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { tempDir } from "../test-fixtures.mjs";
+import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { recordedGates } from "./record.mjs";
 import { checkReinstall, reinstallVerdict } from "./reinstall.mjs";
 
@@ -85,7 +85,7 @@ describe("checkReinstall", () => {
   const lock = (over = {}) => JSON.stringify({ schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: "x", chain: {}, ...over });
 
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "reinstall-"));
+    dir = tempDir("reinstall-");
     template = path.join(dir, "template");
     repo = path.join(dir, "repo");
     fs.mkdirSync(template);
@@ -105,7 +105,6 @@ describe("checkReinstall", () => {
     git(repo, "commit", "-q", "-m", "base");
     git(repo, "checkout", "-q", "-b", "feat/1-x");
   });
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const reinstall = (opts = {}) => {
     put(repo, "scripts/worktree.mjs", "// worktree.mjs\n");

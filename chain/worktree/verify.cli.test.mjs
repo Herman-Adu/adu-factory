@@ -2,21 +2,20 @@
 // real exit status. One temp git repo per test.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { fakeBin } from "../fake-bin.mjs";
-import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { tempDir } from "../test-fixtures.mjs";
+import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { recordedGates } from "./record.mjs";
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "verify.mjs");
 
 let repo;
 beforeEach(() => {
-  repo = fs.mkdtempSync(path.join(os.tmpdir(), "verify-cli-"));
+  repo = tempDir("verify-cli-");
 });
-afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));
 
 function makeRepo(steps, scripts) {
   const git = (...a) => execFileSync("git", a, { cwd: repo, stdio: "ignore" });

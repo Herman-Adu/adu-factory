@@ -1,5 +1,5 @@
 // The test runner's global setup (`npm test` passes it): one run's temp files go in one folder, and a run whose tests
-// leave a folder there fails. Not the temp directory itself: other programs write to that at the same time.
+// leave anything there fails. Not the temp directory itself: other programs write to that at the same time.
 // Never shipped (it is not in the chain manifest).
 import fs from "node:fs";
 import os from "node:os";
@@ -25,6 +25,8 @@ export function globalSetup() {
   }
   root = fs.mkdtempSync(path.join(os.tmpdir(), `${PREFIX}${process.pid}-`));
   // What os.tmpdir() reads: the first on POSIX, the others on Windows. Every test process inherits them.
+  // npm keeps a cache of compiled code in the temp directory, for every run to use: it is no test's.
+  process.env.NODE_DISABLE_COMPILE_CACHE = "1";
   process.env.TMPDIR = process.env.TEMP = process.env.TMP = root;
 }
 

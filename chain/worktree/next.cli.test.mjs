@@ -2,22 +2,21 @@
 // table of routes, so no network: an unexpected call fails the test.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { fakeGh } from "../fake-gh.mjs";
-import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { tempDir } from "../test-fixtures.mjs";
+import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { reportNext } from "./next.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
 
 let base;
 beforeEach(() => {
-  base = fs.mkdtempSync(path.join(os.tmpdir(), "next-cli-"));
+  base = tempDir("next-cli-");
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: base });
 });
-afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
 /** Run the engine with `routes`: substring of the gh call -> the JSON it prints. First match wins; no open issue unless a route says so. */
 function run(routes, ...args) {

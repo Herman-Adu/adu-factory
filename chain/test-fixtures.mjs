@@ -1,4 +1,5 @@
-// What the tests of the chain and of the factory share: servers and folders that do not outlive them.
+// What the tests of the chain and of the factory share: folders that are removed after them, and a way
+// for the processes they start not to outlive them.
 // Never shipped (it is not in the chain manifest).
 import fs from "node:fs";
 import os from "node:os";

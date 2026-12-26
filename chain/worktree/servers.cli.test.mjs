@@ -2,13 +2,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { EXIT_WITH_TEST } from "../test-fixtures.mjs";
+import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
-import { listenersOn, processTable } from "./proc.mjs";
+import { descendantsOf, listenersOn, processTable } from "./proc.mjs";
 import { waitHealthy } from "./servers.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -46,7 +45,7 @@ http.createServer((q, r) => { r.statusCode = q.url === "/_health" ? 204 : 404; r
 
 describe("worktree.mjs dev with several servers", { timeout: 180_000 }, () => {
   beforeEach(() => {
-    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "servers-cli-")));
+    base = fs.realpathSync(tempDir("servers-cli-"));
     repo = path.join(base, "repo");
     one = path.join(base, "worktrees", "feat-1-x");
     two = path.join(base, "worktrees", "feat-2-y");
@@ -140,7 +139,8 @@ describe("worktree.mjs dev with several servers", { timeout: 180_000 }, () => {
     expect([await answers(web), await answers(api)]).toEqual([0, 0]);
   });
 
-  // A program that finds no console opens one of its own, in a window, and its `conhost` is then its child.
+  // Two signs of a window. A program that finds no console opens one of its own, and its `conhost` is then its child; and a
+  // process here has a visible window. The second alone would miss one that Windows Terminal shows, which is not the program's.
   it("opens no window for a server", { skip: process.platform !== "win32" }, async () => {
     const [web, api] = await freePorts(2);
     configure(web, api, [String(web), String(api)]);
@@ -149,8 +149,10 @@ describe("worktree.mjs dev with several servers", { timeout: 180_000 }, () => {
     const table = processTable();
     expect(table.has(server)).toBe(true);
     expect([...table.values()].filter((p) => p.ppid === server).map((p) => p.cmd)).toEqual([]);
+    const withWindow = execFileSync("powershell", ["-NoProfile", "-Command", "Get-Process | Where-Object MainWindowHandle -ne 0 | ForEach-Object Id"], { encoding: "utf8" }).split(/\s+/).map(Number);
     // What starts it names no checkout, or a stop in that one would take this server for its own.
     const { pid } = JSON.parse(fs.readFileSync(path.join(one, ".dev-server.json"), "utf8")).servers[0];
+    expect(descendantsOf(pid, table).filter((p) => withWindow.includes(p))).toEqual([]);
     expect(table.get(pid).cmd).toContain(path.join(base, "both.mjs"));
     expect(table.get(pid).cmd).not.toContain(path.dirname(ENGINE));
   });

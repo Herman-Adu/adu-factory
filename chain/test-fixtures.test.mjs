@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { tempDir } from "./test-fixtures.mjs";
+import { EXIT_WITH_TEST, tempDir } from "./test-fixtures.mjs";
 import { afterEach, describe, expect, it } from "./test-kit.mjs";
 import { killTree, listenersOn, waitPortFree } from "./worktree/proc.mjs";
 
@@ -15,7 +15,10 @@ const { NODE_TEST_CONTEXT, ...env } = process.env;
 
 describe("a test run that is stopped partway", { timeout: 60_000 }, () => {
   let port;
+  let run;
+  // Also after a failure: a run that is still up would keep this process from ending.
   afterEach(() => {
+    run?.kill("SIGKILL");
     for (const pid of port ? listenersOn(port) : []) killTree(pid);
   });
 
@@ -39,8 +42,9 @@ it("is stopped while its server is up", async () => {
   const up = spawnSync(process.execPath, [${JSON.stringify(path.join(here, "worktree.mjs"))}, "dev", "start", "."], { encoding: "utf8" });
   process.send({ port, said: up.stdout + up.stderr });
   await new Promise(() => setInterval(() => {}, 1000));
-});`);
-    const run = spawn(process.execPath, [file], { cwd: base, env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
+});
+${EXIT_WITH_TEST}`);
+    run = spawn(process.execPath, [file], { cwd: base, env, stdio: ["ignore", "ignore", "inherit", "ipc"] });
     const ended = new Promise((resolve) => run.once("exit", resolve));
     const up = await new Promise((resolve, reject) => {
       run.once("message", resolve);

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 
+import { tempDir } from "../../chain/test-fixtures.mjs";
 import { parseConfig, readConfig, type ChainConfig } from "../../chain/worktree/config.mjs";
 import { branchFromIssue, isValidBranch as chainIsValidBranch } from "../../chain/worktree/lib.mjs";
 import { chainFiles, repoOfRemote } from "../src/chain-manifest.mjs";
@@ -19,9 +19,8 @@ const read = (...p: string[]) => fs.readFileSync(path.join(...p), "utf8");
 
 let target: string;
 beforeEach(() => {
-  target = fs.mkdtempSync(path.join(os.tmpdir(), "chain-install-"));
+  target = tempDir("chain-install-");
 });
-afterEach(() => fs.rmSync(target, { recursive: true, force: true }));
 
 describe("installChain", () => {
   it("ships the engine, the station skills and Matt's pinned set, and no tests", () => {
@@ -31,7 +30,7 @@ describe("installChain", () => {
       "scripts/skills-vendor.mjs", ".claude/skills/start-work/SKILL.md", ".claude/skills/finish-work/SKILL.md",
       ".claude/skills/tdd/SKILL.md", ".claude/skills/vendor.lock.json", ".claude/skills/LICENSE.mattpocock-skills",
     ]) assert.ok(fs.existsSync(path.join(target, f)), `${f} missing`);
-    assert.ok(!Object.keys(r.files).some((f) => /\.test\.mjs$|test-(kit|fixtures|temp-check)|fake-gh/.test(f)));
+    assert.ok(!Object.keys(r.files).some((f) => /\.test\.mjs$|^scripts\/(test|fake)-/.test(f)));
     assert.ok(!fs.existsSync(path.join(target, "scripts/worktree/gate.test.mjs")));
     // The lock records exactly what was written.
     for (const [rel, hash] of Object.entries(r.files)) assert.equal(sha256(read(target, rel)), hash, rel);
@@ -133,13 +132,12 @@ describe("installChain", () => {
       fs.writeFileSync(path.join(root, rel), text);
     };
     beforeEach(() => {
-      mini = fs.mkdtempSync(path.join(os.tmpdir(), "chain-template-"));
+      mini = tempDir("chain-template-");
       lock = undefined;
       commit = 0;
       for (const f of ["worktree.mjs", "verify.mjs", "rungs-stop-hook.mjs", "skills-vendor.mjs"]) put(mini, `chain/${f}`, "x\n");
       for (const f of ["CLAUDE.md", "AGENTS.md", "worktree.config.json"]) put(mini, `chain/templates/${f}`, `${f} 1\n`);
     });
-    afterEach(() => fs.rmSync(mini, { recursive: true, force: true }));
 
     const project = (text: string) => put(target, RUNGS, text);
     const doc = () => (fs.existsSync(path.join(target, RUNGS)) ? read(target, RUNGS) : null);
@@ -326,7 +324,7 @@ describe("installChain", () => {
   });
 
   it("refuses to write through a symlinked destination directory", (ctx) => {
-    const shared = fs.mkdtempSync(path.join(os.tmpdir(), "chain-shared-"));
+    const shared = tempDir("chain-shared-");
     try {
       fs.mkdirSync(path.join(target, ".claude"));
       try {
@@ -357,7 +355,7 @@ describe("installChain", () => {
   });
 
   it("never removes a retired file that sits behind a symlinked directory", (ctx) => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "chain-outside-"));
+    const outside = tempDir("chain-outside-");
     try {
       fs.writeFileSync(path.join(outside, "helper.mjs"), "keep\n");
       fs.mkdirSync(path.join(target, "scripts"));

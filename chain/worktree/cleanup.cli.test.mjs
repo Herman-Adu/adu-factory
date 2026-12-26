@@ -3,12 +3,11 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { fakeBin } from "../fake-bin.mjs";
-import { EXIT_WITH_TEST } from "../test-fixtures.mjs";
+import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
 import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -18,7 +17,7 @@ let repo;
 let tree;
 const spawned = [];
 beforeEach(() => {
-  base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cleanup-cli-")));
+  base = fs.realpathSync(tempDir("cleanup-cli-"));
   repo = path.join(base, "repo");
   tree = path.join(base, "worktrees", "feat-1-x");
   fs.mkdirSync(repo);

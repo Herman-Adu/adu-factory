@@ -256,10 +256,10 @@ function recordListeners(dir) {
   }));
 }
 
-// What starts the command on Windows, and stays until it ends. A detached process has no console there, and Windows then
-// ignores `windowsHide` (CREATE_NO_WINDOW with DETACHED_PROCESS): the first program beneath it that wants a console opens
-// one, in a window. So this one is detached, and gives the command a hidden console that all beneath it share.
-// Source and not a file: the path of a file here would name the main checkout, and so claim every worktree's server for it.
+// What starts the command on Windows, and stays until it ends. A detached process has no console there, so
+// `windowsHide` has none to hide, and the first program beneath it that wants a console opens one, in a window. So this one
+// is detached, and gives the command a hidden console that all beneath it share.
+// Source and not a file: this engine mostly runs from the main checkout, and a path in it would claim every worktree's server for that.
 const HIDDEN_SHELL = `const child = require("child_process").spawn(process.argv.slice(1).join(" "), { shell: true, windowsHide: true, stdio: "inherit" });
 child.once("error", (e) => { console.error(e.message); process.exit(1); });
 child.once("exit", (code) => process.exit(code ?? 1));`;

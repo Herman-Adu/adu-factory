@@ -2,12 +2,11 @@
 // outside the worktree, as a container engine does, so a stack left behind is there to be seen.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { EXIT_WITH_TEST } from "../test-fixtures.mjs";
-import { afterEach, beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
+import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 import { parseStatus, stopEnvironment, wasStarted } from "./environment.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -18,7 +17,7 @@ describe("worktree.mjs env", { timeout: 120_000 }, () => {
   let one;
   let two;
   beforeEach(() => {
-    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "env-cli-")));
+    base = fs.realpathSync(tempDir("env-cli-"));
     repo = path.join(base, "repo");
     one = path.join(base, "worktrees", "feat-1-x");
     two = path.join(base, "worktrees", "feat-2-y");
@@ -32,7 +31,6 @@ describe("worktree.mjs env", { timeout: 120_000 }, () => {
     git("worktree", "add", "-q", "-b", "feat/2-y", two);
     configure();
   });
-  afterEach(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   const run = (...args) => spawnSync(process.execPath, [ENGINE, ...args], { cwd: repo, encoding: "utf8" });
   const stack = (tree) => path.join(base, `${path.basename(tree)}.stack`);

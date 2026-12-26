@@ -149,7 +149,7 @@ async function listen(port, marker, closeAfterMs) {
 
 describe("freePort", () => {
   it("kills the worktree's own orphan, found with no pid file", async () => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-own-"));
+    tmp = tempDir("wt-own-");
     const port = await freeTcpPort();
     const child = await listen(port, tmp);
     expect(listenersOn(port)).toContain(child.pid);
@@ -158,7 +158,7 @@ describe("freePort", () => {
   });
 
   it("kills a pathless listener captured before its launcher died, and fails the stop when it survives", { timeout: 30000 }, async () => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-orphan-"));
+    tmp = tempDir("wt-orphan-");
     const port = await freeTcpPort();
     const child = await listen(port, "next-server"); // nothing in its command line names tmp
     // Read once: a Windows read takes seconds, and one per freePort call overran the limit.
@@ -173,7 +173,7 @@ describe("freePort", () => {
   });
 
   it("never touches a process from another checkout", async () => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-mine-"));
+    tmp = tempDir("wt-mine-");
     const port = await freeTcpPort();
     const child = await listen(port, path.join(os.tmpdir(), "some-other-checkout"));
     const r = await freePort(port, tmp, { timeoutMs: 600 });
@@ -185,21 +185,21 @@ describe("freePort", () => {
   });
 
   it("waits for a port that frees late", async () => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-late-"));
+    tmp = tempDir("wt-late-");
     const port = await freeTcpPort();
     await listen(port, tmp, 700);
     expect(await waitPortFree(port, 5000, 50)).toBe(true);
   });
 
   it("gives up at the timeout when the port stays busy", async () => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-busy-"));
+    tmp = tempDir("wt-busy-");
     const port = await freeTcpPort();
     await listen(port, "x");
     expect(await waitPortFree(port, 300, 50)).toBe(false);
   });
 
   it("does not kill a stale pid-file target: nothing listening means nothing to kill", async () => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-stale-"));
+    tmp = tempDir("wt-stale-");
     const port = await freeTcpPort();
     expect(await freePort(port, tmp, { timeoutMs: 300 })).toEqual({ killed: [], foreign: [], free: true });
   });

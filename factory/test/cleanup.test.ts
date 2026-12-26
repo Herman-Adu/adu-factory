@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
-import { EXIT_WITH_TEST } from "../../chain/test-fixtures.mjs";
+import { EXIT_WITH_TEST, tempDir } from "../../chain/test-fixtures.mjs";
 import { cleanupJob, type CleanupDeps } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
 
@@ -61,7 +60,7 @@ describe("gitCleanupDeps: against a real repository and remote", { timeout: 120_
   const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
   function repo() {
-    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cleanup-test-")));
+    const dir = fs.realpathSync(tempDir("cleanup-test-"));
     undo.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const remote = path.join(dir, "remote.git");
     const root = path.join(dir, "repo");

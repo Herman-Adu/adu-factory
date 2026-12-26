@@ -3,11 +3,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { EXIT_WITH_TEST } from "../test-fixtures.mjs";
+import { EXIT_WITH_TEST, tempDir } from "../test-fixtures.mjs";
 import { expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
@@ -17,7 +16,7 @@ const listen = () => new Promise((resolve) => {
 });
 
 it("dev start fails and names the server that does not answer as expected, not the one that does", { timeout: 150_000 }, async () => {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "servers-cli-")));
+  const base = fs.realpathSync(tempDir("servers-cli-"));
   const repo = path.join(base, "repo");
   const run = (...args) => spawnSync(process.execPath, [ENGINE, ...args], { cwd: repo, encoding: "utf8" });
   fs.mkdirSync(repo);
