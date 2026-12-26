@@ -38,9 +38,9 @@ export async function freePorts(n) {
   const ports = [];
   while (ports.length < n) {
     const port = 20_000 + Math.floor(Math.random() * 12_000);
-    if (given.has(port) || !(await isPortFree(port))) continue;
-    given.add(port);
-    ports.push(port);
+    if (given.has(port)) continue;
+    given.add(port); // before the wait below, in which another call may draw it
+    if (await isPortFree(port)) ports.push(port);
   }
   return ports;
 }
