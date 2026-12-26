@@ -193,14 +193,27 @@ describe("worktree.mjs remove, with a link that leaves the worktree", { timeout:
     expect(fs.existsSync(tree)).toBe(false);
   });
 
+  it("runs no hook of the repo that could make the link again", { skip: process.platform !== "win32" }, () => {
+    shareUploads();
+    const again = path.join(base, "again.cjs");
+    const at = JSON.stringify(path.join(tree, UPLOADS));
+    fs.writeFileSync(again, `const fs = require("fs"); fs.rmSync(${at}, { recursive: true, force: true }); fs.symlinkSync(${JSON.stringify(shared)}, ${at}, "junction");`);
+    fs.writeFileSync(path.join(repo, ".git", "hooks", "post-checkout"), `#!/bin/sh\nexec node '${again.replaceAll("\\", "/")}'\n`, { mode: 0o755 });
+    const res = run("remove", "feat/1-x");
+    expect(fs.readdirSync(shared).toSorted().join()).toBe(".gitkeep,photo.txt");
+    expect(res.status).toBe(0);
+  });
+
   it("keeps the files behind a link in an ignored folder, however deep", () => {
     fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "node_modules/\n");
-    const deep = path.join(tree, "node_modules", ".store", "pkg");
+    // What git reads as a pattern is a plain name here, and on Linux a backslash is one too.
+    const odd = process.platform === "win32" ? "pkg [é]" : "pkg\\ [é]";
+    const deep = path.join(tree, "node_modules", ".store", odd);
     fs.mkdirSync(deep, { recursive: true });
     link(shared, path.join(deep, "media"));
     const res = run("remove", "feat/1-x");
     expect(fs.readFileSync(path.join(shared, "photo.txt"), "utf8")).toBe("the only copy");
-    expect(res.stderr).toContain("unlinked node_modules/.store/pkg/media");
+    expect(res.stderr).toContain(`unlinked node_modules/.store/${odd}/media`);
     expect(res.status).toBe(0);
     expect(fs.existsSync(tree)).toBe(false);
   });
@@ -228,22 +241,24 @@ describe("worktree.mjs remove, with a link that leaves the worktree", { timeout:
     inTree("add", "-A");
     inTree("commit", "-q", "-m", "links");
     const res = run("remove", "feat/1-x");
-    expect(res.stderr).not.toContain("uncommitted");
+    expect(res.stderr).not.toContain("unlinked"); // git takes its own symlinks away, and follows none
     expect(res.status).toBe(0);
     expect(fs.existsSync(path.join(shared, "photo.txt"))).toBe(true);
     expect(fs.existsSync(tree)).toBe(false);
   });
 
   // A folder nobody may write to keeps its entries. Windows has no such mode, and root may write anywhere.
-  it("keeps the worktree when a link cannot be taken away", { skip: process.platform === "win32" || process.getuid() === 0 }, () => {
-    fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "locked/\n");
+  it("keeps the worktree when a link cannot be taken away, and names those that were", { skip: process.platform === "win32" || process.getuid() === 0 }, () => {
+    fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), "locked/\nfirst\n");
     const locked = path.join(tree, "locked");
     fs.mkdirSync(locked);
     link(shared, path.join(locked, "media"));
+    link(shared, path.join(tree, "first"));
     fs.chmodSync(locked, 0o555);
     const res = run("remove", "feat/1-x");
     fs.chmodSync(locked, 0o755);
     expect(res.status).toBe(1);
+    expect(res.stderr).toContain("unlinked first,");
     expect(res.stderr).toContain("locked/media links to a place outside the worktree and could not be unlinked");
     expect(fs.existsSync(path.join(tree, UPLOADS, ".gitkeep"))).toBe(true);
     expect(fs.existsSync(path.join(shared, "photo.txt"))).toBe(true);

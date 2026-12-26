@@ -1,4 +1,4 @@
-// The one way the record and the re-install check run git in a given directory.
+// The one way the files of this directory run git in a given directory.
 
 import { execFileSync } from "node:child_process";
 
