@@ -36,6 +36,8 @@ import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } fr
 import { checksReader, unreported } from "./worktree/checks.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { checksLimitMs, readConfig } from "./worktree/config.mjs";
+import { unlinkOutward } from "./worktree/links.mjs";
+import { gitWithoutHooks } from "./worktree/git.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderRungs } from "./worktree/rungs.mjs";
@@ -394,6 +396,17 @@ async function portStatus() {
   if (held.length) throw new Exit(3);
 }
 
+/** Why git would not remove this worktree however clean it is, or null: asked first, so that nothing is stopped or unlinked for a removal that cannot happen. */
+function neverRemoved(root, dir) {
+  if (sameDir(root, dir)) return "is the main checkout, not a worktree of it";
+  const gitPath = (name) => path.resolve(dir, git(["-C", dir, "rev-parse", "--git-path", name], root));
+  if (fs.existsSync(gitPath("locked"))) return `is locked; \`git worktree unlock "${dir}"\` first`;
+  // As git decides it: a submodule's repository is kept here, or one is checked out.
+  const submodules = git(["-C", dir, "ls-files", "--stage", "-z"], root, { maxBuffer: 64 * 1024 * 1024 }).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
+  if (fs.existsSync(gitPath("modules")) || submodules.some((sub) => fs.existsSync(path.join(dir, sub, ".git")))) return "has a submodule, and git removes no worktree with one; remove it by hand";
+  return null;
+}
+
 /** The one removal, for finish-work and the factory: stop the branch's dev servers and environment, then remove its worktree. */
 async function removeTree(root, branch) {
   const tree = listTrees(root).find((t) => t.branch === branch);
@@ -409,6 +422,8 @@ async function removeTree(root, branch) {
   if (isInside(process.cwd(), tree.path)) {
     die(`cwd ${process.cwd()} is inside ${tree.path}. Run from the main checkout: ${root}`, 4);
   }
+  const never = neverRemoved(root, tree.path);
+  if (never) die(`${tree.path} ${never}`);
   const cfg = loadConfig(root);
   const servers = serversOf(cfg);
   // A repo with no server has nothing to stop, unless one is on record from before the config dropped it.
@@ -419,8 +434,10 @@ async function removeTree(root, branch) {
   const dirty = git(["-C", tree.path, "status", "--porcelain"], root);
   if (dirty) die(`${tree.path} has uncommitted or untracked files; commit or remove them first:
 ${dirty}`);
+  // Before anything deletes: on Windows git would follow them out of the worktree.
+  unlinkOutward(tree.path, (link) => console.error(`worktree: unlinked ${link}, which leads out of the worktree; what it leads to is kept`));
   try {
-    git(["worktree", "remove", tree.path], root, UNCAPPED);
+    gitWithoutHooks(root, ["worktree", "remove", tree.path], { hooksOf: tree.path, ...UNCAPPED });
   } catch (e) {
     // On Windows git can unregister the tree and then fail to delete a directory a
     // just-killed dev server still holds. Once unregistered, finish the delete with retries.
