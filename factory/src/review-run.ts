@@ -61,11 +61,14 @@ export type ReviewRunResult =
     }
   | { ok: false; reason: string };
 
+/** The screenshots a reviewer left, or why they cannot be had. */
+type Look = { taken: Screenshot[] } | { unreadable: string };
+
 /** Another process moved the job or gave a verdict since `seen` was read. */
 const movedSince = (seen: Job, now: Job): boolean =>
   now.stage !== seen.stage || now.round !== seen.round || now.verdicts.length !== seen.verdicts.length;
 
-/** Leaves only the screenshots in a reviewer's folder: its browser also saves page snapshots there as it works. */
+/** Leaves only the screenshots in a reviewer's folder: its browser also saves page snapshots there as it works. Throws when they cannot be read. */
 function keepScreenshots(folder: string, problems: string[]): Screenshot[] {
   const taken = readScreenshots(folder);
   const rest = fs.readdirSync(folder).filter((f) => !taken.some((s) => s.file === f));
@@ -133,84 +136,102 @@ export async function runReviews(root: string, issue: number, config: Config, de
     const looks = (name: string): boolean => (agents.get(name) as Agent).tools.some((t) => PAGE_TOOLS.includes(t));
     const appLog = path.join(roundDir, APP_LOG);
     let app: App = { kind: "none" };
+    const diffFile = path.join(roundDir, DIFF_FILE);
+    const buildFile = path.join(jobDir, BUILD_FILE);
+    const shared = {
+      issue, round: launched.round, risk, surfaces: launched.surfaces, worktree: wt.path, branch: wt.branch, base: wt.base,
+      inputFile, diffFile, buildFile: fs.existsSync(buildFile) ? buildFile : null,
+      feedback: personFeedback(jobDir),
+    };
     if (todo.some(looks)) {
       try { app = deps.app.start(wt.path, appLog); } catch (e) { return { ok: false, reason: `the branch's app could not be started: ${e instanceof Error ? e.message : String(e)}` }; }
     }
     const problems: string[] = [];
-    let runs: { name: string; run: unknown; page: { folder: string; taken: Screenshot[] } | null }[];
+    const stopApp = () => { if (app.kind !== "none") attempt(problems, "the branch's app may still be up", () => deps.app.stop(wt.path, appLog)); };
+    let runs: { name: string; run: unknown; rawFile: string; page: Look | null }[] | null = null;
     try {
-      if (moved()) return { ok: false, reason: "the job changed while its app was started; nothing was launched" };
-      // On record before any of them runs, so every reader sees who this round waits for.
-      writeJob(root, launched);
+      if (!moved()) {
+        const prepared = todo.map(prepare); // all of them before the first is paid for
+        // On record before any of them runs, so every reader sees who this round waits for.
+        writeJob(root, launched);
+        fs.writeFileSync(diffFile, diff.patch);
+        // Every one has ended before anything is thrown: the app stays up for the others, and what they cost is on disk.
+        const settled = await Promise.allSettled(prepared.map(review));
+        const broken = settled.find((s) => s.status === "rejected");
+        if (broken) throw broken.reason;
+        runs = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+      }
+    } catch (e) {
+      stopApp();
+      throw problems.length === 0 ? e : new Error([e instanceof Error ? e.message : String(e), ...problems].join("; "), { cause: e });
+    }
+    stopApp();
+    if (runs === null) return { ok: false, reason: ["the job changed while its app was started; nothing was launched", ...problems].join("; ") };
 
-      const diffFile = path.join(roundDir, DIFF_FILE);
-      fs.writeFileSync(diffFile, diff.patch);
-      const buildFile = path.join(jobDir, BUILD_FILE);
-      const shared = {
-        issue, round: launched.round, risk, surfaces: launched.surfaces, worktree: wt.path, branch: wt.branch, base: wt.base,
-        inputFile, diffFile, buildFile: fs.existsSync(buildFile) ? buildFile : null,
-        feedback: personFeedback(jobDir),
-      };
+    /** Writes what one reviewer is launched with. */
+    function prepare(name: string): { name: string; args: string[]; prompt: string; folder: string | null } {
+      const pinned = agents.get(name) as Agent;
+      // With no app up there is no browser either, and an agent is not told of tools it does not have.
+      const agent = app.kind === "up" ? pinned : { ...pinned, tools: pinned.tools.filter((t) => !PAGE_TOOLS.includes(t)) };
+      const agentsFile = path.join(work, `${name}.agents.json`);
+      fs.writeFileSync(agentsFile, agentsJson(agent, config, risk));
+      const open = earlier.get(name) as EarlierFinding[];
+      const openFile = path.join(jobDir, earlierFile(launched.round, name));
+      if (open.length > 0) fs.writeFileSync(openFile, renderEarlier(open));
 
-      runs = await Promise.all(todo.map(async (name) => {
-        const pinned = agents.get(name) as Agent;
-        // With no app up there is no browser either, and an agent is not told of tools it does not have.
-        const agent = app.kind === "up" ? pinned : { ...pinned, tools: pinned.tools.filter((t) => !PAGE_TOOLS.includes(t)) };
-        const agentsFile = path.join(work, `${name}.agents.json`);
-        fs.writeFileSync(agentsFile, agentsJson(agent, config, risk));
-        const open = earlier.get(name) as EarlierFinding[];
-        const openFile = path.join(jobDir, earlierFile(launched.round, name));
-        if (open.length > 0) fs.writeFileSync(openFile, renderEarlier(open));
+      const folder = path.join(roundDir, pageFolder(name));
+      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // from a run that was not accepted: its screenshots are not this one's
+      let browserFile: string | null = null;
+      if (looks(name) && app.kind === "up") {
+        fs.mkdirSync(folder);
+        browserFile = path.join(work, `${name}.mcp.json`);
+        fs.writeFileSync(browserFile, JSON.stringify(browserConfig(folder, app)));
+      }
 
-        const folder = path.join(roundDir, pageFolder(name));
-        fs.rmSync(folder, { recursive: true, force: true }); // from a run that was not accepted: its screenshots are not this one's
-        let browserFile: string | null = null;
-        if (looks(name) && app.kind === "up") {
-          fs.mkdirSync(folder);
-          browserFile = path.join(work, `${name}.mcp.json`);
-          fs.writeFileSync(browserFile, JSON.stringify(browserConfig(folder, app)));
-        }
+      const last = launched.verdicts.findLast((v) => v.agent === name && v.round < launched.round && v.raw !== undefined);
+      const prompt = reviewPrompt({
+        ...shared,
+        previousReview: last === undefined ? null : path.join(jobDir, reviewFile(last.round, name)),
+        earlier: open.length === 0 ? null : { file: openFile, count: open.length },
+        page: looks(name) ? { app, screenshots: folder } : null,
+      });
+      return { name, prompt, args: reviewArgs({ agent, agentsFile, jobDir, earlierCount: open.length, browserFile }), folder: browserFile === null ? null : folder };
+    }
 
-        const last = launched.verdicts.findLast((v) => v.agent === name && v.round < launched.round && v.raw !== undefined);
-        const prompt = reviewPrompt({
-          ...shared,
-          previousReview: last === undefined ? null : path.join(jobDir, reviewFile(last.round, name)),
-          earlier: open.length === 0 ? null : { file: openFile, count: open.length },
-          page: looks(name) ? { app, screenshots: folder } : null,
-        });
-        const stdout = await deps.runClaude(reviewArgs({ agent, agentsFile, jobDir, earlierCount: open.length, browserFile }), prompt, wt.path);
-        return {
-          name,
-          run: stdout === null ? { unreadable: "claude did not run to completion (spawn failure or timeout)" } : lastResult(stdout),
-          page: browserFile === null ? null : { folder, taken: keepScreenshots(folder, problems) },
-        };
-      }));
-    } finally {
-      if (app.kind !== "none") attempt(problems, "the branch's app may still be up", () => deps.app.stop(wt.path, appLog));
+    /** Runs one, and saves its result before anything else can fail: the money was spent. */
+    async function review({ name, args, prompt, folder }: ReturnType<typeof prepare>) {
+      const stdout = await deps.runClaude(args, prompt, wt.path);
+      const run: unknown = stdout === null ? { unreadable: "claude did not run to completion (spawn failure or timeout)" } : lastResult(stdout);
+      const rawFile = path.basename(saveRawResult(jobDir, run, `review-${lensOf(name)}`));
+      let page: Look | null = null;
+      if (folder !== null) {
+        try { page = { taken: keepScreenshots(folder, problems) }; } catch (e) { page = { unreadable: `its screenshots could not be read: ${e instanceof Error ? e.message : String(e)}` }; }
+      }
+      return { name, run, rawFile, page };
     }
 
     // Read the job only now: another process may have moved it while the reviewers ran.
     let job: Job = readJob(root, jobId(issue));
     if (movedSince(launched, job)) {
-      for (const r of runs) saveRawResult(jobDir, r.run, `review-${lensOf(r.name)}`); // the money was spent: keep the evidence
       return { ok: false, reason: ["the job changed while the reviewers ran; these results are for an older state and were not recorded", ...problems].join("; ") };
     }
 
     const at = deps.clock();
     const reviews: ReviewOutcome[] = [];
     const failed: { agent: string; reason: string }[] = [];
-    for (const { name, run, page } of runs) {
-      const rawFile = path.basename(saveRawResult(jobDir, run, `review-${lensOf(name)}`));
+    for (const { name, run, rawFile, page } of runs) {
       const open = earlier.get(name) as EarlierFinding[];
-      const accepted = acceptReview(run, open.length, page?.taken ?? null);
-      if (!accepted.ok) { failed.push({ agent: name, reason: accepted.reason }); continue; }
-      const { verdict, override } = decideReview(accepted.review, open);
+      const taken = page === null ? null : "taken" in page ? page.taken : [];
+      const accepted = acceptReview(run, open.length, taken);
+      const unread = page !== null && "unreadable" in page ? page.unreadable : null;
+      if (!accepted.ok) { failed.push({ agent: name, reason: unread ?? accepted.reason }); continue; }
+      const { verdict, override } = decideReview(accepted.review, open, looks(name) && app.kind === "down");
       const cost = (run as Record<string, unknown>)["total_cost_usd"];
       const costUsd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
       job = recordVerdict(job, name, verdict, at, undefined, costUsd);
       job = { ...job, verdicts: job.verdicts.map((v, i, all) => (i === all.length - 1 ? { ...v, raw: rawFile } : v)) };
       fs.writeFileSync(path.join(jobDir, reviewFile(job.round, name)), renderReview(name, accepted.review, verdict, override, open,
-        looks(name) ? renderPage(app, accepted.review.page, page?.taken ?? [], pageFolder(name)) : null));
+        looks(name) ? renderPage(app, accepted.review.page, taken ?? [], pageFolder(name)) : null));
       reviews.push({ agent: name, verdict, costUsd: costUsd ?? null });
     }
 

@@ -32,7 +32,7 @@ export type Role = (typeof ROLES)[number];
 /**
  * The only tools a read-only agent may list. This is an allowlist on purpose: a
  * denylist of "write tools" misses anything it did not think of (PowerShell, Monitor,
- * scheduling and remote-trigger tools, Agent, every mcp__ tool, tools added later).
+ * scheduling and remote-trigger tools, Agent, every other mcp__ tool, tools added later).
  * Anything not named here is refused; widening the set is a reviewed change to the
  * template.
  *
@@ -40,7 +40,7 @@ export type Role = (typeof ROLES)[number];
  * reads and writes nothing, and without it in the list Claude Code leaves the tool out,
  * ignores the schema, and still ends the run as `success` (observed, 2.1.332).
  *
- * The page tools act on the branch's own running app, in a browser that reaches nothing else (page-run.ts), and write
+ * The page tools act on the branch's own running app, in a browser limited to that app's origins (page-run.ts), and write
  * only screenshots, into the job folder.
  */
 export const READ_ONLY_TOOLS: readonly string[] = ["Read", "Grep", "Glob", "StructuredOutput", ...PAGE_TOOLS];

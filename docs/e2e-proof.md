@@ -346,12 +346,15 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
   - the session that merged #97 reported "fake completion notices" for that job's gate, review and approval. They were real: its log has a `task_notification` for each. It ignored them and moved the job only on what `job.ts` had recorded, so nothing went wrong
 
 ### #146 the UI and UX reviewers look at the page (2026-12-27): live reviews, not a fixture run
-- what ran: `runReviews` with live `claude` reviewers (2.1.358, risk low, so `sonnet`), the engine, the browser and a small page, in three throwaway repos at the same time. Only `reviewer-ui` and `reviewer-ux` were routed. No GitHub, intake, builder, gate or approver, so this is not a scenario pass
-- sound page (a table of two jobs): both APPROVE, 15 and 14 turns, $0.085 and $0.082
-- the same page with a 352 px left padding on the second column: both CHANGES. At 390 px "the Status column is entirely off-screen"; both name `web/style.css:7`. 13 turns each, $0.045 each
-- a library function in a repo that has a page: both APPROVE, "Not looked at", with the reason, and "Reviewed from the diff". 9 and 13 turns, $0.030 and $0.036
-- each run kept `desktop.png` (1280x800) and `phone.png` (390x844) for both reviewers that viewed the page, left the worktree clean and the port free, and took 32 to 35 s. The runs that overlapped got different ports
-- findings: on Windows a port held on `127.0.0.1`, `::1` or `0.0.0.0` alone read as free, and the health check was then answered by the other server (fixed with #146)
+- what ran: `runReviews` with live `claude` reviewers (2.1.358, risk low, so `sonnet`), the engine, the browser and a small page, each case in its own throwaway repo, side by side. Only `reviewer-ui` and `reviewer-ux` were routed. No GitHub, intake, builder, gate or approver, so this is not a scenario pass. Run twice, the second time with the prompts as the code review left them; the figures below are the second run
+- sound page (a table of two jobs): both APPROVE, 15 and 16 turns, $0.055 and $0.057
+- the same page with a 352 px left padding on the second column: both CHANGES. At 390 px "the Status column is entirely off screen"; both name `web/style.css:7`. 14 and 20 turns, $0.047 and $0.065
+- a library function in a repo that has a page: both APPROVE, "Not looked at", with the reason, and "Reviewed from the diff". 10 and 17 turns, $0.032 and $0.054
+- a branch whose server imports a file that is not there: no browser, both CHANGES, naming `web/server.mjs:3` and the error in `app.log`. 11 turns each, $0.062 and $0.059; 85 s, of which 60 is the engine waiting for the app
+- first run of the first three cases: the same verdicts, 9 to 15 turns, $0.030 to $0.085
+- each reviewer that viewed the page left `desktop.png` (1280x800) and `phone.png` (390x844). Every run left the worktree clean and the port free; the first three took 31 to 37 s. The runs that overlapped got different ports
+- the browser alone, tried with a Haiku agent on the pinned version: a screenshot named `../escape.png` was refused ("outside allowed roots"), and so was `https://example.com` (`ERR_BLOCKED_BY_CLIENT`)
+- findings: on Windows a port held on `127.0.0.1`, `::1` or `0.0.0.0` alone read as free, and the health check was then answered by the other server (fixed with #146). One finding gave a line's number in the diff instead of the file (all reviewers are now told which; not yet seen to work live)
 - open: a fixture job that changes a page. It needs a page and a `devServer` in the fixture and a re-install of the template with #146 in it
 
 ## Findings

@@ -33,7 +33,7 @@ what a machine cannot.
 - Weakened tests count against the branch. A test that was deleted, skipped, loosened, or made to pass by
   special-casing the input it is given is CHANGES at the least, whatever the lens says.
 - Judge the diff, not the code beside it. A fault that was there before the branch is not the branch's.
-- A finding names the file and the line it is about, says what is wrong and why it matters, and says what
+- A finding names the file and the line it is about (its number in the file, not in the diff), says what is wrong and why it matters, and says what
   would fix it, in as few words as will do. No finding for taste.
 
 ## Your earlier findings

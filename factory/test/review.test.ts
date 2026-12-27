@@ -11,7 +11,7 @@ import { cliAgents, loadAgents, modelFor, tierFor } from "../src/agents.ts";
 import { feedbackFiles } from "../src/build-launch.ts";
 import { acceptReview, decideReview, earlierFindings, nextAfterReview, renderEarlier, renderReview, reviewFile, reviewJsonSchema, type EarlierFinding } from "../src/review.ts";
 import { PAGE_TOOLS, type App } from "../src/page.ts";
-import { REVIEW_MAX_BUDGET_USD, REVIEW_MAX_TURNS, reviewArgs, reviewPrompt } from "../src/review-launch.ts";
+import { PAGE_REVIEW_MAX_TURNS, REVIEW_MAX_BUDGET_USD, REVIEW_MAX_TURNS, reviewArgs, reviewPrompt } from "../src/review-launch.ts";
 import { branchDiff } from "../src/review-observe.ts";
 import { runReviews, type ReviewRunDeps } from "../src/review-run.ts";
 import { route } from "../src/route.ts";
@@ -278,6 +278,7 @@ describe("launch flags", () => {
     const next = (flag: string) => a[a.indexOf(flag) + 1];
     assert.ok(a.includes("--strict-mcp-config"), "the user's own MCP servers stay out");
     assert.equal(next("--mcp-config"), "/w/ui.mcp.json");
+    assert.equal(next("--max-turns"), String(PAGE_REVIEW_MAX_TURNS));
     assert.equal(next("--tools"), "Read,Grep,Glob,StructuredOutput");
     assert.deepEqual(next("--allowedTools")?.split(","), [...PAGE_TOOLS]);
     assert.ok(JSON.parse(next("--json-schema") as string).required.includes("page"));
@@ -480,20 +481,56 @@ describe("runReviews", () => {
 
     it("an app that did not come up, and a repo without one: the review rests on the diff and says so, with no browser tool", async () => {
       const plain = { ...both(approve), "reviewer-ui": approve, "reviewer-ux": approve };
-      for (const [app, said, stops] of [[{ kind: "down", log: "/j/app.log" }, /did not come up \(app\.log\)/, 1], [{ kind: "none" }, /starts no app/, 0]] as const) {
+      for (const [app, said, stops, stage] of [[{ kind: "down", log: "/j/app.log" }, /did not come up \(app\.log\)/, 1, "needs-human"], [{ kind: "none" }, /starts no app/, 0, "approve"]] as const) {
         const { root, jobDir } = setup({}, "low", "ui");
         const s = withApp(app, plain);
         const seen: string[] = [];
         const run = s.deps.runClaude;
         s.deps.runClaude = (a, p, c) => { seen.push(fs.readFileSync(a[a.indexOf("--agents") + 1] as string, "utf8")); return run(a, p, c); };
         const r = await runReviews(root, 7, config, s.deps, now);
-        assert.ok(r.ok && r.stage === "approve", JSON.stringify(r));
+        assert.ok(r.ok && r.stage === stage, JSON.stringify(r));
         assert.ok(seen.every((j) => !(Object.values(JSON.parse(j) as Record<string, { tools: string[] }>)[0]!.tools).some((t) => t.startsWith("mcp__"))));
         const text = fs.readFileSync(path.join(jobDir, "round-1/review-ui.md"), "utf8");
         assert.match(text, said);
         assert.match(text, /Reviewed from the diff\./);
+        if (app.kind === "down") assert.match(text, /^VERDICT: ESCALATE[\s\S]*nobody looked at the page: APPROVE became ESCALATE/, "the spine does not take an APPROVE of a page nobody saw");
         assert.equal(s.log.filter((l) => l.startsWith("stop")).length, stops);
       }
+    });
+
+    it("a screenshot that cannot be read costs that reviewer alone, and every result is on disk", async (t) => {
+      const { root, jobDir } = setup({}, "low", "ui");
+      const s = withApp(up);
+      const read = fs.readFileSync;
+      t.mock.method(fs, "readFileSync", ((file: fs.PathOrFileDescriptor, ...rest: []) => {
+        if (/page-ui.*phone\.png$/.test(String(file))) throw Object.assign(new Error("EBUSY: locked"), { code: "EBUSY" });
+        return read(file, ...rest);
+      }) as typeof fs.readFileSync);
+      const r = await runReviews(root, 7, config, s.deps, now);
+      assert.ok(r.ok, JSON.stringify(r));
+      assert.deepEqual(r.failed.map((f) => [f.agent, /screenshots.*EBUSY/.test(f.reason)]), [["reviewer-ui", true]]);
+      assert.equal(r.reviews.length, 3);
+      assert.ok(fs.existsSync(path.join(jobDir, "review-ui-raw.json")));
+
+      const aimed = setup({}, "low", "ui");
+      const stopped = result(good({ verdict: "ESCALATE", injection_suspected: true, page: { outcome: "could-not-view", saw: "I stopped.", screenshots: [] } }));
+      const i = await runReviews(aimed.root, 7, config, withApp(up, { ...looked, "reviewer-ui": stopped }).deps, now);
+      assert.ok(i.ok && i.stage === "needs-human", "a suspected injection counts all the same");
+    });
+
+    it("when one run throws, the app stays up until the others have ended, and their results are kept", async () => {
+      const { root, jobDir } = setup({}, "low", "ui");
+      const s = withApp(up);
+      const run = s.deps.runClaude;
+      s.deps.runClaude = async (a, p, c) => {
+        if (a.includes("reviewer-spec")) throw new Error("boom");
+        await new Promise((done) => setTimeout(done, 20));
+        return run(a, p, c);
+      };
+      s.deps.app.stop = () => { s.log.push("stop"); throw new Error("pid 7 did not stop"); };
+      await assert.rejects(runReviews(root, 7, config, s.deps, now), /boom.*still be up: pid 7/);
+      assert.equal(s.log.at(-1), "stop");
+      for (const lens of ["ui", "ux", "standards"]) assert.ok(fs.existsSync(path.join(jobDir, `review-${lens}-raw.json`)), lens);
     });
 
     it("refuses before any spend, recording nothing, when the app cannot be started", async () => {
@@ -529,6 +566,11 @@ describe("runReviews", () => {
       assert.ok(!r.ok && /changed while its app/.test(r.reason));
       assert.deepEqual(s.log, ["start /wt", "stop /wt"]);
       assert.equal(readJob(root, "issue-7").stage, "needs-human");
+
+      writeJob(root, { ...readJob(root, "issue-7"), stage: "review" });
+      s.deps.app.stop = () => { throw new Error("pid 7 did not stop"); };
+      const stuck = await runReviews(root, 7, config, s.deps, now);
+      assert.ok(!stuck.ok && /changed while its app.*still be up: pid 7/.test(stuck.reason), JSON.stringify(stuck));
     });
   });
 

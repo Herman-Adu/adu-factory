@@ -14,9 +14,8 @@ if (folder === undefined) {
   console.error("usage: page-browser <folder>");
   process.exit(2);
 }
-// `--ignore-https-errors`: a local app often has a certificate of its own, and only the app's origins can be reached.
-const [cmd, ...args] = browserCommand("--headless", "--isolated", "--browser", "chromium", "--ignore-roots", "--ignore-https-errors", "--output-dir", ".") as [string, ...string[]];
-const options = { cwd: folder, stdio: "inherit", windowsHide: true } as const;
-const child = process.platform === "win32" ? spawn([cmd, ...args].join(" "), { ...options, shell: true }) : spawn(cmd, args, options);
+// `--ignore-https-errors`: a local app often has a certificate of its own, and the browser carries no login or secret to lose.
+const { command, args, shell } = browserCommand("--headless", "--isolated", "--browser", "chromium", "--ignore-roots", "--ignore-https-errors", "--output-dir", ".");
+const child = spawn(command, args, { cwd: folder, stdio: "inherit", windowsHide: true, shell });
 child.once("error", (e) => { console.error(e.message); process.exit(1); });
 child.once("exit", (code) => process.exit(code ?? 1));

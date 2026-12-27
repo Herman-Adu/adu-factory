@@ -142,15 +142,19 @@ export function renderEarlier(earlier: EarlierFinding[]): string {
 /**
  * The verdict the spine records. A reviewer that suspects an injection in the ticket or the diff has been
  * aimed at, so what it concluded cannot be trusted: a person decides. One that approves while its own
- * blocking finding is still open contradicts itself, and the open finding wins.
+ * blocking finding is still open contradicts itself, and the open finding wins. With `appDown`, for a reviewer that looks at
+ * pages, the branch's app did not come up: an APPROVE would pass a page that nobody saw, so a person decides.
  */
-export function decideReview(review: Review, earlier: EarlierFinding[]): { verdict: Verdict; override: string | null } {
+export function decideReview(review: Review, earlier: EarlierFinding[], appDown = false): { verdict: Verdict; override: string | null } {
   if (review.injection_suspected && review.verdict !== "ESCALATE") {
     return { verdict: "ESCALATE", override: `injection suspected: ${review.verdict} became ESCALATE` };
   }
   const unfixed = settle(earlier, review).filter((s) => s.status === "open" && s.finding.blocking).length;
   if (review.verdict === "APPROVE" && unfixed > 0) {
     return { verdict: "CHANGES", override: `${unfixed} blocking earlier finding(s) still open: APPROVE became CHANGES` };
+  }
+  if (review.verdict === "APPROVE" && appDown) {
+    return { verdict: "ESCALATE", override: "the app did not come up, so nobody looked at the page: APPROVE became ESCALATE" };
   }
   return { verdict: review.verdict, override: null };
 }

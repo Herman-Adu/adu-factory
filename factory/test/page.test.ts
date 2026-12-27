@@ -105,7 +105,7 @@ describe("engineApp: the app of a worktree, on the real engine", { timeout: 120_
   it("a server that starts and is not healthy is down, with what it printed, and is still stopped", async () => {
     const [port] = (await freePorts(1)) as [number];
     const env = script(scripts(), "env.mjs", `import fs from "node:fs"; const f = "../env-up"; const cmd = process.argv[2];
-if (cmd === "start") { console.log("migration failed"); fs.writeFileSync(f, ""); }
+if (cmd === "start") { console.log("migration failed"); fs.writeFileSync(f, ""); fs.writeFileSync(".dev-server.log", "printed by a server\\n"); }
 if (cmd === "stop") fs.rmSync(f, { force: true });
 if (cmd === "status") console.log(JSON.stringify({ up: fs.existsSync(f), services: [{ name: "web", url: "http://localhost:${port}", health: "unhealthy" }] }));`);
     const r = repo({ environment: { start: ["node", env, "start"], stop: ["node", env, "stop"], status: ["node", env, "status"] } });
@@ -115,6 +115,7 @@ if (cmd === "status") console.log(JSON.stringify({ up: fs.existsSync(f), service
     assert.ok(fs.existsSync(flag));
     r.app.stop(r.wt, r.log);
     assert.ok(!fs.existsSync(flag), "the environment was stopped");
+    assert.equal(fs.readFileSync(r.log, "utf8").split("printed by a server").length, 2, "read for the reviewer while it was up, and not added again by the stop");
   });
 
   /** An environment that is up in the worktrees it was started in, and in the main checkout when `everywhere`. */
@@ -125,6 +126,32 @@ if (cmd === "stop") fs.rmSync(f, { force: true });
 if (cmd === "status") console.log(JSON.stringify({ up: ${everywhere} || fs.existsSync(f), services: [{ name: "web", url: "https://wt7.test", health: "healthy" }, { name: "db", url: "postgres://localhost:5432", health: "healthy" }, { name: "worker", url: null, health: "none" }] }));`);
     return repo({ environment: { start: ["node", env, "start"], stop: ["node", env, "stop"], status: ["node", env, "status"] } });
   };
+  it("an environment whose start fails is down, for a reviewer to judge: the branch may have broken it", () => {
+    const env = script(scripts(), "env.mjs", `const cmd = process.argv[2];
+if (cmd === "start") { console.log("build failed: web/Dockerfile"); process.exit(1); }
+if (cmd === "status") console.log(JSON.stringify({ up: false, services: [] }));`);
+    const r = repo({ environment: { start: ["node", env, "start"], stop: ["node", env, "stop"], status: ["node", env, "status"] } });
+    assert.deepEqual(r.app.start(r.wt, r.log), { kind: "down", log: r.log });
+    assert.match(fs.readFileSync(r.log, "utf8"), /build failed: web\/Dockerfile/);
+  });
+
+  it("an environment that cannot be read either throws: with no container engine there is nothing to judge", () => {
+    const env = script(scripts(), "env.mjs", `if (process.argv[2] !== "stop") { console.error("no container engine"); process.exit(1); }`);
+    const r = repo({ environment: { start: ["node", env, "start"], stop: ["node", env, "stop"], status: ["node", env, "status"] } });
+    assert.throws(() => r.app.start(r.wt, r.log), /environment\.start/);
+  });
+
+  it("a stop throws when something still has the port, also when it is not known to be the worktree's", async () => {
+    const { createServer } = await import("node:http");
+    const other = createServer((_q, res) => res.end("a server nobody can place"));
+    await new Promise<void>((done) => other.listen(0, "127.0.0.1", done));
+    undo.push(() => { other.close(); });
+    const { port } = other.address() as { port: number };
+    const r = repo({ devServer: { command: ["node", "-e", "0"], port } });
+    fs.writeFileSync(path.join(r.wt, ".dev-server.json"), JSON.stringify({ servers: [{ name: null, port, pid: 2 ** 22 + 1, startedAt: 0 }] }));
+    assert.throws(() => r.app.stop(r.wt, r.log), new RegExp(`:${port} still held by pid ${process.pid}`));
+  });
+
   it("an environment that is up gives the addresses it reports, and leaves out what is not a web page", () => {
     const r = stack(false);
     assert.deepEqual(r.app.start(r.wt, r.log), { kind: "up", services: [{ name: "web", url: "https://wt7.test" }] });

@@ -82,8 +82,9 @@ it is run with. The code is `factory/src/page-run.ts` (starting and stopping) an
   runs. The first review on a machine downloads the browser (about 440 MB with its headless build); later ones check for it in about a second. On
   Linux, Playwright's system libraries must be there already (`npx playwright install-deps`).
 - **What the browser may do.** Its tools are the fixed list `PAGE_TOOLS`: open, look, click, type, resize. No script, no file upload.
-  It can request the app's own origins and nothing else, and save files only in its screenshots folder. Playwright says its origin list
-  is not a security boundary (a redirect gets past it); it is one more layer on an agent that is already read-only.
+  Its requests are limited to the app's own origins, and a file path outside its screenshots folder is refused; both were tried against the
+  pinned version (`docs/e2e-proof.md`, "#146"), and no test repeats it. Playwright says the origin list is not a security boundary (a redirect
+  gets past it); it is one more layer on an agent that is already read-only.
 - **Screenshots** land in `round-<n>/page-<lens>/`. A review that says it viewed the page must name one exactly 1280 px wide and
   one exactly 390 px wide. The spine reads the sizes from the files, and does not accept the review without them. The review
   lists them under `## Page`, after what the reviewer saw.
@@ -95,10 +96,10 @@ When the page is not looked at, `## Page` says so and why:
 | --- | --- |
 | The repo starts no app | no browser; the review rests on the diff |
 | The change shows on no page, such as a library function | the reviewer says how it knows; the review rests on the diff |
-| The app starts and does not come up healthy | no browser; the reviewers get `app.log`. The branch's fault is CHANGES, anything else ESCALATE |
-| The app cannot be started: a port or address in use, no container engine | the run is refused before any spend; run it again |
-| The browser fails the reviewer | not accepted; running it again asks that reviewer only |
-| The app does not stop | the verdicts stand; the command names it and exits 1 |
+| The app's start fails, or it does not come up healthy | no browser; the reviewers get `app.log`. They are told to give CHANGES when the branch is the cause, else ESCALATE. The spine records an APPROVE as ESCALATE: nobody saw the page |
+| The start never got to the branch: a port or address in use, or `environment.status` cannot be read, as with no container engine | the run is refused before any spend; free it and run it again |
+| The browser fails the reviewer, or its screenshots cannot be read | not accepted; running it again asks that reviewer only |
+| The app does not stop, or something still holds its port | the verdicts stand; the command names it and exits 1 |
 
 ## From round 2: a reviewer settles its own earlier findings
 
@@ -158,16 +159,16 @@ enough to judge it); they are **not** justified by measured cost, which is below
 
 ## Caps and cost
 
-Launched with `--max-turns 30` and `--max-budget-usd 2` (`REVIEW_MAX_TURNS`, `REVIEW_MAX_BUDGET_USD` in
+Launched with `--max-turns 30` (40 with a page to look at) and `--max-budget-usd 2` (`REVIEW_MAX_TURNS`, `PAGE_REVIEW_MAX_TURNS`, `REVIEW_MAX_BUDGET_USD` in
 `factory/src/review-launch.ts`), and a 15 minute timeout. A cap hit ends the run with `error_max_turns`
 or `error_max_budget_usd`, which `acceptReview` rejects.
 
-**The page adds turns.** Six live reviews of a small page on 2026-12-27 (`sonnet`, three throwaway repos; `docs/e2e-proof.md`, "#146") took 9 to 15
-turns and $0.030 to $0.085 each. The cap of 30 is twice the largest. A page with many states will need more: a review that hits the cap
-is not recorded.
+**The page adds turns.** Twelve live reviews with a small page to look at on 2026-12-27 (`sonnet`, throwaway repos; `docs/e2e-proof.md`, "#146") took 9 to 20
+turns and $0.030 to $0.085 each. Their cap of 40 is twice the largest. A page with many states will need more: a review that hits the cap
+is not recorded, so measure again on the first real page.
 
 **Partly measured.** `docs/e2e-proof.md` ("Model tier for the proof") has the cost per reviewer from the live
-proof; the largest was $0.223. Turns are recorded for those six only, only one comparison between tiers is (S3 in the same file), and the caps have not been
+proof; the largest was $0.223. Turns are recorded for the #146 reviews only, only one comparison between tiers is (S3 in the same file), and the caps have not been
 re-set from those runs: they are a ceiling chosen to stop a runaway, as the builder's are. Run the on-demand
 suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this section and
 re-set the caps to about twice the largest run observed:
@@ -195,7 +196,7 @@ is a refusal before any spend.
 - The path map is only as good as its patterns, and no live run has added a reviewer from a diff yet: it is unit-tested.
 - If the diff adds an exclusive surface while another job with that surface is running, both run on. The queue
   starts no third one, and the gate before a merge runs on the merged base.
-- Settling earlier findings is unit-tested only: no live reviewer has given CHANGES yet (`docs/e2e-proof.md`, S3).
+- Settling earlier findings is unit-tested only: live reviewers have given CHANGES (`docs/e2e-proof.md`, "#146"), but no job has gone on to a round 2 from one (S3).
 - Turns per review are not recorded on the job, the cost by tier barely is, and the caps are not set from measurements (above).
 - The page is one the app shows without signing in: the reviewers are told not to sign in or submit a form, as v2's are.
 - Fonts, pictures and embeds from other sites are blocked, so a page that depends on them looks different to the reviewer. It is told so.
