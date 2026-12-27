@@ -2,7 +2,8 @@
 
 ## Work chain
 
-One issue, one worktree, one PR. The stations are user-invoked, in order:
+One issue, one worktree, one PR (a ticket labelled `no-diff` has neither:
+`docs/agents/rungs.md`). The stations are user-invoked, in order:
 `/start-work <n>`, `/implement <n> in <worktree path>`, `/make-pr`,
 `/resolve-review-suggestions <pr>`, then `/finish-work <n>` from the main
 checkout, never from inside the worktree it removes. The PR stays a draft until

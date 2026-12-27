@@ -90,8 +90,8 @@ There is no `implement`, `make-pr` or `finish-work` for it.
 
 A branch of the issue that has commits `origin/<base>` lacks, or a worktree, is named in a
 `note:` under the rungs: either the ticket does have a diff, so take the label off and
-the usual rungs are back, or the branch is a leftover. The script sees the branches in this
-clone and those last fetched from `origin`, not one pushed since from elsewhere.
+the usual rungs are back, or the branch is a leftover. The script reads the branches of this
+clone and asks `origin` for its own; when `origin` does not answer it says so on stderr.
 
 When the label cannot be read, the script says so on stderr, prints the usual rungs, and
 `create` goes on.
@@ -103,8 +103,8 @@ When the label cannot be read, the script says so on stderr, prints the usual ru
 - **Paths** are real: the worktree and the canonical root come from git, never a
   bare skill name or a branch switch.
 - Leading slashes are omitted on purpose: the station lines are a format, not
-  commands to run. The exceptions are the indented commands under an unticked
-  `finish-work`, two ways to run it, meant to be pasted:
+  commands to run. The exceptions are the indented commands: the one that closes a
+  `no-diff` ticket (above), and those under an unticked `finish-work`, two ways to run it, meant to be pasted:
   under `terminal:`, `cd <root>; node scripts/worktree.mjs finish <issue>`;
   under `Claude Code:`, `/finish-work <issue>`, in a session at the canonical root.
   In `copilot` mode, while the PR is open and its head sha is known, a second

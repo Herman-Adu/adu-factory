@@ -315,7 +315,7 @@ export function checkScripts(probe: Probe, pm: PackageManager | null, steps: str
     : fail(name, `package.json has no script ${problems.join(", ")}`, "add the script, or name the one this repo has")];
 }
 
-/** The labels the factory and the work chain read: install creates them, and they must exist on the repo. */
+/** The labels install creates and the doctor asks for: the factory's, and the work chain's `no-diff`. */
 export const wantedLabels = (config: Pick<Config, "queueLabel" | "waitingLabels">): string[] => [config.queueLabel, ...config.waitingLabels, NO_DIFF_LABEL];
 
 /** Every wanted label exists on the repo. */

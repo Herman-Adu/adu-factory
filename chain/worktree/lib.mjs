@@ -87,6 +87,9 @@ export const NO_DIFF_LABEL = "no-diff";
 /** Whether an issue, as the REST API gives it, carries that label. */
 export const isNoDiff = (issue) => (issue.labels ?? []).some((l) => l.name === NO_DIFF_LABEL);
 
+/** Who an issue is assigned to. */
+export const logins = (issue) => (issue.assignees ?? []).map((a) => a.login);
+
 /** Matches the branch of an issue, whatever its type. */
 export const issueBranch = (issue) => new RegExp(`^[a-z]+/${issue}-`);
 

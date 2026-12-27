@@ -268,7 +268,7 @@ if (dryRun) {
   if (chainConfig === null && chain.config === "kept") {
     console.log(`\nproposed in place of the ${CONFIG} the new scripts cannot read; bring over the settings that still apply:\n${worktreeConfigStarter(fs.readFileSync(path.join(template, "chain/templates", CONFIG), "utf8"), pm, scripts).trimEnd()}`);
   }
-  console.log("\nThe install also lists factory/jobs/ in .gitignore and creates the queue, waiting and no-diff labels on GitHub, where missing.");
+  console.log("\nThe install also lists factory/jobs/ in .gitignore and creates these labels on GitHub, where missing: the queue and waiting labels of factory/config.json, and no-diff.");
 }
 if (problems.length > 0) fail(`${dryRun ? "the install would stop" : "stopped, nothing was changed"}:\n${problems.map((b) => `- ${b}`).join("\n")}${dryRun ? "" : "\nSee everything it would do: add --dry-run"}`);
 if (dryRun) process.exit(0);
@@ -354,7 +354,7 @@ try {
   });
   console.log(setup.gitignoreAdded.length > 0 ? `install: added ${setup.gitignoreAdded.join(", ")} to .gitignore` : "install: .gitignore already lists factory/jobs/");
   if (setup.labelsCreated === null) console.warn(`install: warning: labels were not set up (${setup.labelsError}); the doctor below says what is missing`);
-  else console.log(setup.labelsCreated.length > 0 ? `install: created the label(s) ${setup.labelsCreated.join(", ")}` : "install: the queue, waiting and no-diff labels already exist");
+  else console.log(setup.labelsCreated.length > 0 ? `install: created the label(s) ${setup.labelsCreated.join(", ")}` : `install: the labels ${wantedLabels(config).join(", ")} already exist`);
 }
 
 console.log(leftoversReport(leftovers, takenScripts));

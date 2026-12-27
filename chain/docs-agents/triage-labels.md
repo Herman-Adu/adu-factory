@@ -24,4 +24,4 @@ chain then makes no worktree and prints a ladder of its own (`docs/agents/rungs.
 installer creates this label.
 
 `ready-for-agent` is for the work chain only. The factory queues a different label,
-`ready-for-factory` (`queueLabel` in `factory/config.json`), and refuses a ticket carrying both.
+`ready-for-factory` (`queueLabel` in `factory/config.json`), and refuses a ticket carrying both, or its own label and `no-diff`.

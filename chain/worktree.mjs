@@ -44,7 +44,7 @@ import { renderNoDiffRungs, renderRungs } from "./worktree/rungs.mjs";
 import { finish, LIMITS, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
 import { claim, reportNext } from "./worktree/next.mjs";
-import { branchFromIssue, branchPr, failure, finishedPr, isInside, isNoDiff, issueBranch, isValidBranch, nestingProblem, NO_DIFF_LABEL, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
+import { branchFromIssue, branchPr, failure, finishedPr, isInside, isNoDiff, issueBranch, isValidBranch, logins, nestingProblem, NO_DIFF_LABEL, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
 
 // A stalled git or gh must not outlive the wait that asked for it: every subprocess is capped at
 // the time left in the current wait (finish's `waitFor` sets the deadline), and at two minutes
@@ -626,18 +626,31 @@ function reviewThreads(root, pr) {
   return nodes;
 }
 
-/** The branches of an issue that this clone knows, here or as last fetched from origin, that have commits origin/<base> lacks or a worktree. */
-function workOf(issue, root, base) {
+/** The heads on origin for an issue, name to sha: asked of origin, since a tracking ref may be missing or outlive its branch. */
+function headsOnOrigin(issue, root) {
+  let out;
+  try {
+    out = git(["ls-remote", "--heads", "origin", `refs/heads/*/${issue}-*`], root);
+  } catch (e) {
+    console.error(`worktree: could not read the branches on origin (${failure(e)}); only those of this clone are reported`);
+    return new Map();
+  }
+  return new Map(out.split("\n").filter(Boolean).map((l) => l.split("\t")).map(([sha, ref]) => [ref.replace("refs/heads/", ""), sha]));
+}
+
+/** The branches of an issue, here or on origin, that have commits origin/<base> lacks, or a worktree. */
+function strayBranches(issue, root, base) {
   const ofIssue = issueBranch(issue);
   const trees = new Map(listTrees(root).map((t) => [t.branch, path.resolve(t.path)]));
-  const refs = git(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"], root).split("\n");
-  const names = new Set(refs.map((r) => r.replace(/^refs\/(heads|remotes\/origin)\//, "")).filter((n) => ofIssue.test(n)));
+  const here = git(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], root).split("\n");
+  const onOrigin = headsOnOrigin(issue, root);
+  const names = new Set([...here, ...onOrigin.keys()].filter((n) => ofIssue.test(n)));
   const ahead = (name) => {
-    const tips = [`refs/heads/${name}`, `refs/remotes/origin/${name}`].filter((r) => refs.includes(r));
+    const tips = [...(here.includes(name) ? [`refs/heads/${name}`] : []), ...(onOrigin.has(name) ? [onOrigin.get(name)] : [])];
     try {
       return Number(git(["rev-list", "--count", ...tips, "--not", `refs/remotes/origin/${base}`], root));
     } catch {
-      return null; // reported as uncounted
+      return null; // a commit this clone has not fetched: reported as uncounted
     }
   };
   return [...names].map((name) => ({ name, ahead: ahead(name), worktree: trees.get(name) ?? null })).filter((b) => b.ahead !== 0 || b.worktree);
@@ -649,7 +662,8 @@ function rungsText(issue) {
   const { base, review } = loadConfig(root);
   const noDiff = noDiffIssue(root, issue);
   if (noDiff) {
-    return renderNoDiffRungs({ issue, root, base, claimedBy: (noDiff.assignees ?? []).map((a) => a.login), closed: noDiff.state === "closed", branches: workOf(issue, root, base) });
+    const repo = noDiff.repository_url.split("/repos/")[1]; // the repo that was read, so the one to close it in
+    return renderNoDiffRungs({ issue, repo, base, claimedBy: logins(noDiff), closed: noDiff.state === "closed", branches: strayBranches(issue, root, base) });
   }
   const ofIssue = issueBranch(issue);
   const tree = listTrees(root).find((w) => w.branch && ofIssue.test(w.branch));

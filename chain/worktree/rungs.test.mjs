@@ -188,8 +188,8 @@ describe("renderRungs finish commands", () => {
 });
 
 describe("renderNoDiffRungs", () => {
-  const ticket = { issue: 199, root: "C:\\repo\\adu-dev", base: "main", claimedBy: ["me"], closed: false, branches: [] };
-  const close = '      cd C:\\repo\\adu-dev; gh api --silent -X PATCH "repos/{owner}/{repo}/issues/199" -f state=closed -f state_reason=completed';
+  const ticket = { issue: 199, repo: "o/r", base: "main", claimedBy: ["me"], closed: false, branches: [] };
+  const close = '      gh api --silent -X PATCH "repos/o/r/issues/199" -f state=closed -f state_reason=completed';
 
   it("claimed: start-work is ticked, the work is next, and the block says how to close", () => {
     expect(renderNoDiffRungs(ticket).split("\n")).toEqual([
@@ -209,9 +209,13 @@ describe("renderNoDiffRungs", () => {
 
   it("closed: every rung is ticked, claimed or not, and there is nothing left to run", () => {
     const out = renderNoDiffRungs({ ...ticket, claimedBy: [], closed: true }).split("\n");
-    expect(out[0]).toBe("Rungs for Issue 199   ← next: none");
-    expect(out.length).toBe(5);
-    expect(out.slice(2).every((l) => l.includes("  ✔"))).toBe(true);
+    expect(out).toEqual([
+      "Rungs for Issue 199   ← next: none",
+      "",
+      "start-work #199  ✔",
+      "work #199 — labelled `no-diff`: no worktree and no PR, the result goes on the issue as a comment  ✔",
+      "close #199 — once the result is on the issue  ✔",
+    ]);
   });
 
   it("a branch is reported with what it holds and what to do, also when closed or uncounted", () => {
@@ -219,7 +223,7 @@ describe("renderNoDiffRungs", () => {
     const out = renderNoDiffRungs({ ...ticket, closed: true, branches });
     expect(out).toContain("← next: none");
     expect(out).toContain("note: feat/199-x has 2 commits not on origin/main, in C:\\wt\n");
-    expect(out).toContain("note: fix/199-y has commits that could not be counted against origin/main\n");
+    expect(out).toContain("note: fix/199-y has commits that could not be counted against origin/main (git fetch origin, then print this again)\n");
     expect(out).toContain("note: fix/199-z has 0 commits not on origin/main, in C:\\z\n");
     expect(out).toMatch(/take the `no-diff` label off for the usual rungs, or remove what is not needed$/);
   });

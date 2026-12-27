@@ -27,16 +27,14 @@ const threadNote = (open, resolved) => (open > 0 ? `(blocked: ${open} unresolved
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
 
-/** The start of a pasted command line that has to run at the canonical root. */
-const atRoot = (root) => `cd ${/\s/.test(root) ? `"${root}"` : root};`;
-
 /**
  * What the owner pastes for finish-work, by where they paste it: in a terminal the plain command (and in
  * copilot mode the waiver form with the live head sha), in Claude Code the station. Each label has its
  * own line, so a whole command line copies clean.
  */
 function finishLines(s, hasPr) {
-  const cmds = [`${atRoot(s.root)} node scripts/worktree.mjs finish ${s.issue}`];
+  const root = /\s/.test(s.root) ? `"${s.root}"` : s.root;
+  const cmds = [`cd ${root}; node scripts/worktree.mjs finish ${s.issue}`];
   if (s.review !== "local" && hasPr && !s.merged && FULL_SHA.test(s.headSha ?? "")) {
     cmds.push(`node scripts/worktree.mjs finish ${s.issue} --waive-review "<reason>" --head ${s.headSha}`);
   }
@@ -118,7 +116,7 @@ export function renderRungs(s) {
 /** One line per branch the ticket should not have, then what to do about them; nothing when there are none. */
 function branchNotes(branches, base) {
   if (!branches.length) return [];
-  const held = (ahead) => (ahead === null ? `commits that could not be counted against origin/${base}` : `${ahead} commit${ahead === 1 ? "" : "s"} not on origin/${base}`);
+  const held = (ahead) => (ahead === null ? `commits that could not be counted against origin/${base} (git fetch origin, then print this again)` : `${ahead} commit${ahead === 1 ? "" : "s"} not on origin/${base}`);
   return [
     "",
     ...branches.map((b) => `note: ${b.name} has ${held(b.ahead)}${b.worktree ? `, in ${b.worktree}` : ""}`),
@@ -128,8 +126,9 @@ function branchNotes(branches, base) {
 
 /**
  * The block for a ticket labelled `no-diff`. Nothing records that the work is done except the closed
- * issue, so the last two rungs are ticked together.
- * @param {{ issue: number|string, root: string, base: string, claimedBy: string[], closed: boolean,
+ * issue, so the last two rungs are ticked together. The command that closes it names `repo` (owner/name)
+ * outright: with gh's {owner}/{repo} it would close the same number in whatever repo it is pasted in.
+ * @param {{ issue: number|string, repo: string, base: string, claimedBy: string[], closed: boolean,
  *   branches: { name: string, ahead: number|null, worktree: string|null }[] }} s  `branches`: the ones the issue has all the same; `ahead` is null when it could not be counted.
  */
 export function renderNoDiffRungs(s) {
@@ -140,7 +139,7 @@ export function renderNoDiffRungs(s) {
       name: "close",
       done: s.closed,
       text: `close #${s.issue} — once the result is on the issue`,
-      detail: ["terminal:", `  ${atRoot(s.root)} gh api --silent -X PATCH "repos/{owner}/{repo}/issues/${s.issue}" -f state=closed -f state_reason=completed`],
+      detail: ["terminal:", `  gh api --silent -X PATCH "repos/${s.repo}/issues/${s.issue}" -f state=closed -f state_reason=completed`],
     },
   ];
   return [block(s.issue, rungs), ...branchNotes(s.branches, s.base)].join("\n");

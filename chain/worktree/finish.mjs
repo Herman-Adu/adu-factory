@@ -87,7 +87,7 @@ export async function finish(issue, env, { waiver } = {}) {
     const open = mine.find((p) => p.state === "open");
     if (open) throw new Stop(`PR #${open.number} is open but its worktree is gone, so there is nothing to check it against`, `reattach the branch: git worktree add <path> ${open.head.ref} (if the local branch is absent: git fetch origin ${open.head.ref}, then git worktree add --track -b ${open.head.ref} <path> origin/${open.head.ref}), then ${again}`);
     listed = finishedPr(prs, issue);
-    if (!listed) throw new Stop(`issue #${issue} has no worktree and no merged PR`, "nothing to finish; check the issue number");
+    if (!listed) throw new Stop(`issue #${issue} has no worktree and no merged PR`, "nothing to finish; check the issue number. A ticket labelled `no-diff` is closed on GitHub instead: the rung block has the command");
   }
   const pr = env.api([`repos/{owner}/{repo}/pulls/${listed.number}`]);
   const branch = pr.head.ref;

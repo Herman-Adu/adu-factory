@@ -10,7 +10,7 @@ import { tempDir } from "../test-fixtures.mjs";
 import { beforeEach, describe, expect, it } from "../test-kit.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
-const LABELLED = { number: 7, title: "x", state: "open", labels: [{ name: "enhancement" }, { name: "no-diff" }], assignees: [{ login: "me" }] };
+const LABELLED = { number: 7, title: "x", state: "open", repository_url: "https://api.github.com/repos/o/r", labels: [{ name: "enhancement" }, { name: "no-diff" }], assignees: [{ login: "me" }] };
 const PLAIN = { ...LABELLED, labels: [{ name: "enhancement" }] };
 
 let base;
@@ -77,6 +77,17 @@ describe("worktree.mjs rungs and the no-diff label", () => {
     expect(closed.stdout).not.toContain("note:");
   });
 
+  it("the command that closes it names the repo the ticket was read from", () => {
+    expect(run(LABELLED, "rungs", "7").stdout).toContain('gh api --silent -X PATCH "repos/o/r/issues/7" -f state=closed');
+  });
+
+  it("finish refuses it and points at that command", () => {
+    const res = run(LABELLED, "finish", "7");
+    expect(res.status).toBe(3);
+    expect(res.stderr).toMatch(/labelled `no-diff` is closed on GitHub instead/);
+    expect(res.stdout).toContain('"repos/o/r/issues/7"');
+  });
+
   it("reports a branch with commits, in its worktree", () => {
     git(repo, "worktree", "add", "-q", "-b", "feat/7-x", treePath());
     git(treePath(), "commit", "-q", "--allow-empty", "-m", "work");
@@ -95,6 +106,35 @@ describe("worktree.mjs rungs and the no-diff label", () => {
     const { stdout } = run(LABELLED, "rungs", "7");
     expect(stdout).toContain("note: fix/7-y has 2 commits not on origin/main\n");
     expect(stdout).not.toContain("feat/70-z");
+  });
+
+  it("reports a branch pushed from elsewhere that this clone never fetched", () => {
+    const other = path.join(base, "other");
+    git(base, "clone", "-q", "origin.git", "other");
+    git(other, "checkout", "-q", "-b", "fix/7-far");
+    git(other, "commit", "-q", "--allow-empty", "-m", "far");
+    git(other, "push", "-q", "origin", "fix/7-far");
+    expect(run(LABELLED, "rungs", "7").stdout).toContain("note: fix/7-far has commits that could not be counted against origin/main");
+  });
+
+  it("does not report a branch that is gone from origin, whatever tracking ref is left", () => {
+    git(repo, "checkout", "-q", "-b", "fix/7-y");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "one");
+    git(repo, "push", "-q", "origin", "fix/7-y");
+    git(repo, "checkout", "-q", "main");
+    git(repo, "branch", "-q", "-D", "fix/7-y");
+    git(path.join(base, "origin.git"), "branch", "-q", "-D", "fix/7-y");
+    expect(run(LABELLED, "rungs", "7").stdout).not.toContain("note:");
+  });
+
+  it("says so when origin cannot be read, and still reports this clone's branches", () => {
+    git(repo, "checkout", "-q", "-b", "fix/7-y");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "one");
+    git(repo, "checkout", "-q", "main");
+    git(repo, "remote", "set-url", "origin", path.join(base, "gone.git"));
+    const res = run(LABELLED, "rungs", "7");
+    expect(res.stderr).toMatch(/could not read the branches on origin/);
+    expect(res.stdout).toContain("note: fix/7-y has 1 commit not on origin/main\n");
   });
 
   it("without the label, or with it unreadable, the usual block stands", () => {
