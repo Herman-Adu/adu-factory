@@ -8,7 +8,7 @@
 // Everything that can stop the install is looked at before anything is written.
 //
 // Refreshed, unless a file holds an edit nobody accepted: factory/src, factory/bin, factory/dashboard, and the work chain (scripts/, the station skills and Matt's pinned set in .claude/skills,
-// the Stop hook in .claude/settings.json), each file hashed in the lock.
+// the Stop hook and the factory's allow rules in .claude/settings.json), each file hashed in the lock.
 // Never overwritten if present: factory/config.json, checks.json,
 // .github/workflows/conventions.yml (a project often has its own; the template's is
 // written only when there is none), worktree.config.json (they are the project's own).
@@ -336,7 +336,7 @@ try {
     console.log(chain.config === "written" ? "install: wrote worktree.config.json (proposed from what this repo has: confirm it before you commit)" : "install: kept worktree.config.json (the project's own)");
     for (const rel of chain.removed) console.log(`install: removed ${rel} (no longer shipped)`);
     for (const w of chain.warnings) console.warn(`install: warning: ${w}`);
-    if (chain.settings !== "unchanged") console.log(`install: ${chain.settings} the Stop hook in .claude/settings.json`);
+    if (chain.settings !== "unchanged") console.log(`install: ${chain.settings} the Stop hook and the factory's allow rules in .claude/settings.json`);
 
     const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, addenda, chain: chain.files, factory: Object.fromEntries(files.filter((f) => FACTORY_DIRS.some((dir) => f.to.startsWith(`${dir}/`))).map((f) => [f.to, hashText(f.text)])), starters: chain.starterLock, repo: chain.repo };
     fs.writeFileSync(path.join(target, LOCK), `${JSON.stringify(lock, null, 2)}\n`);

@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import {
-  checkAddenda, checkAdminBypass, checkAutoMerge, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
+  checkAddenda, checkAdminBypass, checkAutoMerge, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkFactoryAllow, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
@@ -367,6 +367,25 @@ describe("the check names the workflows report", () => {
   });
 });
 
+describe("the factory's allow rules", () => {
+  const settings = (allow: unknown) => ({ ".claude/settings.json": JSON.stringify({ permissions: { allow } }) });
+  const all = ["Bash(node factory/bin/job.ts:*)", "Bash(node factory/bin/gate.ts:*)", "Bash(node scripts/worktree.mjs name:*)", "Bash(node scripts/worktree.mjs create:*)"];
+  it("is ok when every rule is there, among the project's own", () => assert.equal(checkFactoryAllow(probe(settings(["Read(x)", ...all]))).level, "ok"));
+  it("names the missing rule, and only that one", () => {
+    const f = checkFactoryAllow(probe(settings(all.filter((r) => !r.includes("gate.ts")))));
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /Bash\(node factory\/bin\/gate\.ts:\*\)/);
+    assert.doesNotMatch(f.message, /job\.ts|worktree\.mjs/);
+  });
+  it("names all of them when the settings are absent, unreadable or hold no list", () => {
+    for (const files of [{}, { ".claude/settings.json": "{" }, { ".claude/settings.json": "null" }, settings("Read")]) {
+      const f = checkFactoryAllow(probe(files as Record<string, string>));
+      assert.equal(f.level, "fail");
+      for (const rule of all) assert.ok(f.message.includes(rule), rule);
+    }
+  });
+});
+
 describe("runDoctor", () => {
   const config = { queueLabel: "q", waitingLabels: ["w"], mergeMethod: "squash" as const, autoMerge: false };
   it("lists every first-cut check, and reads only through the probe", () => {
@@ -381,7 +400,7 @@ describe("runDoctor", () => {
       return { ahead_by: 0 };
     };
     const findings = runDoctor(probe({ "factory.lock.json": lock(), "worktree.config.json": chainConfig({ base: "release", requiredChecks: ["verify"] }), ".gitignore": "factory/jobs/\n", ".github/workflows/ci.yml": currentCi }, gh), config);
-    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "worktree-config", "package-manager", "ci-contract", "package-json", "auto-merge", "gitignore", "labels", "merge-method", "required-checks", "admin-bypass"]);
+    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "worktree-config", "package-manager", "ci-contract", "package-json", "auto-merge", "factory-allow", "gitignore", "labels", "merge-method", "required-checks", "admin-bypass"]);
     assert.deepEqual(findings.slice(-2).map((f) => f.level), ["ok", "warn"], "classic protection on the configured base is what is read");
     assert.equal(worst(findings), "fail");
     assert.ok(calls.every((c) => c.startsWith("repos/")));

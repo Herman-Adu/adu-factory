@@ -80,16 +80,31 @@ export const factoryFiles = (root) => FACTORY_DIRS.flatMap((dir) => walk(root, d
 export const STOP_HOOK_COMMAND = 'node "$CLAUDE_PROJECT_DIR/scripts/rungs-stop-hook.mjs"';
 
 /**
- * Add the Stop hook to a settings object, keeping everything else the project
+ * The commands `/factory` runs, allowed for the whole session. The skill's own `allowed-tools` names the same
+ * ones, but that grant ends with the turn that invoked it, and `/factory run` goes on in later turns (#203). Of the worktree engine
+ * only `name` and `create`: its other commands merge a PR, waive a review or remove a worktree.
+ */
+export const FACTORY_ALLOW = [
+  "Bash(node factory/bin/job.ts:*)",
+  "Bash(node factory/bin/gate.ts:*)",
+  "Bash(node scripts/worktree.mjs name:*)",
+  "Bash(node scripts/worktree.mjs create:*)",
+];
+
+/**
+ * Add the Stop hook and the factory's allow rules to a settings object, keeping everything else the project
  * set. Idempotent: a second call returns an equal object.
  * @param {Record<string, any>} settings
  */
-export function withStopHook(settings) {
+export function withChainSettings(settings) {
   const next = structuredClone(settings);
   next.hooks ??= {};
   next.hooks.Stop ??= [];
   const present = next.hooks.Stop.some((g) => (g.hooks ?? []).some((h) => h.command === STOP_HOOK_COMMAND));
   if (!present) next.hooks.Stop.push({ hooks: [{ type: "command", command: STOP_HOOK_COMMAND }] });
+  next.permissions ??= {};
+  next.permissions.allow ??= [];
+  next.permissions.allow.push(...FACTORY_ALLOW.filter((rule) => !next.permissions.allow.includes(rule)));
   return next;
 }
 

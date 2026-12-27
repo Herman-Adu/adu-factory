@@ -292,8 +292,25 @@ describe("installChain", () => {
     fs.writeFileSync(path.join(target, ".claude/settings.json"), JSON.stringify({ permissions: { allow: ["Bash(gh api:*)"] }, hooks: { Stop: [{ hooks: [{ type: "command", command: "echo mine" }] }] } }));
     assert.equal(installChain(template, target, undefined, null).settings, "merged");
     const s = JSON.parse(read(target, ".claude/settings.json"));
-    assert.deepEqual(s.permissions, { allow: ["Bash(gh api:*)"] });
     assert.equal(s.hooks.Stop.length, 2);
+    assert.equal(installChain(template, target, undefined, null).settings, "unchanged");
+  });
+
+  /** The commands an unattended `/factory run` needs after its first turn, when the skill's own grant is gone. */
+  const FACTORY_COMMANDS = ["Bash(node factory/bin/job.ts:*)", "Bash(node factory/bin/gate.ts:*)", "Bash(node scripts/worktree.mjs name:*)", "Bash(node scripts/worktree.mjs create:*)"];
+  const settingsNow = () => JSON.parse(read(target, ".claude/settings.json"));
+
+  it("allows the factory's commands for the whole session in a repo with no settings", () => {
+    assert.equal(installChain(template, target, undefined, null).settings, "written");
+    assert.deepEqual(settingsNow().permissions, { allow: FACTORY_COMMANDS });
+  });
+
+  it("adds the factory's allow rules to the project's own permissions, keeps those, and is idempotent", () => {
+    fs.mkdirSync(path.join(target, ".claude"));
+    const own = { defaultMode: "acceptEdits", deny: ["Read(.env)"], allow: ["Bash(gh api:*)", FACTORY_COMMANDS[1]] };
+    fs.writeFileSync(path.join(target, ".claude/settings.json"), JSON.stringify({ permissions: own }));
+    assert.equal(installChain(template, target, undefined, null).settings, "merged");
+    assert.deepEqual(settingsNow().permissions, { ...own, allow: [...own.allow, FACTORY_COMMANDS[0], FACTORY_COMMANDS[2], FACTORY_COMMANDS[3]] });
     assert.equal(installChain(template, target, undefined, null).settings, "unchanged");
   });
 
@@ -305,9 +322,9 @@ describe("installChain", () => {
 
   it("refuses settings it cannot merge into, whatever their shape", () => {
     fs.mkdirSync(path.join(target, ".claude"));
-    for (const bad of ["null", "[]", '{"hooks":{"Stop":{}}}', '{"hooks":3}']) {
+    for (const bad of ["null", "[]", '{"hooks":{"Stop":{}}}', '{"hooks":3}', '{"permissions":[]}', '{"permissions":{"allow":"Read"}}']) {
       fs.writeFileSync(path.join(target, ".claude/settings.json"), bad);
-      assert.throws(() => installChain(template, target, undefined, null), /Stop hook can be merged/, bad);
+      assert.throws(() => installChain(template, target, undefined, null), /not shaped so .* can be merged/, bad);
     }
   });
 

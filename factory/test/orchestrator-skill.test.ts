@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
+import { FACTORY_ALLOW } from "../src/chain-manifest.mjs";
 import { installChain } from "./install-chain.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
@@ -26,6 +27,12 @@ describe("the factory skill", () => {
       "of the worktree engine only `name` and `create`: its other commands merge a PR, waive a review or remove a worktree",
     );
     assert.doesNotMatch(front, /Write|Edit|NotebookEdit/);
+  });
+
+  // The skill's grant ends with the turn that invoked it; the settings rules are what the later turns run on (#203).
+  it("has every command it pre-approves allowed in the shipped settings too, and nothing more", () => {
+    const tools = /^allowed-tools: (.*)$/m.exec(front)?.[1] ?? "";
+    assert.deepEqual(tools.split(/,\s*/).filter((t) => t.startsWith("Bash(")).sort(), [...FACTORY_ALLOW].sort());
   });
 
   it("has no command line in any fenced block but the spine's scripts (and the usage lines)", () => {

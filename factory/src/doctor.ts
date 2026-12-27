@@ -9,6 +9,7 @@ import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs
 import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { hashText } from "./agents.ts";
 import { autoMergeProblem } from "./auto-merge.ts";
+import { FACTORY_ALLOW } from "./chain-manifest.mjs";
 import { installsAndVerifies, positional } from "./ci-commands.ts";
 import { ChecksSchema, FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
 
@@ -327,6 +328,17 @@ export function checkAutoMerge(probe: Probe, autoMerge: boolean): Finding {
     : fail(name, `autoMerge is on, but ${problem}; a person has to merge every PR`, 'add `"runsTests": true` to the check that runs the tests; in a repo with no tests, set `autoMerge` to false in factory/config.json and make the first ticket a test setup');
 }
 
+/** Without its allow rules in the project's settings an unattended `/factory run` is refused its second command and ends, with exit 0 (#203). */
+export function checkFactoryAllow(probe: Probe): Finding {
+  const name = "factory-allow";
+  const settings = parseJson(probe.read(".claude/settings.json")) as { permissions?: { allow?: unknown } } | null | undefined;
+  const allow = settings?.permissions?.allow;
+  const missing = FACTORY_ALLOW.filter((rule) => !Array.isArray(allow) || !allow.includes(rule));
+  return missing.length === 0
+    ? ok(name, ".claude/settings.json allows the factory's commands")
+    : fail(name, `.claude/settings.json does not allow ${missing.join(", ")}, so an unattended /factory run stops after its first step`, "re-run install (it adds them), or add them to `permissions.allow` yourself");
+}
+
 /** The labels install creates and the doctor asks for: the factory's, and the work chain's `no-diff`. */
 export const wantedLabels = (config: Pick<Config, "queueLabel" | "waitingLabels">): string[] => [config.queueLabel, ...config.waitingLabels, NO_DIFF_LABEL];
 
@@ -414,7 +426,7 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
   const lock = readLock(probe);
   const { finding: packageManager, pm } = checkPackageManager(probe);
   const { finding: chainConfig, chain } = checkChainConfig(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkIgnore(probe)];
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkFactoryAllow(probe), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding, unread = warn) => {
     if (probe.repo === null) return out.push(unread(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {

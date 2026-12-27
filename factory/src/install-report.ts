@@ -37,7 +37,7 @@ export function dryRunReport({ target, owned, chain, proposed, kept, removed, ha
     ...list("added", [...owned.added, ...projectDocs.written, ...Object.keys(proposed), ...(chain.settings === "written" ? [settings] : []), ...(hasLock ? [] : [lock])]),
     ...list("replaced: differs from the template, and is an older version of it or of the upstream skill", [...owned.replaced, ...projectDocs.updated]),
     ...list("replaced or removed because you accepted it", owned.accepted),
-    ...list("changed", [...(chain.settings === "merged" ? [`${settings} (the Stop hook is added)`] : []), ...(hasLock ? [lock] : [])]),
+    ...list("changed", [...(chain.settings === "merged" ? [`${settings} (the Stop hook and the factory's allow rules are merged in)`] : []), ...(hasLock ? [lock] : [])]),
     ...list("removed", [...chain.removed, ...owned.removed, ...removed]),
     ...list("kept, the project's own", [
       ...kept, ...projectDocs.kept,
