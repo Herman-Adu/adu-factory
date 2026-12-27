@@ -17,7 +17,8 @@ node scripts/worktree.mjs finish <issue>
 
 It owns every rule: where it may run, which PR it lands, the checks, the review
 gate, the squash merge pinned to the cleared SHA, teardown, the sync and, when
-that changed the lockfile, an install in the main checkout. It
+that changed the lockfile or an earlier install did not finish, an install in the
+main checkout. It
 prints one line per step, waits quietly, and prints the rung block last. Its
 deadlines are its own; do not poll, retry or work around it, and never merge,
 force or delete anything it refused.

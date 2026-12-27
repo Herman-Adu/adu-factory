@@ -584,17 +584,17 @@ describe("finish: a re-run after the merge", () => {
 
 describe("finish: the main checkout's dependencies", () => {
   it("reports the install that followed a lockfile change, between the sync and the deploy", async () => {
-    const { env, lines } = world({ install: { ok: true, detail: "package-lock.json changed: ran npm ci" } });
+    const { env, lines } = world({ install: { ok: true, detail: "ran npm ci for package-lock.json" } });
     await finish("7", env);
     const at = lines.findIndex((l) => l.startsWith("ok    sync"));
-    expect(lines[at + 1]).toBe("ok    install   package-lock.json changed: ran npm ci");
+    expect(lines[at + 1]).toBe("ok    install   ran npm ci for package-lock.json");
     expect(lines[at + 2]).toMatch(/^ok {4}deploy/);
   });
 
   it("a failed install is a warning that says to re-run, and the rest is still reported", async () => {
-    const { env, lines } = world({ install: { ok: false, detail: "pnpm-lock.yaml changed, but pnpm install exited 1" }, next: () => ["next: #8"] });
+    const { env, lines } = world({ install: { ok: false, detail: "pnpm install for pnpm-lock.yaml exited 1" }, next: () => ["next: #8"] });
     await finish("7", env);
-    expect(lines).toContain("warn  install   pnpm-lock.yaml changed, but pnpm install exited 1. The PR is merged; fix that, then node scripts/worktree.mjs finish 7");
+    expect(lines).toContain("warn  install   pnpm install for pnpm-lock.yaml exited 1. The PR is merged; fix that, then node scripts/worktree.mjs finish 7");
     expect(lines.at(-1)).toBe("next: #8");
   });
 

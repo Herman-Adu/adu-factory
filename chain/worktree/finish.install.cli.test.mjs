@@ -59,21 +59,21 @@ describe("finish installs in the main checkout after a lockfile change", () => {
   it("and says what it ran", () => {
     const { res } = finish({ "package-lock.json": "{}" }, { "package-lock.json": "{ }" });
     expect(npm.ran()).toEqual(["npm ci in repo"]);
-    expect(res.stdout).toContain("ok    install   package-lock.json changed: ran npm ci\n");
+    expect(res.stdout).toContain("ok    install   ran npm ci for package-lock.json\n");
     expect(res.status).toBe(0);
   });
 
   it("a failed install shows what it printed, the merge still counts as finished, and a re-run makes up for it", () => {
     npm.failing(true);
     const { res, run } = finish({ "package-lock.json": "{}" }, { "package-lock.json": "{ }" });
-    expect(res.stdout).toMatch(/^warn {2}install {3}package-lock\.json changed, but npm ci exited 7\. .* node scripts\/worktree\.mjs finish 7$/m);
+    expect(res.stdout).toMatch(/^warn {2}install {3}npm ci for package-lock\.json exited 7\. .* node scripts\/worktree\.mjs finish 7$/m);
     expect(res.stderr).toContain("line 30");
     expect(res.stdout).toContain("Rungs for Issue 7");
     expect(res.status).toBe(0);
 
     npm.failing(false);
     const again = run();
-    expect(again.stdout).toContain("ok    install   package-lock.json changed: ran npm ci\n");
+    expect(again.stdout).toContain("ok    install   ran npm ci for package-lock.json\n");
     expect(again.status).toBe(0);
   });
 });

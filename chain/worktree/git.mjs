@@ -1,12 +1,16 @@
 // The one way the files of this directory run git in a given directory.
 
 import { execFileSync } from "node:child_process";
+import path from "node:path";
 
 /** git's stdout exactly as printed (file contents must not be trimmed); throws on a non-zero exit. */
 export const gitRaw = (cwd, args, opts = {}) => execFileSync("git", args, { cwd, input: "", encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 120_000, maxBuffer: 64 * 1024 * 1024, ...opts });
 
 /** The same, trimmed: for a sha, a path or a status. */
 export const git = (cwd, args) => gitRaw(cwd, args).trim();
+
+/** Where `name` lies in the git dir of the worktree at `cwd`: never in the tree, so it cannot be committed, and it goes when the worktree does. */
+export const gitPath = (cwd, name) => path.resolve(cwd, git(cwd, ["rev-parse", "--git-path", name]));
 
 /**
  * `gitRaw` for a command that may set off no hook, nor fsmonitor, which is one too. `hooksPath` covers the hooks directory.

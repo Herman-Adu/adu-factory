@@ -1,4 +1,4 @@
-// installAfterPull on a real repo with two commits. The package managers are stand-ins that note how they were called.
+// installAfterPull on a real repo, each pull played by a commit. The package managers are stand-ins that note how they were called.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -53,9 +53,9 @@ describe("installAfterPull", () => {
     { what: "yarn", before: { "yarn.lock": "a" }, after: { "yarn.lock": "b" }, lockfile: "yarn.lock", command: "yarn install --frozen-lockfile" },
     { what: "pnpm, moved to from npm", before: NPM, after: { "package-lock.json": null, "pnpm-lock.yaml": "b" }, lockfile: "pnpm-lock.yaml", command: PNPM },
   ])("installs with $what, and says so first", ({ before, after, lockfile, command }) => {
-    expect(install(before, after)).toEqual({ ok: true, detail: `${lockfile} changed: ran ${command}` });
+    expect(install(before, after)).toEqual({ ok: true, detail: `ran ${command} for ${lockfile}` });
     expect(managers.ran()).toEqual([`${command} in repo`]);
-    expect(said).toEqual([`${lockfile} changed: ${command} in ${repo}`]);
+    expect(said).toEqual([`${command} in ${repo}, for ${lockfile}`]);
   });
 
   it.each([
@@ -78,7 +78,7 @@ describe("installAfterPull", () => {
   it("a failed install gives the exit code and the end of what was printed, and is made up for even when the lockfile changed back", () => {
     managers.failing(true);
     const r = install(NPM, NPM_2);
-    expect([r.ok, r.detail]).toEqual([false, "package-lock.json changed, but npm ci exited 7"]);
+    expect([r.ok, r.detail]).toEqual([false, "npm ci for package-lock.json exited 7"]);
     expect(r.output.split("\n")).toEqual(Array.from({ length: 20 }, (_, i) => `line ${i + 11}`));
 
     managers.failing(false);
@@ -100,14 +100,49 @@ describe("installAfterPull", () => {
   it("a repo that does not say which manager it uses is a problem, not a guess", () => {
     const r = install({ "pnpm-lock.yaml": "a" }, { "yarn.lock": "b" });
     expect(r.ok).toBe(false);
-    expect(r.detail).toMatch(/^yarn\.lock changed, but nothing was installed: cannot tell which package manager/);
+    expect(r.detail).toMatch(/^nothing was installed in .*: cannot tell which package manager/);
     expect(managers.ran()).toEqual([]);
   });
 
-  it("installs when the commit it was on cannot be read any more", () => {
-    commit(NPM);
+  /** A repo with a package, and the folders that managers and builds make in it. */
+  const FOLDERS = ["node_modules", "apps/x/node_modules", "apps/x/.next/node_modules"];
+  const withFolders = () => {
+    for (const dir of FOLDERS) fs.mkdirSync(path.join(repo, dir, "dep"), { recursive: true });
+    for (const dir of FOLDERS) fs.writeFileSync(path.join(repo, dir, "dep", "index.js"), "");
+    commit({ ...NPM, ".gitignore": "node_modules\n.next\n", "apps/x/package.json": "{}" });
+  };
+  const left = () => FOLDERS.filter((dir) => fs.existsSync(path.join(repo, dir)));
+
+  it("deletes the node_modules of the root and each package, and no build output, only after an install that did not finish", () => {
+    withFolders();
     beforePull(repo);
-    fs.writeFileSync(path.join(repo, ".git", "chain-install-from"), "1".repeat(40));
+    commit(NPM_2);
+    managers.failing(true);
+    run();
+    expect(left()).toEqual(FOLDERS);
+
+    managers.failing(false);
+    beforePull(repo);
     expect(run().ok).toBe(true);
+    expect(left()).toEqual(["apps/x/.next/node_modules"]);
+    expect(said.at(-2)).toMatch(/did not finish.*: apps\/x\/node_modules\/, node_modules\/$/);
+  });
+
+  it.each([
+    { what: "is of a commit that cannot be read any more", spoil: (note) => fs.writeFileSync(note, "1".repeat(40)) },
+    { what: "was dropped by another finish", spoil: (note) => fs.rmSync(note) },
+    { what: "cannot be read or written", spoil: (note) => { fs.rmSync(note); fs.mkdirSync(note); } },
+  ])("installs, and deletes nothing, when the note $what", ({ spoil }) => {
+    withFolders();
+    beforePull(repo);
+    spoil(path.join(repo, ".git", "chain-install-from"));
+    expect(run().ok).toBe(true);
+    expect(left()).toEqual(FOLDERS);
+  });
+
+  it("a note that cannot be written does not stop the pull", () => {
+    commit(NPM);
+    fs.mkdirSync(path.join(repo, ".git", "chain-install-from"));
+    beforePull(repo);
   });
 });

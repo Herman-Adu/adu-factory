@@ -297,7 +297,7 @@ async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
   }
   step("sync", `${base} fast-forwarded${remote}`);
 
-  // Nor does a failed install undo it: a warning, never a refusal.
+  // The PR is landed whatever the install does, so a failure is a warning, never a refusal.
   const installed = env.install();
   if (installed?.ok) step("install", installed.detail);
   else if (installed) log(`warn  ${"install".padEnd(9)} ${installed.detail}. The PR is merged; fix that, then ${again}`);
