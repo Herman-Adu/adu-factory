@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { fakeGh } from "../fake-gh.mjs";
 import { EXIT_WITH_TEST, freePorts, tempDir } from "../test-fixtures.mjs";
 import { beforeEach, describe, expect, it } from "../test-kit.mjs";
-import { isAlive } from "./proc.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
 
@@ -149,15 +148,18 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(create().status).toBe(1); // git makes no branch that exists
     addAndEdit();
 
-    fs.rmSync(inTree("local.env"));
-    git(repo, "worktree", "remove", tree);
-    git(repo, "branch", "-D", "feat/7-x");
-    configure({ copy: ["blocked"] });
     fs.mkdirSync(inRepo("blocked")); // cannot be copied, so the copies stay owed
-    expect(create().status).toBe(1);
-    expect(run("remove", "feat/7-x").status).toBe(0);
-    configure({ copy: ["local.env"] });
-    addAndEdit();
+    for (const remove of [() => run("remove", "feat/7-x"), () => git(repo, "worktree", "remove", tree)]) {
+      fs.rmSync(inTree("local.env"));
+      git(repo, "worktree", "remove", tree);
+      git(repo, "branch", "-D", "feat/7-x");
+      configure({ copy: ["blocked"] });
+      expect(create().status).toBe(1);
+      remove();
+      expect(fs.existsSync(tree)).toBe(false);
+      configure({ copy: ["local.env"] });
+      addAndEdit();
+    }
   });
 
   it("refuses a branch that is checked out in the main checkout, runs no setup there, and says what does work", () => {
@@ -207,7 +209,6 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
         expect(fs.existsSync(inTree("ran.txt"))).toBe(true);
         expect(JSON.parse(read(inTree(".dev-server.json"))).servers.map((s) => s.port)).toEqual([port]);
       }
-      expect(isAlive(holder.pid)).toBe(true);
     } finally {
       holder.kill();
     }

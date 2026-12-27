@@ -123,8 +123,8 @@ function noDiffIssue(root, number) {
   }
 }
 
-/** A file in the main git dir from before a worktree is made until its `copy` files are there: a create cut off in between left the committed version of a tracked one. */
-const copiesOwed = (root, dir) => gitPath(root, `chain-copies-owed-${path.basename(dir)}`);
+/** A file in a new worktree's git dir until its `copy` files are there: a create that failed before that left the committed version of a tracked one. */
+const copiesOwed = (dir) => gitPath(dir, "chain-copies-owed");
 
 async function create(...args) {
   const usage = "usage: create <branch> [base] [--recopy]";
@@ -159,7 +159,7 @@ async function create(...args) {
       writeServers(existing.path, held);
       if (held.length > 0) console.error("worktree: running the setup all the same; its record is kept, in case that is this worktree's server");
     }
-    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || fs.existsSync(copiesOwed(root, existing.path)) });
+    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || fs.existsSync(copiesOwed(existing.path)) });
   }
   const nest = nestingProblem(dir, trees);
   if (nest) die(`refusing to nest: ${nest}`);
@@ -168,13 +168,11 @@ async function create(...args) {
   // A first fetch of a big repo is slow, and one killed half-way starts from nothing the next time.
   git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
-  fs.writeFileSync(copiesOwed(root, dir), "");
   try {
     git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
-  } catch (e) {
-    // Nothing is owed to a worktree that was not made: one added by hand later may hold edits.
-    if (!listTrees(root).some((t) => t.branch === branch)) fs.rmSync(copiesOwed(root, dir), { force: true });
-    throw e;
+  } finally {
+    // Git can fail and still have made it, as when a hook does.
+    if (listTrees(root).some((t) => t.branch === branch)) fs.writeFileSync(copiesOwed(dir), "");
   }
   console.error(`worktree: created ${dir} from origin/${base}`);
   setup(cfg, root, dir, { overwrite: true });
@@ -193,7 +191,7 @@ function setup(cfg, root, dir, { overwrite }) {
       console.error(`worktree: kept ${rel}, which is there already; delete it and re-run create to copy the main checkout's`);
     }
   }
-  fs.rmSync(copiesOwed(root, dir), { force: true });
+  fs.rmSync(copiesOwed(dir), { force: true });
   for (const [cmd, ...args] of cfg.postSetup ?? []) {
     console.error(`worktree: ${[cmd, ...args].join(" ")}`);
     try {
@@ -259,8 +257,7 @@ async function devStop(dir, servers, port) {
         console.error(`worktree: :${portLabel(s)} ${STILL_HELD} by pid ${h.pid}, ${whose}: ${h.cmd}`);
       }
       if (r.foreign.length === 0) console.error(`worktree: :${portLabel(s)} ${STILL_HELD}, and who holds it could not be read`);
-      // Or ours may be up: with nobody listed there is no telling, so what was on record stays. A stranger on the port is not ours to wait for.
-      if (r.killed.length && r.foreign.length === 0 && mine.includes(s)) survivors.push(s);
+      // Or ours may be up: with nobody listed there is no telling. A stranger on the port is not ours to wait for.
       if (survivor || (r.killed.length && r.foreign.length === 0)) stuck = true;
       continue;
     }
@@ -533,7 +530,6 @@ ${dirty}`);
     fs.rmSync(tree.path, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   }
   git(["worktree", "prune"], root);
-  fs.rmSync(copiesOwed(root, tree.path), { force: true });
   if (fs.existsSync(tree.path)) die(`${tree.path} is still on disk; remove it by hand once nothing holds it`);
   console.error(`worktree: removed ${tree.path}`);
 }
