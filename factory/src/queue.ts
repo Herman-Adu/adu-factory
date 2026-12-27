@@ -29,8 +29,6 @@ const STAGE_ROLE: Partial<Record<Stage, Role>> = { queued: "intake", intake: "in
 export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: Config & Partial<JobConfig>): string | null {
   if (isTerminal(job.stage) || PARKED.includes(job.stage)) return null;
   if (awaitsPersonToMerge(job, config)) return `merge PR #${job.pr}, then run job reconcile ${job.issue} (${autoMergeOff(config)})`;
-  // Left in merging by a crash, and `job merge` may no longer finish it: it must not hold a slot for a refusal.
-  if (job.stage === "merging" && !config.autoMerge) return `run job advance ${job.issue} needs-human, then merge PR #${job.pr} (${autoMergeOff(config)})`;
   const role = STAGE_ROLE[job.stage];
   // An approved job has no approver left to run: with autoMerge on, `job merge` is its next step.
   if (role !== undefined && !roles.has(role) && !(job.stage === "approve" && isApproved(job))) {

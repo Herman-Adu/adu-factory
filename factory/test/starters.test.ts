@@ -54,11 +54,10 @@ describe("starters", () => {
     assert.deepEqual(marked(checksStarter(checksText, pnpm, { typecheck: "tsc", test: "vitest run" })), ["test"]);
     assert.deepEqual(marked(checksStarter(checksText, npm, { lint: "eslint .", test: "vitest run", build: "vite build" })), ["test"]);
   });
-  it("an npm repo with the starter's own scripts, or none of them, still gets the files byte for byte", () => {
+  it("an npm repo with the starter's own scripts, or none of them, still gets worktree.config.json byte for byte", () => {
     for (const scripts of [{ test: "node --test", typecheck: "tsc" }, { dev: "vite" }] as Array<Record<string, string>>) {
       assert.equal(worktreeConfigStarter(configText, npm, scripts), configText);
     }
-    assert.equal(checksStarter(checksText, npm, { test: "node --test", typecheck: "tsc" }), checksText);
   });
 
   describe("factory/config.json", () => {

@@ -207,6 +207,7 @@ describe("runApprover", () => {
     const { root } = setup();
     const s = stub(result(good()));
     fs.writeFileSync(path.join(root, "factory/config.json"), JSON.stringify({ ...config, autoMerge: true }));
+    fs.writeFileSync(path.join(root, "factory/checks.json"), JSON.stringify({ schemaVersion: 1, checks: [{ name: "test", command: "npm test", timeoutSeconds: 1 }] }));
     const r = runApprover(root, 7, loadJobConfig(root), s.deps, now);
     assert.ok(r.ok && r.stage === "approve");
     assert.deepEqual(s.github, ["ready 12"]);

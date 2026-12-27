@@ -48,7 +48,8 @@ if the mark or `autoMerge` is taken away before `job merge` ran, press "Ready fo
 
 An `APPROVE` has to have a legal move. It is this: the job **waits in `approve`**, the PR is ready, and
 `job queue` reports it as `wait`, `merge PR #n, then run job reconcile <issue>`, with the reason. A job a crash left in
-`merging` is a `wait` too: `job advance <issue> needs-human`, then merge and reconcile. It holds no concurrency
+`merging` is still a `resume`: `job merge` refuses it and says how a person finishes it (`job advance <issue> needs-human`,
+then merge and reconcile). The queue cannot say so itself: it cannot tell a crash from a merge still running. It holds no concurrency
 slot. When a person merges the PR, the queue reports it as `resume`, `PR #n is merged: reconcile`, and
 `job reconcile <issue>` moves it `approve -> merged` (the host must say merged; the approver's `APPROVE`
 must be on the job) and closes the issue. `approve -> merged` is the one edge added for this.

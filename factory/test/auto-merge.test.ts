@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import { loadJobConfig } from "../src/auto-merge.ts";
+import { acquireLock, releaseLock } from "../src/lock.ts";
 import { mergeRefusal, reconcileJob, runMerge, type MergeDeps } from "../src/merge.ts";
 import { planQueue } from "../src/queue.ts";
 import { ChecksSchema, type Job } from "../src/schemas.ts";
@@ -59,6 +60,12 @@ describe("autoMerge on, with no check marked as the tests", () => {
   it("a job left in merging is refused with a way out that the stage rules allow", () => {
     const root = repo(UNMARKED);
     fs.writeFileSync(path.join(root, "factory/jobs/issue-7/job.json"), JSON.stringify(approved({ stage: "merging" })));
+    // A merge that is still running is told apart by its lock: no way out is offered then.
+    const lock = path.join(root, "factory/jobs/issue-7/merge.lock");
+    assert.equal(acquireLock(lock, now), null);
+    const live = runMerge(root, 7, loadJobConfig(root), untouched, now);
+    assert.ok(!live.ok && /merge\.lock/.test(live.reason) && !/needs-human/.test(live.reason), JSON.stringify(live));
+    releaseLock(lock);
     const r = runMerge(root, 7, loadJobConfig(root), untouched, now);
     assert.match(r.ok ? "" : r.reason, /: run `job advance 7 needs-human`, then a person merges PR #12, then `job reconcile 7`$/);
     assert.equal(run(root, "advance", "7", "needs-human").status, 0);

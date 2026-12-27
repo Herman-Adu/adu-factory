@@ -79,7 +79,8 @@ export function mergeRefusal(job: Job, config: JobConfig): string | null {
   if (job.stage !== "approve" && job.stage !== "merging") return `the job is in ${job.stage}, not approve or merging`;
   if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
   if (!config.autoMerge) {
-    // A job left in merging by a crash has no passing pre-merge gate to reconcile on: it goes through needs-human.
+    // Left in merging by a crash (a live merge holds the lock, so it never gets here). It may have no passing pre-merge
+    // gate to reconcile on, so it goes through needs-human.
     const first = job.stage === "merging" ? `run \`job advance ${job.issue} needs-human\`, then ` : "";
     return `${autoMergeOff(config)}: ${first}a person merges ${job.pr === null ? "the PR" : `PR #${job.pr}`}, then \`job reconcile ${job.issue}\``;
   }
