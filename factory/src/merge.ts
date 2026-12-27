@@ -1,5 +1,5 @@
 // `job merge`: the only code that merges. Deterministic, no model. It runs only with the approver's APPROVE
-// and autoMerge on, brings the branch up to date with the base, runs the pre-merge gate again (another job
+// and autoMerge on with a check marked as the tests, brings the branch up to date with the base, runs the pre-merge gate again (another job
 // may have merged since the last pass), pushes the job's own branch, readies the PR and merges it through
 // the GitHub API. Anything that goes wrong moves the job to needs-human with the reason, on the job and on
 // the PR. It waits for the required checks first: they only start once the PR is ready. The git and GitHub
@@ -21,8 +21,8 @@ import type { Clock } from "./clock.ts";
 import { gateLockFile, gateReport, writeGateReport } from "./gate.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
 import type { ChecksResult } from "./merge-checks.ts";
-import type { Config, GateResult, Job, Stage } from "./schemas.ts";
-import { recordGate, refusal, transition, verdictOf } from "./stages.ts";
+import type { Config, GateResult, Job, JobConfig, Stage } from "./schemas.ts";
+import { autoMergeOff, recordGate, refusal, transition, verdictOf } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
 
 export type SyncResult = { ok: true; head: string } | { ok: false; reason: string };
@@ -75,10 +75,15 @@ export type MergeResult =
   | { ok: false; reason: string };
 
 /** The refusal when `job merge` may not start, or null. Nothing is moved, spent or pushed for a refusal. */
-export function mergeRefusal(job: Job, config: Config): string | null {
+export function mergeRefusal(job: Job, config: JobConfig): string | null {
   if (job.stage !== "approve" && job.stage !== "merging") return `the job is in ${job.stage}, not approve or merging`;
   if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
-  if (!config.autoMerge) return `autoMerge is off: a person merges ${job.pr === null ? "the PR" : `PR #${job.pr}`}, then \`job reconcile ${job.issue}\``;
+  if (!config.autoMerge) {
+    // Left in merging by a crash (a live merge holds the lock, so it never gets here). It may have no passing pre-merge
+    // gate to reconcile on, so it goes through needs-human.
+    const first = job.stage === "merging" ? `run \`job advance ${job.issue} needs-human\`, then ` : "";
+    return `${autoMergeOff(config)}: ${first}a person merges ${job.pr === null ? "the PR" : `PR #${job.pr}`}, then \`job reconcile ${job.issue}\``;
+  }
   if (job.pr === null) return "the job has no PR to merge";
   return null;
 }
@@ -96,7 +101,7 @@ function afterMerged(issue: number, config: Config, deps: Pick<MergeDeps, "close
   return { closed, problems };
 }
 
-export function runMerge(root: string, issue: number, config: Config, deps: MergeDeps, now: Date): MergeResult {
+export function runMerge(root: string, issue: number, config: JobConfig, deps: MergeDeps, now: Date): MergeResult {
   const jobDir = path.join(root, "factory/jobs", jobId(issue));
   if (!fs.existsSync(jobDir)) return { ok: false, reason: `no job folder ${jobDir}` };
   const lockFile = path.join(jobDir, "merge.lock");

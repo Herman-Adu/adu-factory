@@ -16,8 +16,8 @@ import { createJob, newJob, readJob } from "../src/store.ts";
 
 const factoryDir = path.resolve(import.meta.dirname, "..");
 const base = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
-const on = { ...base, autoMerge: true };
-const off = { ...base, autoMerge: false };
+const on = { ...base, autoMerge: true, autoMergeProblem: null };
+const off = { ...base, autoMerge: false, autoMergeProblem: null };
 const now = new Date("2026-12-16T00:00:00Z");
 
 const gateResult = (over: Partial<GateResult> = {}): GateResult => ({ round: 1, phase: "pre-merge", passed: true, at: now.toISOString(), protectedViolations: [], results: [], ...over });

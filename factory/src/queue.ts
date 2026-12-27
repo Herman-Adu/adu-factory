@@ -8,8 +8,8 @@
 import type { Role } from "./agents.ts";
 import { HEADER } from "./intake-comment.ts";
 import { labelClash, surfaceOf, type IssueComment, type IssueFacts } from "./intake.ts";
-import type { Config, Job, Stage } from "./schemas.ts";
-import { isApproved, isTerminal, PARKED } from "./stages.ts";
+import type { Job, JobConfig, Stage } from "./schemas.ts";
+import { autoMergeOff, isApproved, isTerminal, PARKED } from "./stages.ts";
 import { jobId } from "./store.ts";
 
 export type Action = "resume" | "new" | "hold" | "wait" | "skip";
@@ -26,9 +26,9 @@ export interface Row {
 const STAGE_ROLE: Partial<Record<Stage, Role>> = { queued: "intake", intake: "intake", build: "builder", review: "reviewer", approve: "approver" };
 
 /** Why a job cannot run right now with what this repo has, or null when it can. */
-export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: Config): string | null {
+export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: JobConfig): string | null {
   if (isTerminal(job.stage) || PARKED.includes(job.stage)) return null;
-  if (awaitsPersonToMerge(job, config)) return `merge PR #${job.pr}, then run job reconcile ${job.issue}`;
+  if (awaitsPersonToMerge(job, config)) return `merge PR #${job.pr}, then run job reconcile ${job.issue} (${autoMergeOff(config)})`;
   const role = STAGE_ROLE[job.stage];
   // An approved job has no approver left to run: with autoMerge on, `job merge` is its next step.
   if (role !== undefined && !roles.has(role) && !(job.stage === "approve" && isApproved(job))) {
@@ -38,18 +38,18 @@ export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: Config
 }
 
 /** The approver approved and autoMerge is off: the PR is left ready, and only a person merges it. It holds no slot. */
-export const awaitsPersonToMerge = (job: Job, config: Config): boolean =>
+export const awaitsPersonToMerge = (job: Job, config: JobConfig): boolean =>
   job.stage === "approve" && job.pr !== null && !config.autoMerge && isApproved(job);
 
 /** Stages a job is worked in. Waiting for a person and finished are not. */
 const isRunningStage = (s: Stage) => !isTerminal(s) && !PARKED.includes(s);
 
 /** Jobs holding a slot: in a running stage, and able to run. */
-export const slotHolders = (jobs: Job[], roles: ReadonlySet<Role>, config: Config): Job[] =>
+export const slotHolders = (jobs: Job[], roles: ReadonlySet<Role>, config: JobConfig): Job[] =>
   jobs.filter((j) => isRunningStage(j.stage) && blockedReason(j, roles, config) === null);
 
 /** The refusal for a full house, shared by `job create` and the needs-info move. Null when a slot is free. */
-export function noSlot(holders: Job[], config: Config): string | null {
+export function noSlot(holders: Job[], config: JobConfig): string | null {
   return holders.length >= config.concurrency ? `concurrency ${config.concurrency} reached; running: ${holders.map((j) => jobId(j.issue)).join(", ")}` : null;
 }
 
@@ -57,7 +57,7 @@ export function noSlot(holders: Job[], config: Config): string | null {
 const TAKES_SLOT = new Set(["needs-info>intake", "needs-human>build", "rejected>intake"]);
 
 /** The refusal for a move that needs a free slot and has none, or null (no slot needed, or one is free). */
-export function slotRefusal(from: Stage, to: Stage, jobs: Job[], roles: ReadonlySet<Role>, config: Config): string | null {
+export function slotRefusal(from: Stage, to: Stage, jobs: Job[], roles: ReadonlySet<Role>, config: JobConfig): string | null {
   return TAKES_SLOT.has(`${from}>${to}`) ? noSlot(slotHolders(jobs, roles, config), config) : null;
 }
 
@@ -92,7 +92,7 @@ export function summaryTable(jobs: Job[]): string {
 }
 
 /** Why `job create` must refuse, one line each; empty means go. */
-export function createRefusals(issue: IssueFacts, config: Config, jobs: Job[], roles: ReadonlySet<Role>): string[] {
+export function createRefusals(issue: IssueFacts, config: JobConfig, jobs: Job[], roles: ReadonlySet<Role>): string[] {
   const out: string[] = [];
   if (issue.isPullRequest) out.push(`#${issue.number} is a pull request, not an issue`);
   if (issue.state !== "open") out.push(`#${issue.number} is ${issue.state}, not open`);
@@ -130,7 +130,7 @@ export interface QueueInput {
   /** Open issues carrying the queue label; pull requests already left out. */
   issues: QueueIssue[];
   jobs: Job[];
-  config: Config;
+  config: JobConfig;
   roles: ReadonlySet<Role>;
   /** Has the author answered this needs-info job's question? Only asked of needs-info jobs. */
   replied: (job: Job) => boolean;

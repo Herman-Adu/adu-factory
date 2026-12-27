@@ -9,6 +9,7 @@ import { loadAgents, modelFor } from "../src/agents.ts";
 import { acceptApproval, approveJsonSchema, decideApproval, decisionFile, escalationComment, renderDecision } from "../src/approve.ts";
 import { APPROVE_MAX_BUDGET_USD, APPROVE_MAX_TURNS, approveArgs, approvePrompt } from "../src/approve-launch.ts";
 import { runApprover, type ApproveRunDeps } from "../src/approve-run.ts";
+import { loadJobConfig } from "../src/auto-merge.ts";
 import { agentsJson } from "../src/intake-launch.ts";
 import { acquireLock } from "../src/lock.ts";
 import { ConfigSchema, type GateResult, type Job } from "../src/schemas.ts";
@@ -16,7 +17,7 @@ import { recordVerdict, verdictOf } from "../src/stages.ts";
 import { createJob, newJob, readJob } from "../src/store.ts";
 
 const factoryDir = path.resolve(import.meta.dirname, "..");
-const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
+const config = { ...ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8"))), autoMergeProblem: null };
 const now = new Date("2026-12-16T00:00:00Z");
 const agents = loadAgents(path.join(factoryDir, "agents"));
 
@@ -200,6 +201,16 @@ describe("runApprover", () => {
     const at = new Date(now.getTime() + 600_000);
     runApprover(root, 7, { ...config, autoMerge: false }, { ...stub(result(good())).deps, clock: () => at }, now);
     assert.equal(readJob(root, "issue-7").verdicts.at(-1)?.at, at.toISOString());
+  });
+
+  it("APPROVE in a repo with no check marked as the tests readies the PR too: a person merges it (#208)", () => {
+    const { root } = setup();
+    const s = stub(result(good()));
+    fs.writeFileSync(path.join(root, "factory/config.json"), JSON.stringify({ ...config, autoMerge: true }));
+    fs.writeFileSync(path.join(root, "factory/checks.json"), JSON.stringify({ schemaVersion: 1, checks: [{ name: "test", command: "npm test", timeoutSeconds: 1 }] }));
+    const r = runApprover(root, 7, loadJobConfig(root), s.deps, now);
+    assert.ok(r.ok && r.stage === "approve");
+    assert.deepEqual(s.github, ["ready 12"]);
   });
 
   it("APPROVE with autoMerge on leaves the PR a draft for `job merge` to ready after its gate", () => {

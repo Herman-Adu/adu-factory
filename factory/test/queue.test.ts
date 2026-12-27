@@ -14,7 +14,7 @@ import { ConfigSchema, STAGES, type Job, type Stage } from "../src/schemas.ts";
 import { isTerminal, PARKED, recordVerdict } from "../src/stages.ts";
 import { newJob } from "../src/store.ts";
 
-const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
+const config = { ...ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8"))), autoMergeProblem: null };
 const t0 = new Date("2026-12-01T00:00:00Z");
 const all: ReadonlySet<Role> = new Set<Role>(["intake", "builder"]);
 
@@ -91,6 +91,9 @@ describe("planQueue", () => {
     });
     it("a merging job is resumed, not reported as missing a command", () => {
       assert.deepEqual(actions(plan([issue(1)], [job(1, "merging", { pr: 9 })], { config: on, roles })), ["resume:1"]);
+    });
+    it("a merging job keeps its slot when autoMerge goes off: its merge may still be running, and `job merge` tells", () => {
+      assert.deepEqual(actions(plan([issue(1), issue(2), issue(3)], [job(1, "merging", { pr: 9 })], { config: off, roles })), ["resume:1", "new:2", "hold:3"]);
     });
     it("an approve job without a verdict still needs the approver agent", () => {
       const rows = plan([issue(1)], [job(1, "approve", { pr: 9 })], { config: off });

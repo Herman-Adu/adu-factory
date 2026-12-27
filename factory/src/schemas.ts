@@ -1,5 +1,5 @@
 // The factory's files are a contract: versioned Zod schemas, from day one.
-// Anything added later goes in under a schemaVersion bump.
+// Anything added later goes in under a schemaVersion bump, except an optional field that existing files load without.
 import { z } from "zod";
 
 export const STAGES = [
@@ -72,6 +72,8 @@ export const ChecksSchema = z.object({
         name: z.string().min(1),
         command: z.string().min(1),
         timeoutSeconds: z.number().int().min(1),
+        /** A person's statement that this check runs the tests. `autoMerge` needs one such check (auto-merge.ts). Optional, so an existing file keeps loading. */
+        runsTests: z.boolean().optional(),
       }),
     )
     .min(1),
@@ -122,6 +124,13 @@ export const ConfigSchema = z.object({
   }
 });
 export type Config = z.infer<typeof ConfigSchema>;
+
+/** The config a job is run with, from `loadJobConfig` (auto-merge.ts): `job merge`, the approver and the queue's rules
+ * take this, so the file's own `Config`, which skips the rule, does not compile there. The stage rules take either. */
+export type JobConfig = Config & {
+  /** Why a declared `autoMerge` was turned off, or null. */
+  autoMergeProblem: string | null;
+};
 
 /** One starter in the lock: where it stands against the template (the rule is in src/chain.ts). */
 export const StarterLockSchema = z.object({

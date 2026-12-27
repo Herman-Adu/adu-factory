@@ -6,7 +6,7 @@ import path from "node:path";
 import type { Role } from "./agents.ts";
 import { attempt } from "./attempt.ts";
 import { slotRefusal } from "./queue.ts";
-import type { Config, Job } from "./schemas.ts";
+import type { Config, Job, JobConfig } from "./schemas.ts";
 import { IllegalMove, transition } from "./stages.ts";
 import { jobDir, jobId, listJobs, readJob, writeJob } from "./store.ts";
 
@@ -22,7 +22,7 @@ export const personFeedback = (dir: string): string[] =>
 const note = (title: string, by: string, now: Date, text: string) => `# ${title}\n\nBy: ${by}\nAt: ${now.toISOString()}\n\n${text.trim()}\n`;
 
 /** `needs-human` -> `build`. The text is saved as the next `feedback-<k>.md`; every refusal comes before any write. */
-export function feedback(root: string, issue: number, text: string, by: string, config: Config, roles: ReadonlySet<Role>, now: Date): Job {
+export function feedback(root: string, issue: number, text: string, by: string, config: JobConfig, roles: ReadonlySet<Role>, now: Date): Job {
   const job = readJob(root, jobId(issue));
   if (job.stage !== "needs-human") throw new IllegalMove(job.stage, "build", `feedback is for a job in needs-human, this one is ${job.stage}`);
   if (text.trim() === "") throw new IllegalMove(job.stage, "build", "feedback text is required (give it on stdin)");
