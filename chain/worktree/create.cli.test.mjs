@@ -25,13 +25,18 @@ const read = (file) => fs.readFileSync(file, "utf8");
 const lastLine = (res) => res.stdout.trim().split(/\r?\n/).at(-1);
 const configure = (config) => fs.writeFileSync(inRepo("worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] }, ...config }));
 
-/** Runs the git commands a refusal gives, as written, and then `create` with the flag it names. */
-function follow(stderr) {
+/** Runs the git commands a refusal gives, as written; returns whether all of them worked. */
+function runCommands(stderr) {
   const steps = [...stderr.matchAll(/^ {2}git (.*)$/gm)].map((m) => [...m[1].matchAll(/"([^"]*)"|(\S+)/g)].map((w) => w[1] ?? w[2]));
   expect(steps.length > 0).toBe(true);
-  for (const step of steps) git(repo, ...step);
-  expect(stderr).toMatch(/re-run create with --recopy/);
-  expect(create("--recopy").status).toBe(0);
+  return steps.map((step) => spawnSync("git", step, { cwd: repo }).status).every((status) => status === 0);
+}
+
+/** Does what a refusal says: its git commands, and then `create` again. */
+function follow(stderr) {
+  expect(runCommands(stderr)).toBe(true);
+  expect(stderr).toContain("then re-run create:");
+  expect(create().status).toBe(0);
 }
 
 beforeEach(() => {
@@ -213,8 +218,9 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(fs.readdirSync(inRepo(".git/worktrees"))).toEqual(["feat-7-x"]);
   });
 
-  it("gives commands that delete nothing when the folder is back before they are run", () => {
-    configure({});
+  it("loses no edit when the folder is back before its commands are run", () => {
+    configure({ copy: ["local.env"] });
+    fs.writeFileSync(inRepo("local.env"), "main");
     fs.writeFileSync(inRepo(".git/info/exclude"), "local.env\n");
     expect(create().status).toBe(0);
     fs.writeFileSync(inTree("local.env"), "mine"); // ignored, so to git the worktree is clean
@@ -223,7 +229,8 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     const { stderr } = create();
     fs.renameSync(away, tree);
 
-    expect(() => follow(stderr)).toThrow();
+    expect(runCommands(stderr)).toBe(false); // the folder is there already
+    expect(create().status).toBe(0);
     expect(read(inTree("local.env"))).toBe("mine");
   });
 
