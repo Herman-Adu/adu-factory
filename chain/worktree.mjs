@@ -123,8 +123,16 @@ function noDiffIssue(root, number) {
   }
 }
 
-/** A file in a new worktree's git dir until its `copy` files are there: a create that failed before that left the committed version of a tracked one. */
-const copiesOwed = (dir) => gitPath(dir, "chain-copies-owed");
+/**
+ * Why git has a new worktree locked until its `copy` files are there: a create cut off before that left the committed version of
+ * a tracked one. Git sets the lock as it makes the worktree, so there is no moment without it, and it goes when the worktree does.
+ */
+const COPIES_OWED = "worktree.mjs create has not finished: run it again, or remove the worktree with worktree.mjs remove";
+const owesCopies = (dir) => {
+  const lock = gitPath(dir, "locked");
+  return fs.existsSync(lock) && fs.readFileSync(lock, "utf8").trim() === COPIES_OWED;
+};
+const unlock = (root, dir) => owesCopies(dir) && git(["worktree", "unlock", dir], root);
 
 async function create(...args) {
   const usage = "usage: create <branch> [base] [--recopy]";
@@ -159,7 +167,7 @@ async function create(...args) {
       writeServers(existing.path, held);
       if (held.length > 0) console.error("worktree: running the setup all the same; its record is kept, in case that is this worktree's server");
     }
-    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || fs.existsSync(copiesOwed(existing.path)) });
+    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || owesCopies(existing.path) });
   }
   const nest = nestingProblem(dir, trees);
   if (nest) die(`refusing to nest: ${nest}`);
@@ -168,12 +176,7 @@ async function create(...args) {
   // A first fetch of a big repo is slow, and one killed half-way starts from nothing the next time.
   git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
-  try {
-    git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
-  } finally {
-    // Git can fail and still have made it, as when a hook does.
-    if (listTrees(root).some((t) => t.branch === branch)) fs.writeFileSync(copiesOwed(dir), "");
-  }
+  git(["worktree", "add", "--lock", "--reason", COPIES_OWED, "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
   console.error(`worktree: created ${dir} from origin/${base}`);
   setup(cfg, root, dir, { overwrite: true });
 }
@@ -191,7 +194,7 @@ function setup(cfg, root, dir, { overwrite }) {
       console.error(`worktree: kept ${rel}, which is there already; delete it and re-run create to copy the main checkout's`);
     }
   }
-  fs.rmSync(copiesOwed(dir), { force: true });
+  unlock(root, dir);
   for (const [cmd, ...args] of cfg.postSetup ?? []) {
     console.error(`worktree: ${[cmd, ...args].join(" ")}`);
     try {
@@ -485,7 +488,7 @@ async function portStatus() {
 /** Why git would not remove this worktree however clean it is, or null: asked first, so that nothing is stopped or unlinked for a removal that cannot happen. */
 function neverRemoved(root, dir) {
   if (sameDir(root, dir)) return "is the main checkout, not a worktree of it";
-  if (fs.existsSync(gitPath(dir, "locked"))) return `is locked; \`git worktree unlock "${dir}"\` first`;
+  if (fs.existsSync(gitPath(dir, "locked")) && !owesCopies(dir)) return `is locked; \`git worktree unlock "${dir}"\` first`;
   // As git decides it: a submodule's repository is kept here, or one is checked out.
   const submodules = git(["-C", dir, "ls-files", "--stage", "-z"], root, { maxBuffer: 64 * 1024 * 1024 }).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
   if (fs.existsSync(gitPath(dir, "modules")) || submodules.some((sub) => fs.existsSync(path.join(dir, sub, ".git")))) return "has a submodule, and git removes no worktree with one; remove it by hand";
@@ -521,6 +524,7 @@ async function removeTree(root, branch) {
 ${dirty}`);
   // Before anything deletes: on Windows git would follow them out of the worktree.
   unlinkOutward(tree.path, (link) => console.error(`worktree: unlinked ${link}, which leads out of the worktree; what it leads to is kept`));
+  unlock(root, tree.path);
   try {
     gitWithoutHooks(root, ["worktree", "remove", tree.path], { hooksOf: tree.path, ...UNCAPPED });
   } catch (e) {

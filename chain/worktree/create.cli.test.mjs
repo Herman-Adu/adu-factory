@@ -135,6 +135,29 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(read(inTree("tracked.txt"))).toBe("local");
   });
 
+  it("does the same when it was killed while git made the worktree", async () => {
+    configure({ copy: ["tracked.txt"] });
+    fs.writeFileSync(inRepo("tracked.txt"), "local");
+    const at = (name) => path.join(base, name).replaceAll("\\", "/");
+    const hook = inRepo(".git/hooks/post-checkout");
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, `#!/bin/sh\ntouch "${at("started")}"\nsleep 2\ntouch "${at("ended")}"\n`, { mode: 0o755 });
+    const until = async (file) => {
+      for (let i = 0; i < 300 && !fs.existsSync(file); i += 1) await new Promise((done) => setTimeout(done, 100));
+      expect(fs.existsSync(file)).toBe(true);
+    };
+    const first = spawn(process.execPath, [...gh, ENGINE, "create", "feat/7-x"], { cwd: repo, stdio: "ignore" });
+    const exited = once(first, "exit");
+    await until(at("started"));
+    first.kill("SIGKILL");
+    await exited;
+    await until(at("ended"));
+    expect(read(inTree("tracked.txt"))).toBe("committed");
+
+    expect(create().status).toBe(0);
+    expect(read(inTree("tracked.txt"))).toBe("local");
+  });
+
   it("keeps an edited file in a worktree made by hand after a create that made none, or after a removal", () => {
     const addAndEdit = () => {
       git(repo, "worktree", "add", "-q", tree, "feat/7-x");
@@ -149,7 +172,7 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     addAndEdit();
 
     fs.mkdirSync(inRepo("blocked")); // cannot be copied, so the copies stay owed
-    for (const remove of [() => run("remove", "feat/7-x"), () => git(repo, "worktree", "remove", tree)]) {
+    for (const remove of [() => run("remove", "feat/7-x"), () => git(repo, "worktree", "remove", "--force", "--force", tree)]) {
       fs.rmSync(inTree("local.env"));
       git(repo, "worktree", "remove", tree);
       git(repo, "branch", "-D", "feat/7-x");

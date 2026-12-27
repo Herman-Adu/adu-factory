@@ -62,8 +62,8 @@ so every later station addresses the worktree by absolute path.
 
 For a branch that already has a worktree, `create` makes that one ready again: it stops its dev server
 if `dev start` started it (step 4 starts it again; an environment is left up), keeps every `copy` file
-that is there and names it, copies one that is missing, and runs `postSetup` again. Only a first
-`create` that was cut off before its copies were done has them all made anew. The branch and its commits
+that is there and names it, copies one that is missing, and runs `postSetup` again. Only when
+the first `create` ended before its copies were done are they all made anew. The branch and its commits
 stay as they are. When it refuses, its message says what to do.
 
 ## 4. Servers (a step, not a favour)
