@@ -80,10 +80,14 @@ function fromLockfile(read) {
 /** The names a lockfile can have: of one manager, or of all. */
 export const lockfilesOf = (name) => Object.keys(LOCKFILES).filter((f) => name === undefined || LOCKFILES[f] === name);
 
-/** The folders of a workspace's packages, `.` for the root, as a pnpm lockfile lists them; null when it does not. */
+/**
+ * The folders of a workspace's packages, `.` for the root, as a pnpm lockfile lists them; null when it does not. Of every document
+ * in it: pnpm 11 and later can put one before the workspace's own, for its config dependencies and its own version.
+ */
 export function pnpmPackages(lockfile) {
-  const listed = /^importers:\r?\n((?:(?: .*)?\r?\n)*)/m.exec(lockfile)?.[1];
-  return listed === undefined ? null : [...listed.matchAll(/^ {2}(?! )(['"]?)(.+?)\1:(?: \{\})?\r?$/gm)].map((m) => m[2]);
+  const lists = [...lockfile.matchAll(/^importers:\r?\n((?:(?: .*)?\r?\n)*)/gm)].map((m) => m[1]);
+  const folders = lists.flatMap((list) => [...list.matchAll(/^ {2}(?! )(['"]?)(.+?)\1:(?: \{\})?\r?$/gm)].map((m) => m[2]));
+  return lists.length ? [...new Set(folders)] : null;
 }
 
 /** The lockfiles of other managers in a repo that was taken for npm by its lockfile alone. */

@@ -108,6 +108,10 @@ describe("the packages a pnpm lockfile lists", () => {
   it("the same with Windows line ends", () => {
     expect(pnpmPackages(lock("importers:\n\n  .: {}\n\n  apps/x: {}\n\n").replaceAll("\n", "\r\n"))).toEqual([".", "apps/x"]);
   });
+  it("are those of the workspace when pnpm put a document of its own first", () => {
+    const own = "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n    packageManagerDependencies:\n      pnpm:\n        specifier: 12.31.0\n        version: 12.31.0\n\npackages: {}\n\n---\n";
+    expect(pnpmPackages(own + lock("importers:\n\n  .: {}\n\n  apps/x: {}\n\n"))).toEqual([".", "apps/x"]);
+  });
   it("are not told by one that has no importers", () => {
     expect(pnpmPackages(lock(""))).toBeNull();
   });

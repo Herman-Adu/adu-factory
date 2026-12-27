@@ -213,10 +213,19 @@ describe("installAfterPull", () => {
     }
   });
 
-  it("does not wait for a program that got the pid of a finish that is gone", () => {
+  it.each([
+    { what: "is no finish", written: () => new Date() },
+    { what: "started after the note was written", args: ["worktree.mjs"], written: () => new Date(Date.now() - 3_600_000) },
+  ])("does not wait for a program that got the pid of a finish that is gone, and $what", ({ args = [], written }) => {
     withFolders();
-    fs.writeFileSync(note(), `unfinished ${process.ppid}`);
-    expect(run().ok).toBe(true);
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", ...args], { stdio: "ignore" });
+    try {
+      fs.writeFileSync(note(), `unfinished ${other.pid}`);
+      fs.utimesSync(note(), written(), written());
+      expect(run().ok).toBe(true);
+    } finally {
+      other.kill();
+    }
   });
 
   it.each([

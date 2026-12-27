@@ -70,7 +70,7 @@ export function installAfterPull(root, say) {
     return { ok: false, detail: `nothing was installed in ${root}: ${failure(e)}` };
   }
   const command = pm.refresh.join(" ");
-  if (pid && stillInstalling(Number(pid), command)) {
+  if (pid && stillInstalling(root, Number(pid), command)) {
     writeNote(root, `unfinished ${pid} again`);
     return { ok: false, detail: `nothing was installed in ${root}: another finish (pid ${pid}) is installing there now` };
   }
@@ -99,15 +99,17 @@ export function installAfterPull(root, say) {
 
 /**
  * Whether the finish `pid` still runs, or the install it started does: that outlives a finish that is killed alone. Not another
- * program that got the number since. What cannot be read counts as running, so that nothing is deleted under it. Where an orphan
+ * program that got the number since: a finish starts before it writes the note. What cannot be read counts as running, so that nothing is deleted under it. Where an orphan
  * gets another parent, which is not so on Windows, an install that outlives its finish is not seen.
  */
-function stillInstalling(pid, command) {
+function stillInstalling(root, pid, command) {
   if (pid === process.pid) return false;
   const table = processTable();
   if (table.size === 0) return isAlive(pid);
   const own = table.get(pid);
-  return Boolean(own && (!own.cmd || own.cmd.includes("worktree.mjs"))) || [...table.values()].some((p) => p.ppid === pid && p.cmd.includes(command));
+  const written = attempt(() => fs.statSync(gitPath(root, FILE)).mtimeMs);
+  const later = own?.started > written;
+  return Boolean(own && !later && (!own.cmd || own.cmd.includes("worktree.mjs"))) || [...table.values()].some((p) => p.ppid === pid && p.cmd.includes(command));
 }
 
 const lockfilesIn = (root) => git(root, ["ls-files", "--", ...lockfilesOf()]).split("\n").filter(Boolean);
