@@ -234,7 +234,8 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     fs.writeFileSync(inTree("other.txt"), "mine");
     const res = create();
     expect(res.status).toBe(1);
-    expect(res.stderr).toContain("already exists");
+    expect(res.stderr).toMatch(/other files are left in .*feat-7-x.*move or delete that folder and re-run create/);
+    expect(res.stderr).not.toContain("making it again");
     expect(read(inTree("other.txt"))).toBe("mine");
 
     fs.rmSync(inTree("other.txt"));

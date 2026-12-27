@@ -163,10 +163,11 @@ async function create(...args) {
       const { locked } = existing;
       // A person locks one whose folder is on a drive that is not always there.
       if (locked !== null && locked !== COPIES_OWED) die(`the checkout of ${branch} in ${existing.path} is gone, and the worktree is locked${locked && `: ${locked}`}. If it will not come back, unlock it and re-run create:\n  git worktree unlock "${existing.path}"`);
+      if (fs.existsSync(existing.path) && fs.readdirSync(existing.path).length > 0) die(`the checkout of ${branch} is gone, but other files are left in ${existing.path}. Save what you need of them, then move or delete that folder and re-run create`);
       console.error(`worktree: the checkout of ${branch} is gone; making it again`);
       // Without the folder it is in, git does not know the path again and makes a second record.
       fs.mkdirSync(path.dirname(existing.path), { recursive: true });
-      // Forced twice, for our own lock. Git still refuses a folder with anything in it.
+      // Forced twice, for our own lock. Git still refuses a folder that got files since the check above.
       git(["worktree", "add", "--force", "--force", "--lock", "--reason", COPIES_OWED, existing.path, branch], root, UNCAPPED);
       return setup(cfg, root, existing.path, { overwrite: true });
     }
