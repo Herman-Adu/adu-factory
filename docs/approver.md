@@ -53,8 +53,8 @@ concurrency slot. When a person merges the PR, the queue reports it as `resume`,
 must be on the job) and closes the issue. `approve -> merged` is the one edge added for this.
 
 A job a crash left in `merging` stays a `resume` and keeps its slot, because the queue cannot tell a crash from a merge
-still running. `job merge` can, by its lock: it refuses the crashed one and says how a person finishes it
-(`job advance <issue> needs-human`, then merge and reconcile).
+still running. `job merge` can, by its lock: with `autoMerge` off it refuses the crashed one and says how a person
+finishes it (`job advance <issue> needs-human`, then merge and reconcile). With it on, it takes the merge up again.
 
 ## `job merge`
 

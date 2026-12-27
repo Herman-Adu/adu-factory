@@ -66,7 +66,7 @@ same from the job's files.
 | `review` | `node factory/bin/job.ts review-run <n>` |
 | `approve`, not yet approved | `node factory/bin/job.ts approve-run <n>` |
 | `approve`, approved, queue says `approved: run job merge` | `node factory/bin/job.ts merge <n>` (exit 3: it went to `needs-human`; report it) |
-| `merging` | `node factory/bin/job.ts merge <n>`; if it refuses, report its message, which says what a person does, and do not run it again in this run |
+| `merging` | `node factory/bin/job.ts merge <n>`, which takes a merge up again after a crash (exit 3: it went to `needs-human`, or `merge refused`; report the message as printed, and leave the job for the next run) |
 | `approve`, PR merged by a person (`PR #n is merged: reconcile`) | `node factory/bin/job.ts reconcile <n>` |
 | `needs-info`, answered | `node factory/bin/job.ts advance <n> intake`, then `intake-run <n>` |
 | `needs-human`, PR merged | `node factory/bin/job.ts reconcile <n>` |
