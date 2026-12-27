@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { tempDir } from "../test-fixtures.mjs";
 import { describe, expect, it } from "../test-kit.mjs";
-import { ownWords, packageManagerOf, readPackageManager, runScript, strayLockfiles, withArgs } from "./package-manager.mjs";
+import { ownWords, packageManagerOf, readPackageManager, pnpmPackages, runScript, strayLockfiles, withArgs } from "./package-manager.mjs";
 
 /** The package manager of a repo with these files. */
 const of = (files) => packageManagerOf((rel) => files[rel] ?? null);
@@ -97,5 +97,18 @@ describe("the commands of each", () => {
 
   it("a command that is no package manager's keeps the `--` it always got", () => {
     expect(withArgs(["node", "server.mjs"], ["-p", "1"])).toEqual(["node", "server.mjs", "--", "-p", "1"]);
+  });
+});
+
+describe("the packages a pnpm lockfile lists", () => {
+  const lock = (importers) => `lockfileVersion: '9.0'\n\n${importers}packages:\n\n  a@1.0.0:\n    resolution: {}\n`;
+  it("are the importers: with dependencies, without, and quoted", () => {
+    expect(pnpmPackages(lock("importers:\n\n  .:\n    dependencies:\n      b:\n        version: 1.0.0\n\n  apps/x: {}\n\n  '@odd/y':\n    dependencies:\n      c:\n        version: 1.0.0\n\n"))).toEqual([".", "apps/x", "@odd/y"]);
+  });
+  it("the same with Windows line ends", () => {
+    expect(pnpmPackages(lock("importers:\n\n  .: {}\n\n  apps/x: {}\n\n").replaceAll("\n", "\r\n"))).toEqual([".", "apps/x"]);
+  });
+  it("are not told by one that has no importers", () => {
+    expect(pnpmPackages(lock(""))).toBeNull();
   });
 });

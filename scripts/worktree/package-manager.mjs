@@ -11,15 +11,17 @@ const LOCKFILES = { "package-lock.json": "npm", "npm-shrinkwrap.json": "npm", "p
 // install: what CI runs, and it fails rather than change the lockfile. setup: the same for a new worktree on a
 // machine that has most packages cached. add: adds a dependency. tools: the commands that are this manager's own.
 // refresh: install, in a checkout that has a node_modules and with no terminal to ask in.
+// refreshDeletes: refresh deletes every node_modules itself.
 // ciFreezes: a plain `install` does not change the lockfile when it runs in CI.
-const NPM = { name: "npm", install: ["npm", "ci"], setup: ["npm", "ci", "--prefer-offline"], refresh: ["npm", "ci"], add: ["npm", "install"], tools: ["npm", "npx"], ciFreezes: false };
+const NPM = { name: "npm", install: ["npm", "ci"], setup: ["npm", "ci", "--prefer-offline"], refresh: ["npm", "ci"], refreshDeletes: true, add: ["npm", "install"], tools: ["npm", "npx"], ciFreezes: false };
 const PNPM = {
   name: "pnpm", install: ["pnpm", "install", "--frozen-lockfile"], setup: ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"],
   // It stops when it has to recreate node_modules and cannot ask.
   refresh: ["pnpm", "install", "--frozen-lockfile", "--config.confirmModulesPurge=false"],
+  refreshDeletes: false,
   add: ["pnpm", "add"], tools: ["pnpm"], ciFreezes: true,
 };
-const YARN = { name: "yarn", add: ["yarn", "add"], tools: ["yarn"] };
+const YARN = { name: "yarn", refreshDeletes: false, add: ["yarn", "add"], tools: ["yarn"] };
 const YARN_CLASSIC = { ...YARN, install: ["yarn", "install", "--frozen-lockfile"], refresh: ["yarn", "install", "--frozen-lockfile"], setup: ["yarn", "install", "--frozen-lockfile", "--prefer-offline"], ciFreezes: false };
 // Yarn 2 and later: the flag has another name, and the cache is always used first. It is the default in CI since 3.0.0.
 const YARN_BERRY = { ...YARN, install: ["yarn", "install", "--immutable"], refresh: ["yarn", "install", "--immutable"], setup: ["yarn", "install", "--immutable"], ciFreezes: true };
@@ -77,6 +79,12 @@ function fromLockfile(read) {
 
 /** The names a lockfile can have: of one manager, or of all. */
 export const lockfilesOf = (name) => Object.keys(LOCKFILES).filter((f) => name === undefined || LOCKFILES[f] === name);
+
+/** The folders of a workspace's packages, `.` for the root, as a pnpm lockfile lists them; null when it does not. */
+export function pnpmPackages(lockfile) {
+  const listed = /^importers:\r?\n((?:(?: .*)?\r?\n)*)/m.exec(lockfile)?.[1];
+  return listed === undefined ? null : [...listed.matchAll(/^ {2}(?! )(['"]?)(.+?)\1:(?: \{\})?\r?$/gm)].map((m) => m[2]);
+}
 
 /** The lockfiles of other managers in a repo that was taken for npm by its lockfile alone. */
 export const strayLockfiles = (read) =>

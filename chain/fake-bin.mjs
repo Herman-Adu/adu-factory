@@ -25,16 +25,19 @@ export function fakeBin(dir, names, body) {
 
 /**
  * Stand-ins for package managers that note how they were called, and fail with 30 lines of output while `failing(true)`.
- * @returns {{ env: Record<string, string>, ran: () => string[], failing: (on: boolean) => void }} `ran`: one `<command> in <folder>` per call
+ * @returns {{ env: Record<string, string>, ran: () => string[], failing: (on: boolean) => void, during: (body: string) => void }}
+ *   `ran`: one `<command> in <folder>` per call; `during`: CommonJS source that each call runs
  */
 export function fakeManagers(dir, names) {
-  const [log, fail] = [path.join(dir, "ran.log"), path.join(dir, "fail")];
+  const [log, fail, hook] = ["ran.log", "fail", "during.cjs"].map((f) => path.join(dir, f));
   const env = fakeBin(dir, names, `const fs = require("fs");
 fs.appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + " in " + require("path").basename(process.cwd()) + "\\n");
+if (fs.existsSync(${JSON.stringify(hook)})) require(${JSON.stringify(hook)});
 if (fs.existsSync(${JSON.stringify(fail)})) { for (let i = 1; i <= 30; i++) console.log("line " + i); process.exitCode = 7; }`);
   return {
     env,
     ran: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : []),
     failing: (on) => (on ? fs.writeFileSync(fail, "") : fs.rmSync(fail, { force: true })),
+    during: (body) => fs.writeFileSync(hook, body),
   };
 }

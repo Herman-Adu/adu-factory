@@ -109,8 +109,9 @@ describe("installAfterPull", () => {
 
   /** A pnpm repo with a package, a project of its own in it, and the folders that managers and builds make. */
   const FOLDERS = ["node_modules", "apps/x/node_modules", "apps/x/.next/node_modules", "tools/own/node_modules"];
-  const PNPM_1 = { "pnpm-lock.yaml": "a" };
-  const PNPM_2 = { "pnpm-lock.yaml": "b" };
+  const pnpmLock = (version) => ({ "pnpm-lock.yaml": `lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n      a:\n        version: ${version}\n\n  apps/x: {}\n\npackages:\n\n  a@${version}:\n    resolution: {}\n` });
+  const PNPM_1 = pnpmLock(1);
+  const PNPM_2 = pnpmLock(2);
   const withFolders = (lock = PNPM_1) => {
     for (const dir of FOLDERS) fs.mkdirSync(path.join(repo, dir, "dep"), { recursive: true });
     for (const dir of FOLDERS) fs.writeFileSync(path.join(repo, dir, "dep", "index.js"), "");
@@ -119,9 +120,9 @@ describe("installAfterPull", () => {
   const left = () => FOLDERS.filter((dir) => fs.existsSync(path.join(repo, dir)));
   const note = () => path.join(repo, ".git", "chain-install-from");
   /** The run after one that failed. */
-  const retry = () => {
+  const retry = (after = PNPM_2) => {
     beforePull(repo);
-    commit(PNPM_2);
+    commit(after);
     managers.failing(true);
     run();
     expect(left()).toEqual(FOLDERS);
@@ -134,7 +135,35 @@ describe("installAfterPull", () => {
     withFolders();
     expect(retry().ok).toBe(true);
     expect(left()).toEqual(["apps/x/.next/node_modules", "tools/own/node_modules"]);
-    expect(said.at(-2)).toMatch(/did not finish.*: apps\/x\/node_modules, node_modules$/);
+    expect(said.at(-3)).toMatch(/did not finish.*: apps\/x\/node_modules, node_modules$/);
+    expect(said.at(-2)).toMatch(/^not deleted.*: tools\/own\/node_modules$/);
+  });
+
+  it("a stray lockfile does not make a pnpm package another project", () => {
+    withFolders();
+    commit({ "apps/x/yarn.lock": "" });
+    retry();
+    expect(left()).not.toContain("apps/x/node_modules");
+  });
+
+  it("with yarn, whose lockfile names no packages, goes by a lockfile of its own", () => {
+    withFolders({ "yarn.lock": "a" });
+    retry({ "yarn.lock": "b" });
+    expect(left()).toEqual(["apps/x/.next/node_modules", "tools/own/node_modules"]);
+  });
+
+  it("an install that another finish came by during still leaves one owed, for which nothing is deleted", () => {
+    withFolders();
+    beforePull(repo);
+    commit(PNPM_2);
+    managers.during(`require("fs").writeFileSync(${JSON.stringify(note())}, "unfinished ${process.pid} again")`);
+    expect(run().ok).toBe(true);
+    managers.during("");
+    beforePull(repo);
+    expect(run().ok).toBe(true);
+    expect(left()).toEqual(FOLDERS);
+    beforePull(repo);
+    expect(run()).toBeNull();
   });
 
   it("leaves a node_modules outside the repo that a link leads to", () => {
@@ -167,6 +196,20 @@ describe("installAfterPull", () => {
       expect(fs.readFileSync(note(), "utf8")).toBe(`unfinished ${other.pid} again\n`);
     } finally {
       other.kill();
+    }
+  });
+
+  it("nor while the install of a finish that was killed alone goes on", { skip: process.platform !== "win32" && "an orphan gets another parent there" }, () => {
+    withFolders();
+    // A process that starts one with the install's command line, says its pid, and is gone.
+    const orphan = `const c = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", ${JSON.stringify(PNPM)}], { detached: true, stdio: "ignore" }); c.unref(); console.log(process.pid + " " + c.pid);`;
+    const [gone, child] = execFileSync(process.execPath, ["-e", orphan], { encoding: "utf8" }).trim().split(" ").map(Number);
+    try {
+      fs.writeFileSync(note(), `unfinished ${gone}`);
+      expect(run().detail).toContain(`another finish (pid ${gone}) is installing there now`);
+      expect(left()).toEqual(FOLDERS);
+    } finally {
+      process.kill(child);
     }
   });
 

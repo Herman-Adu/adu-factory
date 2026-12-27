@@ -7,6 +7,8 @@ export interface PackageManager {
   setup: string[];
   /** The same for a checkout that has a node_modules, with no terminal to ask in. */
   refresh: string[];
+  /** `refresh` deletes every node_modules itself. */
+  refreshDeletes: boolean;
   /** Adds the dependency named after it. */
   add: string[];
   /** The commands that belong to it. */
@@ -20,6 +22,8 @@ export function packageManagerOf(read: (rel: string) => string | null): PackageM
 export function strayLockfiles(read: (rel: string) => string | null): string[];
 /** The names a lockfile can have: of one manager, or of all. */
 export function lockfilesOf(name?: PackageManager["name"]): string[];
+/** The folders of a workspace's packages, `.` for the root, as a pnpm lockfile lists them; null when it does not. */
+export function pnpmPackages(lockfile: string): string[] | null;
 /** Every command that belongs to one of them. */
 export const MANAGER_TOOLS: string[];
 /** A command's words from its tool on: no variables before it, no Corepack, and the tool's bare name. */

@@ -13,12 +13,16 @@ import path from "node:path";
 
 import { git, gitPath } from "./git.mjs";
 import { failure, isInside } from "./lib.mjs";
-import { lockfilesOf, readPackageManager } from "./package-manager.mjs";
+import { lockfilesOf, pnpmPackages, readPackageManager } from "./package-manager.mjs";
 import { isAlive, processTable } from "./proc.mjs";
 
-/** Holds the commit the checkout was on before the first pull not yet followed by an install; or that one is
- *  unfinished, with the pid of the finish that runs it, and `again` when another came by meanwhile. */
+/**
+ * Holds one of: the commit the checkout was on before the first pull not yet followed by an install; that an install is
+ * unfinished, with the pid of the finish that runs it, and `again` when another finish came by meanwhile; or OWED.
+ */
 const FILE = "chain-install-from";
+/** An install succeeded, but may have read the lockfile before another finish pulled a newer one. */
+const OWED = "owed";
 const UNFINISHED = /^unfinished (\d+)( again)?$/;
 /** How much of a failed install is shown: its end, where the managers say what went wrong. */
 const SHOWN_LINES = 20;
@@ -51,30 +55,30 @@ export function beforePull(root) {
 export function installAfterPull(root, say) {
   const from = readNote(root);
   const [unfinished, pid] = UNFINISHED.exec(from ?? "") ?? [];
-  if (pid && isFinish(Number(pid))) {
-    writeNote(root, `unfinished ${pid} again`); // it may have read an older lockfile, so it is not to settle this
-    return { ok: false, detail: `nothing was installed in ${root}: another finish (pid ${pid}) is installing there now` };
-  }
   let lockfile;
-  let command;
+  let pm;
   try {
     const changed = unfinished || !from ? lockfilesIn(root) : lockfilesSince(root, from);
-    const pm = changed.length ? readPackageManager(root) : null;
+    pm = changed.length ? readPackageManager(root) : null;
     // Another manager's leftover, or a lockfile that is gone, does not say what to install.
     lockfile = changed.find((f) => lockfilesOf(pm.name).includes(f) && fs.existsSync(path.join(root, f)));
     if (!lockfile) {
       dropNote(root, from);
       return null;
     }
-    command = pm.refresh.join(" ");
   } catch (e) {
     return { ok: false, detail: `nothing was installed in ${root}: ${failure(e)}` };
   }
+  const command = pm.refresh.join(" ");
+  if (pid && stillInstalling(Number(pid), command)) {
+    writeNote(root, `unfinished ${pid} again`);
+    return { ok: false, detail: `nothing was installed in ${root}: another finish (pid ${pid}) is installing there now` };
+  }
   const mine = `unfinished ${process.pid}`;
   writeNote(root, mine);
-  if (unfinished && !command.startsWith("npm ")) {
+  if (unfinished && !pm.refreshDeletes) {
     try {
-      deleteNodeModules(root, say);
+      deleteNodeModules(root, lockfile, say);
     } catch (e) {
       return { ok: false, detail: `an earlier install in ${root} did not finish, and its node_modules, now incomplete, could not all be deleted: ${failure(e)}` };
     }
@@ -84,7 +88,8 @@ export function installAfterPull(root, say) {
   // the shell would leave them running.
   const r = spawnSync(command, { cwd: root, shell: true, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
   if (!r.error && r.status === 0) {
-    dropNote(root, mine);
+    if (readNote(root) === `${mine} again`) writeNote(root, OWED);
+    else dropNote(root, mine);
     return { ok: true, detail: `ran ${command} for ${lockfile}` };
   }
   const output = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(-SHOWN_LINES).join("\n");
@@ -92,11 +97,17 @@ export function installAfterPull(root, say) {
   return { ok: false, detail: `${command} for ${lockfile} ${why}`, output };
 }
 
-/** Whether a finish still runs as `pid`, and not another program that got the number since. Unreadable counts as yes, so that nothing is deleted under it. */
-function isFinish(pid) {
-  if (pid === process.pid || !isAlive(pid)) return false;
-  const cmd = processTable().get(pid)?.cmd;
-  return !cmd || cmd.includes("worktree.mjs");
+/**
+ * Whether the finish `pid` still runs, or the install it started does: that outlives a finish that is killed alone. Not another
+ * program that got the number since. What cannot be read counts as running, so that nothing is deleted under it. Where an orphan
+ * gets another parent, which is not so on Windows, an install that outlives its finish is not seen.
+ */
+function stillInstalling(pid, command) {
+  if (pid === process.pid) return false;
+  const table = processTable();
+  if (table.size === 0) return isAlive(pid);
+  const own = table.get(pid);
+  return Boolean(own && (!own.cmd || own.cmd.includes("worktree.mjs"))) || [...table.values()].some((p) => p.ppid === pid && p.cmd.includes(command));
 }
 
 const lockfilesIn = (root) => git(root, ["ls-files", "--", ...lockfilesOf()]).split("\n").filter(Boolean);
@@ -108,21 +119,20 @@ function lockfilesSince(root, from) {
 }
 
 /**
- * The node_modules of the root and its packages. Git lists what is untracked, and names a folder that is untracked as a whole,
- * such as a build's output, without what is in it. One of a project with a lockfile of its own stays, since the install here
- * would not bring it back, and so does one that a link leads to outside the repo.
+ * The node_modules of the root and its packages, which the install brings back. pnpm's lockfile names the packages; for Yarn a
+ * folder counts as one unless it, or one above it, has a lockfile of its own. Git lists what is untracked, and names a folder
+ * that is untracked as a whole, such as a build's output, without what is in it. What is left alone is said.
  */
-function deleteNodeModules(root, say) {
+function deleteNodeModules(root, lockfile, say) {
   const real = fs.realpathSync.native(root);
-  const ours = (dir) => {
-    if (!isInside(fs.realpathSync.native(path.join(root, path.dirname(dir))), real)) return false;
-    for (let at = path.dirname(dir); at !== "."; at = path.dirname(at)) {
-      if (lockfilesOf().some((f) => fs.existsSync(path.join(root, at, f)))) return false;
-    }
-    return true;
-  };
+  const packages = lockfile === "pnpm-lock.yaml" ? pnpmPackages(fs.readFileSync(path.join(root, lockfile), "utf8")) : null;
+  const ownLockfile = (dir) => dir !== "." && (lockfilesOf().some((f) => fs.existsSync(path.join(root, dir, f))) || ownLockfile(path.dirname(dir)));
+  const ours = (dir) => isInside(fs.realpathSync.native(path.join(root, dir)), real) && (packages ? packages.includes(dir) : !ownLockfile(dir));
   const untracked = git(root, ["ls-files", "--others", "--directory", "-z"]).split("\0").map((dir) => dir.replace(/\/$/, ""));
-  const found = untracked.filter((dir) => path.basename(dir) === "node_modules" && ours(dir));
-  if (found.length) say(`an earlier install did not finish, so these are deleted first: ${found.join(", ")}`);
-  for (const dir of found) fs.rmSync(path.join(root, dir), { recursive: true, force: true, maxRetries: 3 });
+  const found = untracked.filter((dir) => path.basename(dir) === "node_modules");
+  const doomed = found.filter((dir) => ours(path.dirname(dir)));
+  const kept = found.filter((dir) => !doomed.includes(dir));
+  if (doomed.length) say(`an earlier install did not finish, so these are deleted first: ${doomed.join(", ")}`);
+  if (kept.length) say(`not deleted, as not of a package of this repo: ${kept.join(", ")}`);
+  for (const dir of doomed) fs.rmSync(path.join(root, dir), { recursive: true, force: true, maxRetries: 3 });
 }
