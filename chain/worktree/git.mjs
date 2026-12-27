@@ -9,8 +9,11 @@ export const gitRaw = (cwd, args, opts = {}) => execFileSync("git", args, { cwd,
 /** The same, trimmed: for a sha, a path or a status. */
 export const git = (cwd, args) => gitRaw(cwd, args).trim();
 
-/** Where `name` lies in the git dir of the worktree at `cwd`: never in the tree, so it cannot be committed, and it goes when the worktree does. */
-export const gitPath = (cwd, name) => path.resolve(cwd, git(cwd, ["rev-parse", "--git-path", name]));
+/**
+ * Where `name` lies in the git dir of the worktree at `cwd`: never in the tree, so it cannot be committed. It goes when the
+ * worktree does, but for the names git shares between worktrees, such as those under `info/`, `hooks/` and `logs/`.
+ */
+export const gitPath = (cwd, name) => path.resolve(cwd, git(process.cwd(), ["-C", cwd, "rev-parse", "--git-path", name]));
 
 /**
  * `gitRaw` for a command that may set off no hook, nor fsmonitor, which is one too. `hooksPath` covers the hooks directory.

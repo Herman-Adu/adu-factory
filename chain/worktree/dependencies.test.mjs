@@ -1,5 +1,5 @@
 // installAfterPull on a real repo, each pull played by a commit. The package managers are stand-ins that note how they were called.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -19,7 +19,10 @@ const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.emai
 const commit = (files) => {
   for (const [name, text] of Object.entries(files)) {
     if (text === null) fs.rmSync(path.join(repo, name));
-    else fs.writeFileSync(path.join(repo, name), text);
+    else {
+      fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+      fs.writeFileSync(path.join(repo, name), text);
+    }
   }
   git("add", "-A");
   git("commit", "-q", "-m", "x");
@@ -104,45 +107,90 @@ describe("installAfterPull", () => {
     expect(managers.ran()).toEqual([]);
   });
 
-  /** A repo with a package, and the folders that managers and builds make in it. */
-  const FOLDERS = ["node_modules", "apps/x/node_modules", "apps/x/.next/node_modules"];
-  const withFolders = () => {
+  /** A pnpm repo with a package, a project of its own in it, and the folders that managers and builds make. */
+  const FOLDERS = ["node_modules", "apps/x/node_modules", "apps/x/.next/node_modules", "tools/own/node_modules"];
+  const PNPM_1 = { "pnpm-lock.yaml": "a" };
+  const PNPM_2 = { "pnpm-lock.yaml": "b" };
+  const withFolders = (lock = PNPM_1) => {
     for (const dir of FOLDERS) fs.mkdirSync(path.join(repo, dir, "dep"), { recursive: true });
     for (const dir of FOLDERS) fs.writeFileSync(path.join(repo, dir, "dep", "index.js"), "");
-    commit({ ...NPM, ".gitignore": "node_modules\n.next\n", "apps/x/package.json": "{}" });
+    commit({ ...lock, ".gitignore": "node_modules\n.next\n", "apps/x/package.json": "{}", "tools/own/package.json": "{}", "tools/own/yarn.lock": "" });
   };
   const left = () => FOLDERS.filter((dir) => fs.existsSync(path.join(repo, dir)));
-
-  it("deletes the node_modules of the root and each package, and no build output, only after an install that did not finish", () => {
-    withFolders();
+  const note = () => path.join(repo, ".git", "chain-install-from");
+  /** The run after one that failed. */
+  const retry = () => {
     beforePull(repo);
-    commit(NPM_2);
+    commit(PNPM_2);
     managers.failing(true);
     run();
     expect(left()).toEqual(FOLDERS);
-
     managers.failing(false);
     beforePull(repo);
+    return run();
+  };
+
+  it("after an install that did not finish, first deletes the node_modules of the root and its packages, and no other", () => {
+    withFolders();
+    expect(retry().ok).toBe(true);
+    expect(left()).toEqual(["apps/x/.next/node_modules", "tools/own/node_modules"]);
+    expect(said.at(-2)).toMatch(/did not finish.*: apps\/x\/node_modules, node_modules$/);
+  });
+
+  it("leaves a node_modules outside the repo that a link leads to", () => {
+    withFolders();
+    const outside = path.join(repo, "..", "outside");
+    fs.renameSync(path.join(repo, "apps", "x"), outside);
+    fs.symlinkSync(outside, path.join(repo, "apps", "x"), "junction");
+    expect(retry().ok).toBe(true);
+    expect(fs.existsSync(path.join(outside, "node_modules", "dep", "index.js"))).toBe(true);
+  });
+
+  it("leaves the deleting to npm, whose install does it", () => {
+    withFolders(NPM);
+    fs.writeFileSync(note(), "unfinished 999999");
     expect(run().ok).toBe(true);
-    expect(left()).toEqual(["apps/x/.next/node_modules"]);
-    expect(said.at(-2)).toMatch(/did not finish.*: apps\/x\/node_modules\/, node_modules\/$/);
+    expect(left()).toEqual(FOLDERS);
+  });
+
+  it("touches nothing while another finish installs, and that one does not settle what this one owes", () => {
+    withFolders();
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "worktree.mjs"], { stdio: "ignore" });
+    try {
+      fs.writeFileSync(note(), `unfinished ${other.pid}`);
+      // Again, too: its own advice is to re-run.
+      for (const r of [run(), run()]) {
+        expect(r.ok).toBe(false);
+        expect(r.detail).toContain(`another finish (pid ${other.pid}) is installing there now`);
+      }
+      expect([left(), managers.ran()]).toEqual([FOLDERS, []]);
+      expect(fs.readFileSync(note(), "utf8")).toBe(`unfinished ${other.pid} again\n`);
+    } finally {
+      other.kill();
+    }
+  });
+
+  it("does not wait for a program that got the pid of a finish that is gone", () => {
+    withFolders();
+    fs.writeFileSync(note(), `unfinished ${process.ppid}`);
+    expect(run().ok).toBe(true);
   });
 
   it.each([
-    { what: "is of a commit that cannot be read any more", spoil: (note) => fs.writeFileSync(note, "1".repeat(40)) },
-    { what: "was dropped by another finish", spoil: (note) => fs.rmSync(note) },
-    { what: "cannot be read or written", spoil: (note) => { fs.rmSync(note); fs.mkdirSync(note); } },
+    { what: "is of a commit that cannot be read any more", spoil: () => fs.writeFileSync(note(), "1".repeat(40)) },
+    { what: "was dropped by another finish", spoil: () => fs.rmSync(note()) },
+    { what: "cannot be read or written", spoil: () => { fs.rmSync(note()); fs.mkdirSync(note()); } },
   ])("installs, and deletes nothing, when the note $what", ({ spoil }) => {
     withFolders();
     beforePull(repo);
-    spoil(path.join(repo, ".git", "chain-install-from"));
+    spoil();
     expect(run().ok).toBe(true);
     expect(left()).toEqual(FOLDERS);
   });
 
   it("a note that cannot be written does not stop the pull", () => {
     commit(NPM);
-    fs.mkdirSync(path.join(repo, ".git", "chain-install-from"));
+    fs.mkdirSync(note());
     beforePull(repo);
   });
 });
