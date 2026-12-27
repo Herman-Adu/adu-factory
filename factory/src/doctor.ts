@@ -328,15 +328,33 @@ export function checkAutoMerge(probe: Probe, autoMerge: boolean): Finding {
     : fail(name, `autoMerge is on, but ${problem}; a person has to merge every PR`, 'add `"runsTests": true` to the check that runs the tests; in a repo with no tests, set `autoMerge` to false in factory/config.json and make the first ticket a test setup');
 }
 
-/** Without its allow rules in the project's settings an unattended `/factory run` is refused its second command and ends, with exit 0 (#203). */
+/**
+ * Does this ask or deny rule cover every call of a command? Claude Code's syntax (code.claude.com/docs/en/permissions): `*` is any text,
+ * and one at the end after a space, also written `:*`, matches the bare command too. A rule for one subcommand does not count.
+ */
+function covers(rule: unknown, command: string): boolean {
+  if (rule === "Bash") return true;
+  const pattern = /^Bash\((.*)\)$/.exec(String(rule))?.[1]?.replace(/:\*$/, " *");
+  if (pattern === undefined) return false;
+  const source = pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*").replace(/ \.\*$/, "( .*)?");
+  return new RegExp(`^${source}$`).test(`${command} <any>`);
+}
+
+/** Without these rules an unattended `/factory run` is refused its first command after the turn that started it, and ends with exit 0 (#203). Ask and deny win over allow. */
 export function checkFactoryAllow(probe: Probe): Finding {
   const name = "factory-allow";
-  const settings = parseJson(probe.read(".claude/settings.json")) as { permissions?: { allow?: unknown } } | null | undefined;
-  const allow = settings?.permissions?.allow;
-  const missing = FACTORY_ALLOW.filter((rule) => !Array.isArray(allow) || !allow.includes(rule));
-  return missing.length === 0
-    ? ok(name, ".claude/settings.json allows the factory's commands")
-    : fail(name, `.claude/settings.json does not allow ${missing.join(", ")}, so an unattended /factory run stops after its first step`, "re-run install (it adds them), or add them to `permissions.allow` yourself");
+  const settings = parseJson(probe.read(".claude/settings.json")) as { permissions?: Record<"allow" | "ask" | "deny", unknown> } | null | undefined;
+  const rules = (list: "allow" | "ask" | "deny"): unknown[] => {
+    const found = settings?.permissions?.[list];
+    return Array.isArray(found) ? found : [];
+  };
+  const missing = FACTORY_ALLOW.filter((rule) => !rules("allow").includes(rule));
+  if (missing.length > 0) return fail(name, `.claude/settings.json does not allow ${missing.join(", ")}, so an unattended /factory run stops after its first step`, "re-run install (it adds them), or add them to `permissions.allow` yourself");
+  const commands = FACTORY_ALLOW.map((rule) => rule.slice("Bash(".length, -":*)".length));
+  const blocking = (["ask", "deny"] as const).flatMap((list) => rules(list).filter((rule) => commands.some((c) => covers(rule, c))).map((rule) => `${list}: ${rule}`));
+  return blocking.length === 0
+    ? ok(name, ".claude/settings.json allows the factory's commands, once this folder is trusted in Claude Code")
+    : fail(name, `.claude/settings.json allows the factory's commands, but these rules win over that: ${blocking.join(", ")}`, "narrow them so they leave the factory's commands alone");
 }
 
 /** The labels install creates and the doctor asks for: the factory's, and the work chain's `no-diff`. */

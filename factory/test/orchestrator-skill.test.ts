@@ -30,9 +30,9 @@ describe("the factory skill", () => {
   });
 
   // The skill's grant ends with the turn that invoked it; the settings rules are what the later turns run on (#203).
-  it("has every command it pre-approves allowed in the shipped settings too, and nothing more", () => {
+  it("has everything it pre-approves allowed in the shipped settings too, but Read, which needs no rule in the working directory", () => {
     const tools = /^allowed-tools: (.*)$/m.exec(front)?.[1] ?? "";
-    assert.deepEqual(tools.split(/,\s*/).filter((t) => t.startsWith("Bash(")).sort(), [...FACTORY_ALLOW].sort());
+    assert.deepEqual(tools.split(/,\s*/).sort(), [...FACTORY_ALLOW, "Read"].sort());
   });
 
   it("has no command line in any fenced block but the spine's scripts (and the usage lines)", () => {

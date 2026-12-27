@@ -13,6 +13,7 @@ import {
 } from "../src/doctor.ts";
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { npm, pnpm, yarn1, yarn2, yarn4 } from "./package-managers.ts";
+import { FACTORY_ALLOW } from "../src/chain-manifest.mjs";
 import { ensureGitignore, ensureLabels, setupTarget } from "../src/setup.ts";
 import { diagnose, realProbe } from "../src/doctor-run.ts";
 
@@ -369,13 +370,24 @@ describe("the check names the workflows report", () => {
 
 describe("the factory's allow rules", () => {
   const settings = (allow: unknown) => ({ ".claude/settings.json": JSON.stringify({ permissions: { allow } }) });
-  const all = ["Bash(node factory/bin/job.ts:*)", "Bash(node factory/bin/gate.ts:*)", "Bash(node scripts/worktree.mjs name:*)", "Bash(node scripts/worktree.mjs create:*)"];
+  const all = FACTORY_ALLOW;
   it("is ok when every rule is there, among the project's own", () => assert.equal(checkFactoryAllow(probe(settings(["Read(x)", ...all]))).level, "ok"));
   it("names the missing rule, and only that one", () => {
     const f = checkFactoryAllow(probe(settings(all.filter((r) => !r.includes("gate.ts")))));
     assert.equal(f.level, "fail");
     assert.match(f.message, /Bash\(node factory\/bin\/gate\.ts:\*\)/);
     assert.doesNotMatch(f.message, /job\.ts|worktree\.mjs/);
+  });
+  it("fails when an ask or a deny rule stops the commands all the same, and names it", () => {
+    for (const list of ["ask", "deny"]) for (const rule of ["Bash", "Bash(*)", "Bash(node *)", "Bash(node:*)", "Bash(node factory/bin/job.ts:*)", "Bash(* scripts/worktree.mjs *)"]) {
+      const f = checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, [list]: ["Read(.env)", rule] } }) }));
+      assert.equal(f.level, "fail", `${list} ${rule}`);
+      assert.ok(f.message.includes(`${list}: ${rule}`), f.message);
+    }
+  });
+  it("is ok beside a rule for other commands, or for one subcommand the project keeps for a person", () => {
+    const deny = ["Read(.env)", "Bash(node other.ts:*)", "Bash(node)", "Bash(rm *)", "Bash(node factory/bin/job.ts reopen:*)", 3];
+    assert.equal(checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, deny } }) })).level, "ok");
   });
   it("names all of them when the settings are absent, unreadable or hold no list", () => {
     for (const files of [{}, { ".claude/settings.json": "{" }, { ".claude/settings.json": "null" }, settings("Read")]) {

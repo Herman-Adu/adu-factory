@@ -7,8 +7,8 @@
 //
 // Everything that can stop the install is looked at before anything is written.
 //
-// Refreshed, unless a file holds an edit nobody accepted: factory/src, factory/bin, factory/dashboard, and the work chain (scripts/, the station skills and Matt's pinned set in .claude/skills,
-// the Stop hook and the factory's allow rules in .claude/settings.json), each file hashed in the lock.
+// Refreshed, unless a file holds an edit nobody accepted: factory/src, factory/bin, factory/dashboard, and the work chain (scripts/, the station skills and Matt's pinned set in .claude/skills),
+// each file hashed in the lock. Merged into .claude/settings.json, which is the project's own: the Stop hook and the factory's allow rules.
 // Never overwritten if present: factory/config.json, checks.json,
 // .github/workflows/conventions.yml (a project often has its own; the template's is
 // written only when there is none), worktree.config.json (they are the project's own).

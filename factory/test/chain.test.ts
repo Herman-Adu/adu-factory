@@ -322,7 +322,7 @@ describe("installChain", () => {
 
   it("refuses settings it cannot merge into, whatever their shape", () => {
     fs.mkdirSync(path.join(target, ".claude"));
-    for (const bad of ["null", "[]", '{"hooks":{"Stop":{}}}', '{"hooks":3}', '{"permissions":[]}', '{"permissions":{"allow":"Read"}}']) {
+    for (const bad of ["null", "[]", '{"hooks":{"Stop":{}}}', '{"hooks":3}', '{"hooks":{"Stop":[null]}}', '{"hooks":{"Stop":[{"hooks":{}}]}}', '{"hooks":{"Stop":[{"hooks":[null]}]}}', '{"permissions":[]}', '{"permissions":{"allow":"Read"}}']) {
       fs.writeFileSync(path.join(target, ".claude/settings.json"), bad);
       assert.throws(() => installChain(template, target, undefined, null), /not shaped so .* can be merged/, bad);
     }
