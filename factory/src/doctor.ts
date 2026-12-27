@@ -328,9 +328,9 @@ export function checkAutoMerge(probe: Probe, autoMerge: boolean): Finding {
     : fail(name, `autoMerge is on, but ${problem}; a person has to merge every PR`, 'add `"runsTests": true` to the check that runs the tests; in a repo with no tests, set `autoMerge` to false in factory/config.json and make the first ticket a test setup');
 }
 
-/** What `/factory run` runs, one call of each command its skill names (a test holds the two together). */
-export const RUN_COMMANDS = [
-  ...["queue", "list", "create 1", "resume 1", "report 1", "advance 1 intake", "intake-run 1", "build-run 1", "review-run 1", "approve-run 1", "merge 1", "reconcile 1"].map((c) => `node factory/bin/job.ts ${c}`),
+/** What `/factory run` runs, one call of each command its skill names (a test holds the two together). With `autoMerge` off a person merges. */
+export const runCommands = (autoMerge: boolean): string[] => [
+  ...["queue", "list", "create 1", "resume 1", "report 1", "advance 1 intake", "advance 1 build", "advance 1 review", "advance 1 needs-human", "intake-run 1", "build-run 1", "review-run 1", "approve-run 1", ...(autoMerge ? ["merge 1"] : []), "reconcile 1"].map((c) => `node factory/bin/job.ts ${c}`),
   "node factory/bin/gate.ts 1 ../worktrees/feat-1-x",
   "node scripts/worktree.mjs name 1",
   "node scripts/worktree.mjs create feat/1-x",
@@ -340,19 +340,20 @@ export const RUN_COMMANDS = [
 const glob = (pattern: string, text: string): boolean => new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(text);
 
 /**
- * Does this ask or deny rule match a Bash command? Claude Code's syntax (code.claude.com/docs/en/permissions): the tool's name may be a glob, a
- * trailing `:*` is ` *`, and that one matches the bare command too when it is the only wildcard.
+ * Does this ask or deny rule match a Bash command that the skill runs in the background? Claude Code's syntax (code.claude.com/docs/en/permissions): the tool's name may be a glob, a
+ * trailing `:*` is ` *`, and that one matches the bare command too when it is the only wildcard. A rule may also name a parameter of the tool.
  */
 function matches(rule: unknown, command: string): boolean {
   const [, tool = "", inner] = /^([^()]+)(?:\((.*)\))?$/.exec(String(rule)) ?? [];
   if (!glob(tool, "Bash")) return false;
   if (inner === undefined) return true;
+  if (inner === "run_in_background:true") return true;
   const pattern = inner.replace(/:\*$/, " *");
   return glob(pattern, command) || pattern === `${command} *`;
 }
 
 /** Without these rules an unattended `/factory run` is refused its first command after the turn that started it, and ends with exit 0 (#203). Ask and deny win over allow. */
-export function checkFactoryAllow(probe: Probe): Finding {
+export function checkFactoryAllow(probe: Probe, autoMerge: boolean): Finding {
   const name = "factory-allow";
   const rules = (file: string, list: "allow" | "ask" | "deny"): unknown[] => {
     const settings = parseJson(probe.read(file)) as { permissions?: Record<string, unknown> } | null | undefined;
@@ -362,8 +363,9 @@ export function checkFactoryAllow(probe: Probe): Finding {
   const project = ".claude/settings.json";
   const missing = FACTORY_ALLOW.filter((rule) => !rules(project, "allow").includes(rule));
   if (missing.length > 0) return fail(name, `.claude/settings.json does not allow ${missing.join(", ")}, so an unattended /factory run stops after its first step`, "re-run install (it adds them), or add them to `permissions.allow` yourself");
+  const commands = runCommands(autoMerge);
   const blocking = [project, ".claude/settings.local.json"].flatMap((file) => (["ask", "deny"] as const).flatMap((list) =>
-    rules(file, list).filter((rule) => RUN_COMMANDS.some((c) => matches(rule, c))).map((rule) => `${list}: ${rule} (${file})`)));
+    rules(file, list).filter((rule) => commands.some((c) => matches(rule, c))).map((rule) => `${list}: ${rule} (${file})`)));
   return blocking.length === 0
     ? ok(name, ".claude/settings.json allows the factory's commands, once this folder is trusted in Claude Code")
     : fail(name, `.claude/settings.json allows the factory's commands, but these rules win over that: ${blocking.join(", ")}`, "narrow them so they leave alone the commands `/factory run` needs");
@@ -456,7 +458,7 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
   const lock = readLock(probe);
   const { finding: packageManager, pm } = checkPackageManager(probe);
   const { finding: chainConfig, chain } = checkChainConfig(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkFactoryAllow(probe), checkIgnore(probe)];
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkFactoryAllow(probe, config.autoMerge), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding, unread = warn) => {
     if (probe.repo === null) return out.push(unread(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {

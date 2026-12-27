@@ -371,32 +371,37 @@ describe("the check names the workflows report", () => {
 describe("the factory's allow rules", () => {
   const settings = (allow: unknown) => ({ ".claude/settings.json": JSON.stringify({ permissions: { allow } }) });
   const all = FACTORY_ALLOW;
-  it("is ok when every rule is there, among the project's own", () => assert.equal(checkFactoryAllow(probe(settings(["Read(x)", ...all]))).level, "ok"));
+  it("is ok when every rule is there, among the project's own", () => assert.equal(checkFactoryAllow(probe(settings(["Read(x)", ...all])), true).level, "ok"));
   it("names the missing rule, and only that one", () => {
-    const f = checkFactoryAllow(probe(settings(all.filter((r) => !r.includes("gate.ts")))));
+    const f = checkFactoryAllow(probe(settings(all.filter((r) => !r.includes("gate.ts")))), true);
     assert.equal(f.level, "fail");
     assert.match(f.message, /Bash\(node factory\/bin\/gate\.ts:\*\)/);
     assert.doesNotMatch(f.message, /job\.ts|worktree\.mjs/);
   });
   it("fails when an ask or a deny rule stops the commands all the same, and names it", () => {
-    for (const list of ["ask", "deny"]) for (const rule of ["*", "B*", "Bash", "Bash(*)", "Bash(node *)", "Bash(node:*)", "Bash(node factory/bin/job.ts:*)", "Bash(* scripts/worktree.mjs *)", "Bash(node factory/bin/job.ts report:*)", "Bash(node factory/bin/job.ts queue *)", "Bash(node factory/bin/job.ts queue)"]) {
-      const f = checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, [list]: ["Read(.env)", rule] } }) }));
+    for (const list of ["ask", "deny"]) for (const rule of ["*", "B*", "Bash", "Bash(*)", "Bash(node *)", "Bash(node:*)", "Bash(node factory/bin/job.ts:*)", "Bash(* scripts/worktree.mjs *)", "Bash(node factory/bin/job.ts report:*)", "Bash(node factory/bin/job.ts queue *)", "Bash(node factory/bin/job.ts queue)", "Bash(node factory/bin/job.ts advance * review)", "Bash(run_in_background:true)"]) {
+      const f = checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, [list]: ["Read(.env)", rule] } }) }), true);
       assert.equal(f.level, "fail", `${list} ${rule}`);
       assert.ok(f.message.includes(`${list}: ${rule}`), f.message);
     }
   });
+  it("lets a project keep `merge` for a person while autoMerge is off, and not while it is on", () => {
+    const kept = probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, ask: ["Bash(node factory/bin/job.ts merge:*)"] } }) });
+    assert.equal(checkFactoryAllow(kept, false).level, "ok");
+    assert.equal(checkFactoryAllow(kept, true).level, "fail");
+  });
   it("reads the ask and deny rules of settings.local.json too", () => {
-    const f = checkFactoryAllow(probe({ ...settings(all), ".claude/settings.local.json": JSON.stringify({ permissions: { ask: ["Bash(node *)"] } }) }));
+    const f = checkFactoryAllow(probe({ ...settings(all), ".claude/settings.local.json": JSON.stringify({ permissions: { ask: ["Bash(node *)"] } }) }), true);
     assert.equal(f.level, "fail");
     assert.match(f.message, /ask: Bash\(node \*\)/);
   });
   it("is ok beside a rule for other commands, or for a subcommand no run needs", () => {
     const deny = ["Read(.env)", "Web*", "mcp__*", "Bash(node other.ts:*)", "Bash(node)", "Bash(rm *)", "Bash(*>*)", "Bash(*<*)", "Bash(* factory/bin/job.ts queue *)", "Bash(node factory/bin/job.ts reopen:*)", 3];
-    assert.equal(checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, deny } }) })).level, "ok");
+    assert.equal(checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, deny } }) }), true).level, "ok");
   });
   it("names all of them when the settings are absent, unreadable or hold no list", () => {
     for (const files of [{}, { ".claude/settings.json": "{" }, { ".claude/settings.json": "null" }, settings("Read")]) {
-      const f = checkFactoryAllow(probe(files as Record<string, string>));
+      const f = checkFactoryAllow(probe(files as Record<string, string>), true);
       assert.equal(f.level, "fail");
       for (const rule of all) assert.ok(f.message.includes(rule), rule);
     }
