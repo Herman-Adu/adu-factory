@@ -198,8 +198,8 @@ is a refusal before any spend.
 
 ## Known limits
 
-- No reviewer sees the commit log: the diff comes as one file. v2's reviewers read it, and its `reviewer-code` also judges the messages and stray
-  commits. Ours does not (`docs/v2-comparison.md`, Known gaps).
+- No reviewer sees the commit log: the diff comes as one file. v2's reviewers read it, and its `reviewer-code` also judges the messages. Ours
+  does not (`docs/v2-comparison.md`, Known gaps).
 - The UI and UX reviewers share one running app, where v2's start one each. A page that kills the server for one takes it from the other too, which
   then reports a page it could not open (seen live, `docs/e2e-proof.md`, "#146").
 - The path map is only as good as its patterns, and no live run has added a reviewer from a diff yet: it is unit-tested.
