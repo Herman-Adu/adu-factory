@@ -241,6 +241,8 @@ export async function finish(issue, env, { waiver } = {}) {
     }
     return { done: false, note: v.reason };
   });
+  // Local mode waits for nobody, so only a gate that could not be read gets here.
+  if (!reviewed.done && env.review === "local") throw new Stop(`could not read the review gate for ${short(sha)} in ${LIMITS.review / 60_000} minutes (${reviewed.note})`, again);
   if (!reviewed.done) throw new Stop(`no Copilot review of ${short(sha)} after ${LIMITS.review / 60_000} minutes (${reviewed.note})`, `the owner decides whether to merge without it; otherwise ${again}`);
   waived = Boolean(reviewed.value.waived);
   threadsOpen(" (one landed while the checks ran)");

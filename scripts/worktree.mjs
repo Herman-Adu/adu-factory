@@ -549,17 +549,13 @@ function gateVerdict(pr, sha, waiver) {
   const gh = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8", cwd, maxBuffer: 64 * 1024 * 1024 }));
   const prData = gh([`repos/{owner}/{repo}/pulls/${pr}`]);
   const head = prData.head.sha;
-  const run = (args) => execFileSync("git", args, { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "ignore"] }).trim();
-  const fetchHead = () => run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]);
   const waive = withAdmin(cwd, waiver);
   if (review === "local") {
     // The record is in the branch's worktree; with none here, nothing is on record.
-    const tree = listTrees(cwd).find((t) => t.branch === prData.head.ref);
-    if (tree) {
-      // The head may be a merge GitHub made that nobody has pulled yet.
-      run(["fetch", "--quiet", "origin", base]);
-      fetchHead();
-    }
+    // git still lists a worktree whose folder was deleted by hand.
+    const tree = listTrees(cwd).find((t) => t.branch === prData.head.ref && fs.existsSync(t.path));
+    // The head may be a merge GitHub made that nobody has pulled yet.
+    if (tree) git(["fetch", "--quiet", "origin", base, `refs/pull/${pr}/head`], cwd);
     return localReviewVerdict({ head, expectedHead: sha, reviewed: tree && reviewedCommit(tree.path, head, `origin/${base}`), waive });
   }
   // --slurp: one array of pages, so a long review history cannot hide the head review.
@@ -567,6 +563,8 @@ function gateVerdict(pr, sha, waiver) {
   const headParents = gh([`repos/{owner}/{repo}/commits/${head}`]).parents.map((p) => p.sha);
   // A parent is already on the base when base...parent is "behind" or "identical".
   const onBase = (parent) => ["behind", "identical"].includes(gh([`repos/{owner}/{repo}/compare/${prData.base.ref}...${parent}`]).status);
+  const run = (args) => execFileSync("git", args, { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const fetchHead = () => run(["fetch", "--quiet", "origin", `refs/pull/${pr}/head`]);
   const baseMerge = makeBaseMerge({ onBase, isCleanMerge: makeCleanMerge({ run, fetchHead }) });
   // The head itself is tolerant: a git failure means no waiver. Historical merges are strict (see rangeSince).
   const mergesOnlyBase = (() => {

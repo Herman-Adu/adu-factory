@@ -68,9 +68,10 @@ pushed that head and the worktree lacks it. The exception, with a PR open, is a
 clean merge of the base, which `finish` makes itself: it adds no work of the branch's own
 and the PR's checks run on it.
 
-In `local` mode `finish` and `gate` read the review half too, by the same rule: a head it
-does not cover is refused before the PR is marked ready, unless the owner waives it
-(`docs/agents/copilot-review.md`).
+In `local` mode `finish` and `gate` read the review half too, and count a clean merge of
+the base the same way. A head it does not cover is refused, by `finish` before it marks the
+PR ready, unless the owner waives it (`docs/agents/copilot-review.md`). Both fetch the PR
+head themselves; the rung does not, so it stays un-ticked until the worktree holds that head.
 
 With `"review": "local"` in `worktree.config.json` there is no `resolve-review-suggestions` rung at all, so `← next:` goes from `make-pr` to `finish-work` (`docs/agents/copilot-review.md`).
 

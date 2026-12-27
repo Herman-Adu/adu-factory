@@ -3,7 +3,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { fakeGh } from "../fake-gh.mjs";
 import { tempDir } from "../test-fixtures.mjs";
@@ -27,8 +27,8 @@ function commit(cwd, file) {
 }
 
 /** Run the engine from the main checkout against PR 9, a draft at `sha`. Marking it ready fails, so `finish` always stops there. */
-function engine(args, { sha = head(), admin = true } = {}) {
-  if (sha === head()) git(wt, "push", "-q", "-f", "origin", "HEAD:refs/pull/9/head");
+function engine(args, { sha = head(), admin = true, push = true } = {}) {
+  if (push && sha === head()) git(wt, "push", "-q", "-f", "origin", "HEAD:refs/pull/9/head");
   const pr = { number: 9, state: "open", draft: true, title: "feat: x", node_id: "PR_n", merged_at: null, head: { ref: "feat/7-x", sha, repo: null }, base: { ref: "main" } };
   const parents = git(wt, "rev-list", "--parents", "-n", "1", head()).split(" ").slice(1).map((p) => ({ sha: p }));
   const threads = { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } };
@@ -156,6 +156,26 @@ describe("worktree.mjs gate in local mode", () => {
     record();
     git(wt, "checkout", "-q", "--detach");
     expect(engine(["gate", "9", head()]).stdout).toMatch(/^refuse: no review is on record/);
+  });
+
+  it("refuses when the worktree's folder was deleted by hand, and a waiver still passes", () => {
+    const sha = head();
+    record();
+    engine(["gate", "9", sha]);
+    const answer = (...more) => spawnSync(process.execPath, ["--import", pathToFileURL(path.join(base, "fake-gh.mjs")).href, ENGINE, "gate", "9", sha, ...more], { cwd: repo, encoding: "utf8" });
+    fs.rmSync(wt, { recursive: true, force: true });
+    expect(answer().stdout).toMatch(/^refuse: no review is on record/);
+    expect(answer("--waive-review", "worktree lost").stdout).toMatch(/^ok \(waived by owner\)/);
+  });
+
+  it("a fetch that fails is an error that says why, never a pass", () => {
+    record();
+    git(repo, "remote", "set-url", "origin", path.join(base, "gone.git"));
+    const args = ["gate", "9", head()];
+    const res = engine(args, { push: false });
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/gone\.git/);
+    expect(res.stdout).toBe("");
   });
 
   it("an admin's waiver passes it, and the PR names a waiver and not a review", () => {
