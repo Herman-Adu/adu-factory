@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import {
-  checkAddenda, checkAdminBypass, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
+  checkAddenda, checkAdminBypass, checkAutoMerge, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
@@ -335,6 +335,24 @@ describe("the scripts the checks name", () => {
   it("leaves a missing package.json to its own finding", () => assert.deepEqual(checkScripts(probe({}), npm, ["test"]), []));
 });
 
+describe("autoMerge and the check marked as the tests", () => {
+  const at = (autoMerge: boolean, checks?: object[]) =>
+    checkAutoMerge(probe(checks === undefined ? {} : { "factory/checks.json": JSON.stringify({ schemaVersion: 1, checks }) }), autoMerge);
+  const test = { name: "test", command: "npm test", timeoutSeconds: 1 };
+  it("fails with autoMerge on and no marked check, saying what to mark and what to do without tests", () => {
+    const f = at(true, [test, { ...test, runsTests: false }]);
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /autoMerge is on, but no check in factory\/checks\.json is marked as the tests/);
+    assert.match(f.fix ?? "", /"runsTests": true.*autoMerge.*false/);
+    assert.match(at(true).message, /missing or not a valid list/);
+  });
+  it("is ok with a marked check, and with autoMerge off", () => {
+    assert.equal(at(true, [test, { ...test, runsTests: true }]).level, "ok");
+    assert.equal(at(false, [test]).level, "ok");
+    assert.equal(at(false).level, "ok");
+  });
+});
+
 describe("the check names the workflows report", () => {
   it("reads each job's name, whatever the indentation", () => {
     const wf = "on: push\njobs:\n    # verify:\n    build:\n        name: Verify\n        steps: []\n    qa:\n        steps: []\n";
@@ -363,7 +381,7 @@ describe("runDoctor", () => {
       return { ahead_by: 0 };
     };
     const findings = runDoctor(probe({ "factory.lock.json": lock(), "worktree.config.json": chainConfig({ base: "release", requiredChecks: ["verify"] }), ".gitignore": "factory/jobs/\n", ".github/workflows/ci.yml": currentCi }, gh), config);
-    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "worktree-config", "package-manager", "ci-contract", "package-json", "gitignore", "labels", "merge-method", "required-checks", "admin-bypass"]);
+    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "worktree-config", "package-manager", "ci-contract", "package-json", "auto-merge", "gitignore", "labels", "merge-method", "required-checks", "admin-bypass"]);
     assert.deepEqual(findings.slice(-2).map((f) => f.level), ["ok", "warn"], "classic protection on the configured base is what is read");
     assert.equal(worst(findings), "fail");
     assert.ok(calls.every((c) => c.startsWith("repos/")));
@@ -373,6 +391,7 @@ describe("runDoctor", () => {
     for (const c of ["labels", "merge-method", "required-checks", "admin-bypass"]) assert.equal(findings.find((f) => f.check === c)?.level, "warn");
     const merging = runDoctor(probe({ "worktree.config.json": chainConfig() }), { ...config, autoMerge: true });
     assert.equal(merging.find((f) => f.check === "admin-bypass")?.level, "fail", "with autoMerge on, not knowing is not good enough");
+    assert.equal(merging.find((f) => f.check === "auto-merge")?.level, "fail");
   });
   it("a worktree.config.json it cannot use is a fail, and the checks it names are not guessed", () => {
     for (const files of [{}, { "worktree.config.json": "{" }, { "worktree.config.json": chainConfig({ requiredChecks: "verify" }) }]) {

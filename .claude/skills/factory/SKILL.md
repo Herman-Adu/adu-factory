@@ -87,7 +87,7 @@ Exit 0: `node factory/bin/job.ts advance <n> review`. Exit 1:
 `node factory/bin/job.ts advance <n> build`; if that is refused because the
 last round was used, `advance <n> needs-human` instead. A job that reaches a
 stage the repo has no agent for shows as `wait` in the queue, and so does an approved job when `autoMerge` is off
-(a person merges the PR):
+or no check is marked as the tests (a person merges the PR; the note says which):
 report it as waiting at that stage and move on.
 
 ## Resuming

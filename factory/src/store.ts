@@ -189,7 +189,7 @@ export function nextAction(job: Job): string {
     case "review": return "run the routed reviewers";
     case "approve":
       switch (verdictOf(job, "approver")) {
-        case "APPROVE": return `approved: node factory/bin/job.ts merge ${job.issue} (autoMerge on), or merge the PR by hand and run job reconcile ${job.issue}`;
+        case "APPROVE": return `approved: node factory/bin/job.ts merge ${job.issue} (autoMerge on, with a check marked as the tests), or merge the PR by hand and run job reconcile ${job.issue}`;
         default: return `run the approver: node factory/bin/job.ts approve-run ${job.issue}`;
       }
     case "merging": return `re-run the pre-merge gate, then merge: node factory/bin/job.ts merge ${job.issue}`;

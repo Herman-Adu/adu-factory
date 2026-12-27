@@ -28,7 +28,7 @@ const STAGE_ROLE: Partial<Record<Stage, Role>> = { queued: "intake", intake: "in
 /** Why a job cannot run right now with what this repo has, or null when it can. */
 export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: Config): string | null {
   if (isTerminal(job.stage) || PARKED.includes(job.stage)) return null;
-  if (awaitsPersonToMerge(job, config)) return `merge PR #${job.pr}, then run job reconcile ${job.issue}`;
+  if (awaitsPersonToMerge(job, config)) return `merge PR #${job.pr}, then run job reconcile ${job.issue}${config.autoMergeProblem === undefined ? "" : ` (${config.autoMergeProblem})`}`;
   const role = STAGE_ROLE[job.stage];
   // An approved job has no approver left to run: with autoMerge on, `job merge` is its next step.
   if (role !== undefined && !roles.has(role) && !(job.stage === "approve" && isApproved(job))) {

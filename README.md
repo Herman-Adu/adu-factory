@@ -63,6 +63,16 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 
 The doctor compares the names with what GitHub requires, and warns when admins may merge past it (a failure when `autoMerge` is on). Reading who may bypass needs admin rights on the repo; what cannot be read is a warning too, and a failure with `autoMerge` on.
 
+**The check that runs the tests.** `autoMerge: true` in `factory/config.json` works only when a check in `factory/checks.json` is marked as the tests:
+
+```json
+{ "name": "test", "command": "npm test", "timeoutSeconds": 300, "runsTests": true }
+```
+
+- The mark is a person's statement that this check runs real tests. Nothing can prove that the tests are good, so read what the check runs before you mark it. Install proposes the mark on a script named `test`, for you to confirm.
+- Without a marked check a job still runs to a ready PR, and a person merges it: `job merge` refuses before anything is moved, the queue lists the job as `wait` with the reason, and the doctor fails. A `checks.json` without the mark is valid.
+- In a repo with no tests, leave `autoMerge` off and make the first ticket a test setup. When its PR is merged, mark that check, then turn `autoMerge` on.
+
 **Several servers.** `devServers` replaces `devServer` in a repo where one command starts more than one:
 
 ```json
@@ -198,7 +208,7 @@ The dashboard watches `factory/jobs/*` and pushes every change to the open page 
 
 - `rejected` is terminal. `job.ts reopen` is the only way back (to `intake`), and it is for a human to run, never an agent (a convention: `--by` is free text). It needs `--reason` and `--by`, refuses any other stage, and keeps all history and verdicts (the next intake verdict supersedes the old one).
 - Only `store.ts` writes `job.json`, by write-then-rename.
-- No review without a passing gate for the current round; no approve without an explicit APPROVE from every routed reviewer; no merge without the approver's APPROVE and autoMerge, and no `merged` until the host confirms it; no jump from `queued` to `build`.
+- No review without a passing gate for the current round; no approve without an explicit APPROVE from every routed reviewer; no merge without the approver's APPROVE and autoMerge with a check marked as the tests, and no `merged` until the host confirms it; no jump from `queued` to `build`.
 - A blocker counts as merged only when a PR merged into the base branch has a head branch of `<type>/<blocker>-<slug>`. A closed blocker with no such PR is reported, not guessed.
 - The gate reads `checks.json` from the main checkout and fails any branch touching `protected_paths`.
-- Only `job merge` merges, and only with the approver's APPROVE and `autoMerge` on. With `autoMerge` off an APPROVE leaves the PR ready and the job waits in `approve`: a human merges, `bin/job reconcile` closes the issue (`docs/approver.md`).
+- Only `job merge` merges, and only with the approver's APPROVE, `autoMerge` on and a check marked as the tests (`runsTests`). Otherwise an APPROVE leaves the PR ready and the job waits in `approve`: a human merges, `bin/job reconcile` closes the issue (`docs/approver.md`).

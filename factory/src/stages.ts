@@ -99,7 +99,7 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
     case "gate>merging":
       // The return leg of merging>gate: it must not be a way round the approvals.
       if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
-      if (!config.autoMerge) return "autoMerge is off: a human merges the PR";
+      if (!config.autoMerge) return `${config.autoMergeProblem ?? "autoMerge is off"}: a human merges the PR`;
       return gatePassed(job.gate, job, "pre-merge") ? null : "merging requires a passing pre-merge gate";
 
     case "review>approve":
@@ -130,7 +130,7 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
 
     case "approve>merging":
       if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
-      if (!config.autoMerge) return "autoMerge is off: a human merges the PR";
+      if (!config.autoMerge) return `${config.autoMergeProblem ?? "autoMerge is off"}: a human merges the PR`;
       return null;
     case "approve>merged":
       // autoMerge is off: a person merged the PR the approver approved. The host is the only witness.

@@ -8,6 +8,7 @@ import { NO_DIFF_LABEL } from "../../scripts/worktree/lib.mjs";
 import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { hashText } from "./agents.ts";
+import { autoMergeProblem } from "./auto-merge.ts";
 import { installsAndVerifies, positional } from "./ci-commands.ts";
 import { ChecksSchema, FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
 
@@ -315,6 +316,17 @@ export function checkScripts(probe: Probe, pm: PackageManager | null, steps: str
     : fail(name, `package.json has no script ${problems.join(", ")}`, "add the script, or name the one this repo has")];
 }
 
+/** `autoMerge` merges with nobody watching, so a check has to be marked as the tests. With it off, a person merges and no mark is needed. */
+export function checkAutoMerge(probe: Probe, autoMerge: boolean): Finding {
+  const name = "auto-merge";
+  if (!autoMerge) return ok(name, "autoMerge is off, so a person merges");
+  const checks = ChecksSchema.safeParse(parseJson(probe.read("factory/checks.json")));
+  const problem = autoMergeProblem(checks.success ? checks.data : null);
+  return problem === null
+    ? ok(name, "autoMerge is on, and a check is marked as the tests")
+    : fail(name, `autoMerge is on, but ${problem}; a person has to merge every PR`, 'add `"runsTests": true` to the check that runs the tests; in a repo with no tests, set `autoMerge` to false in factory/config.json and make the first ticket a test setup');
+}
+
 /** The labels install creates and the doctor asks for: the factory's, and the work chain's `no-diff`. */
 export const wantedLabels = (config: Pick<Config, "queueLabel" | "waitingLabels">): string[] => [config.queueLabel, ...config.waitingLabels, NO_DIFF_LABEL];
 
@@ -402,7 +414,7 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
   const lock = readLock(probe);
   const { finding: packageManager, pm } = checkPackageManager(probe);
   const { finding: chainConfig, chain } = checkChainConfig(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkIgnore(probe)];
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding, unread = warn) => {
     if (probe.repo === null) return out.push(unread(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {

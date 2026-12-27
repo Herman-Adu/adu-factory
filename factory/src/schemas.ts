@@ -72,6 +72,8 @@ export const ChecksSchema = z.object({
         name: z.string().min(1),
         command: z.string().min(1),
         timeoutSeconds: z.number().int().min(1),
+        /** A person's statement that this check runs the tests. `autoMerge` needs one such check (auto-merge.ts). Optional, so an existing file keeps loading. */
+        runsTests: z.boolean().optional(),
       }),
     )
     .min(1),
@@ -121,7 +123,10 @@ export const ConfigSchema = z.object({
     }
   }
 });
-export type Config = z.infer<typeof ConfigSchema>;
+export type Config = z.infer<typeof ConfigSchema> & {
+  /** Never in the file: why `loadJobConfig` (auto-merge.ts) turned a declared `autoMerge` off. */
+  autoMergeProblem?: string;
+};
 
 /** One starter in the lock: where it stands against the template (the rule is in src/chain.ts). */
 export const StarterLockSchema = z.object({

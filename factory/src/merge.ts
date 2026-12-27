@@ -78,7 +78,7 @@ export type MergeResult =
 export function mergeRefusal(job: Job, config: Config): string | null {
   if (job.stage !== "approve" && job.stage !== "merging") return `the job is in ${job.stage}, not approve or merging`;
   if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
-  if (!config.autoMerge) return `autoMerge is off: a person merges ${job.pr === null ? "the PR" : `PR #${job.pr}`}, then \`job reconcile ${job.issue}\``;
+  if (!config.autoMerge) return `${config.autoMergeProblem ?? "autoMerge is off"}: a person merges ${job.pr === null ? "the PR" : `PR #${job.pr}`}, then \`job reconcile ${job.issue}\``;
   if (job.pr === null) return "the job has no PR to merge";
   return null;
 }

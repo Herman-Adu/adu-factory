@@ -14,7 +14,7 @@
 //   node factory/bin/job.ts build-run <issue>       make the worktree, launch the builder, record its verdict and cost, move the job
 //   node factory/bin/job.ts review-run <issue>      run every routed reviewer in parallel, record each verdict and cost, move the job
 //   node factory/bin/job.ts approve-run <issue>     run the approver, record its verdict and cost, write decision.md; ESCALATE -> needs-human
-//   node factory/bin/job.ts merge <issue>           the only merge: APPROVE + autoMerge, sync, pre-merge gate, push, ready, merge via the API
+//   node factory/bin/job.ts merge <issue>           the only merge: APPROVE + autoMerge with a check marked as the tests, sync, pre-merge gate, push, ready, merge via the API
 //   node factory/bin/job.ts stub <issue> <agent>         canned verdict (Phase 1)
 //   node factory/bin/job.ts advance <issue> <stage> [--by who] [--pr n] [--worktree path]   (--worktree: required for build -> gate)
 //   node factory/bin/job.ts reviewers <issue>            the routed reviewers
@@ -39,6 +39,7 @@ import { BUILD_TIMEOUT_MS, type WorktreeInfo } from "../src/build-launch.ts";
 import { runBuild } from "../src/build-run.ts";
 import { APPROVE_TIMEOUT_MS } from "../src/approve-launch.ts";
 import { runApprover } from "../src/approve-run.ts";
+import { loadJobConfig } from "../src/auto-merge.ts";
 import { runGate } from "../src/gate.ts";
 import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
@@ -62,7 +63,7 @@ import { route } from "../src/route.ts";
 import { Risk, Stage, Verdict } from "../src/schemas.ts";
 import { loadAgents } from "../src/agents.ts";
 import { IllegalMove, recordVerdict, reopen, transition, type Facts } from "../src/stages.ts";
-import { JobExists, createJob, jobDir, jobExists, jobId, listJobs, loadChecks, loadConfig, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
+import { JobExists, createJob, jobDir, jobExists, jobId, listJobs, loadChecks, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 import { stubVerdict } from "../src/stubs.ts";
 
 class Usage extends Error {}
@@ -96,7 +97,7 @@ const operator = (): string => os.userInfo().username;
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...args] = argv;
   const root = mainRoot();
-  const config = loadConfig(root);
+  const config = loadJobConfig(root);
   const now = new Date();
 
   switch (cmd) {
@@ -312,13 +313,12 @@ async function main(argv: string[]): Promise<number> {
     case "merge": {
       const n = issueArg(args[0]);
       const repo = gh.repoOf(root);
-      const checks = loadChecks(root);
       const chain = loadWorktreeConfig(root);
       const r = runMerge(root, n, config, {
         worktree: (issue) => makeWorktree(root, issue),
         sync: syncBranch,
         // The checks come from the main checkout, never from the branch they judge.
-        gate: (wt, round) => runGate({ checks, worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: chain.base, round, phase: "pre-merge" }),
+        gate: (wt, round) => runGate({ checks: loadChecks(root), worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: chain.base, round, phase: "pre-merge" }),
         push: pushBranch,
         prMergedAt: (pr) => gh.prMergedAt(repo, pr, root),
         clock: () => new Date(),

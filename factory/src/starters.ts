@@ -36,19 +36,19 @@ export function readDependencies(target: string): Set<string> {
   }));
 }
 
-/** What a repo checks with, in the order to run it: the names each script goes by, and how long it may take. */
-const CHECKS = [
+/** What a repo checks with, in the order to run it: the names each script goes by, how long it may take, and whether it is the tests. */
+const CHECKS: Array<{ names: string[]; timeoutSeconds: number; runsTests?: true }> = [
   { names: ["typecheck", "type-check", "check-types"], timeoutSeconds: 120 },
   { names: ["lint"], timeoutSeconds: 300 },
-  { names: ["test"], timeoutSeconds: 300 },
+  { names: ["test"], timeoutSeconds: 300, runsTests: true },
   { names: ["build"], timeoutSeconds: 600 },
 ];
 
 /** The repo's own scripts among those; none when it has none, and the starter's then stand for the person to add. */
-function checksIn(scripts: Scripts): Array<{ name: string; timeoutSeconds: number }> {
+function checksIn(scripts: Scripts): Array<{ name: string; timeoutSeconds: number; runsTests?: true }> {
   // `npm init` writes a `test` that only fails.
   const has = (name: string) => typeof scripts[name] === "string" && !/no test specified/.test(scripts[name]);
-  return CHECKS.flatMap(({ names, timeoutSeconds }) => names.filter(has).slice(0, 1).map((name) => ({ name, timeoutSeconds })));
+  return CHECKS.flatMap(({ names, ...rest }) => names.filter(has).slice(0, 1).map((name) => ({ name, ...rest })));
 }
 
 /** `worktree.config.json`: `postSetup` installs the dependencies of a new worktree, `verify.steps` are the repo's checks. */
@@ -68,7 +68,7 @@ export function checksStarter(text: string, pm: PackageManager, scripts: Scripts
   const same = own.length === 0 || own.map((c) => c.name).join() === starter.checks.map((c) => c.name).join();
   if (pm.name === "npm" && same) return text;
   const command = (name: string) => runScript(pm, name).join(" ");
-  return json({ ...starter, checks: same ? starter.checks.map((c) => ({ ...c, command: command(c.name) })) : own.map(({ name, timeoutSeconds }) => ({ name, command: command(name), timeoutSeconds })) });
+  return json({ ...starter, checks: same ? starter.checks.map((c) => ({ ...c, command: command(c.name) })) : own.map(({ name, ...rest }) => ({ name, command: command(name), ...rest })) });
 }
 
 /**

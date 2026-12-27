@@ -38,6 +38,13 @@ describe("starters", () => {
     const { checks } = ChecksSchema.parse(JSON.parse(checksStarter(checksText, pnpm, scripts)));
     assert.deepEqual(checks.map((c) => c.command), ["pnpm run check-types", "pnpm run lint", "pnpm run build"]);
     assert.deepEqual(checks.map((c) => c.timeoutSeconds), [120, 300, 600]);
+    assert.ok(checks.every((c) => c.runsTests === undefined), "a repo with no tests gets no mark");
+  });
+  it("the test check, and only that one, is marked as the tests: in the template's file and in a repo's own", () => {
+    const marked = (text: string) => ChecksSchema.parse(JSON.parse(text)).checks.filter((c) => c.runsTests).map((c) => c.name);
+    assert.deepEqual(marked(checksText), ["test"]);
+    assert.deepEqual(marked(checksStarter(checksText, pnpm)), ["test"]);
+    assert.deepEqual(marked(checksStarter(checksText, npm, { lint: "eslint .", test: "vitest run", build: "vite build" })), ["test"]);
   });
   it("an npm repo with the starter's own scripts, or none of them, still gets the files byte for byte", () => {
     for (const scripts of [{ test: "node --test", typecheck: "tsc" }, { dev: "vite" }] as Array<Record<string, string>>) {

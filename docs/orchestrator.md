@@ -70,4 +70,4 @@ copied: v2 lets the skill post the comment itself; here the spine does.
 
 The pipeline is whole: reviewers (`docs/reviewers.md`), then the approver and `job merge` (`docs/approver.md`). A job in
 `approve` is run with `job approve-run <n>`; an approved one is merged by `job merge <n>` when `autoMerge`
-is on, and waits as `wait` ("merge PR #n, then run job reconcile <n>") when it is off.
+is on and a check is marked as the tests, and waits as `wait` ("merge PR #n, then run job reconcile <n>") otherwise.

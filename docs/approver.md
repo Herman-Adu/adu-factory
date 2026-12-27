@@ -41,6 +41,10 @@ finish by hand. A run that hit a cap, errored or returned output that does not p
 
 ## `autoMerge: false` (this is where we diverge from v2, which has no such flag)
 
+`autoMerge: true` with no check marked as the tests (`"runsTests": true` in `factory/checks.json`; README, "The check
+that runs the tests") is treated as off everywhere below and in the table above, and the refusal, the queue's note and
+the doctor name that reason (`factory/src/auto-merge.ts`). v2 has no such rule: a repo without tests merges on `APPROVE`.
+
 An `APPROVE` has to have a legal move. It is this: the job **waits in `approve`**, the PR is ready, and
 `job queue` reports it as `wait`, `merge PR #n, then run job reconcile <issue>`. It holds no concurrency
 slot. When a person merges the PR, the queue reports it as `resume`, `PR #n is merged: reconcile`, and
@@ -51,7 +55,7 @@ must be on the job) and closes the issue. `approve -> merged` is the one edge ad
 
 Deterministic, no model, the only code that merges. It **refuses**, changing nothing, unless the job is in
 `approve` (or `merging`, after a crash), the approver's verdict for the round is `APPROVE`, `autoMerge` is
-on, and the job has a PR. Then:
+on with a check marked as the tests, and the job has a PR. Then:
 
 1. `approve -> merging`.
 2. Merge `origin/<base>` into the branch in the worktree. A conflict is aborted, so the tree is as it was.
