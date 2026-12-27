@@ -28,7 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { freePort, holdersOf, isAlive, killTree, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
+import { freePort, holdersOf, isAlive, killTree, mentionsDir, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
 import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, serversOf, STILL_HELD, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
@@ -206,15 +206,17 @@ async function devStop(dir, servers, port) {
     // The pid file is only a hint: a hand-started or orphaned server has none. Find whoever
     // listens and kill it only when its command line names this worktree.
     const r = await freePort(s.port, dir, { also: owned.get(s.port) });
-    const survivor = r.foreign.find((h) => r.killed.includes(h.pid));
+    // One that outlived the kill, or that took the port over from one that did not.
+    const ours = (h) => r.killed.includes(h.pid) || h.chain.some((c) => mentionsDir(c.cmd, dir));
+    const survivor = r.foreign.find(ours);
     if (survivor) survivors.push({ name: s.name, port: s.port, pid: survivor.pid, startedAt: table.get(survivor.pid)?.started });
     if (!r.free) {
       for (const h of r.foreign) {
-        const whose = r.killed.includes(h.pid) ? "this worktree's server, which did not stop when told to; end it by hand and re-run" : "not this worktree's, left running";
+        const whose = ours(h) ? "this worktree's server, which did not stop when told to; end it by hand and re-run" : "not this worktree's, left running";
         console.error(`worktree: :${portLabel(s)} ${STILL_HELD} by pid ${h.pid}, ${whose}: ${h.cmd}`);
       }
       if (r.foreign.length === 0) console.error(`worktree: :${portLabel(s)} ${STILL_HELD}, and who holds it could not be read`);
-      // One of ours outlived the kill, or may have: with nobody listed there is no telling. A stranger on the port is not ours to wait for.
+      // Or ours may be up: with nobody listed there is no telling. A stranger on the port is not ours to wait for.
       if (survivor || (r.killed.length && r.foreign.length === 0)) stuck = true;
       continue;
     }
@@ -226,6 +228,9 @@ async function devStop(dir, servers, port) {
   if (stuck) throw new Exit(1); // ours, and it would not die: the dir stays locked
 }
 
+/** How much later than the record a process must have started to be another one: more than a clock is set by, as a rule. */
+const PID_REUSE_MARGIN_MS = 60_000;
+
 async function devStart(dir, servers, port) {
   if (port !== undefined && servers.services.length > 1) die("--port moves one server, and this repo has several: put {port:<service>} in the devServers command, and each worktree gets its own ports", 2);
   const root = canonicalRoot();
@@ -233,9 +238,11 @@ async function devStart(dir, servers, port) {
     for (const s of list) console.log(`up: ${s.name ? `${s.name} ` : ""}http://localhost:${s.port}${note}`);
   };
   let mine = readServers(dir);
-  // A pid can have gone to another process since. With no table to tell by, one that is alive is believed.
+  // A pid can have gone to another process since: one that started well after the record was made. Anything less certain, such as a clock that
+  // was set or a start time that cannot be read, leaves the server on record: a second one beside it would be worse.
   const table = mine.some((s) => isAlive(s.pid)) ? processTable() : new Map();
-  const runs = (s) => isAlive(s.pid) && (table.size === 0 || ownsPid(s.pid, dir, table, s.startedAt));
+  const recycled = (s) => table.get(s.pid)?.started > s.startedAt + PID_REUSE_MARGIN_MS && !ownsPid(s.pid, dir, table, s.startedAt);
+  const runs = (s) => isAlive(s.pid) && !recycled(s);
   if (mine.length && !mine.some(runs) && (await heldPorts(mine, 0)).length) {
     // The command is gone and something still holds a port of it. If that is its server, a new record would orphan it.
     await devStop(dir, servers);
