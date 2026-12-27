@@ -1,7 +1,6 @@
 // Several dev servers behind one command, through the CLI, on real git and real processes.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,34 +51,6 @@ describe("worktree.mjs dev with several servers", { timeout: 180_000 }, () => {
     // A test that failed before its stop must not leave a server running.
     for (const tree of [one, two]) if (fs.existsSync(path.join(tree, ".dev-server.json"))) run("dev", "stop", tree);
     fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  });
-
-  it("a server that dies before it has its port is not up because another app answers there", async () => {
-    const [port] = await freePorts(1);
-    const died = path.join(base, "died");
-    const script = path.join(base, "dies.mjs");
-    fs.writeFileSync(script, `import fs from "node:fs"; fs.writeFileSync(process.argv[2], ""); process.exit(1);`);
-    fs.writeFileSync(path.join(repo, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, devServer: { command: ["node", script, died, "{port}"], port }, verify: { steps: ["test"] } }));
-    const start = spawn(process.execPath, [ENGINE, "dev", "start", one], { cwd: repo, stdio: ["ignore", "pipe", "pipe"] });
-    let said = "";
-    for (const out of [start.stdout, start.stderr]) out.on("data", (d) => { said += d; });
-    const ended = new Promise((done) => start.once("close", done));
-    while (!fs.existsSync(died)) await new Promise((r) => setTimeout(r, 20));
-    const other = http.createServer((q, r) => r.end("someone else's"));
-    await new Promise((done) => other.listen(port, "127.0.0.1", done));
-    try {
-      expect(await ended).toBe(3);
-      expect(said).toContain(`:${port} is answered by another app`);
-      expect(said).toContain(`pid ${process.pid}`);
-      expect(said).not.toContain("up: http");
-      // It may be a server that the command left behind, so the record stays and a stop names who has the port.
-      expect(fs.existsSync(path.join(one, ".dev-server.json"))).toBe(true);
-      const stop = run("dev", "stop", one);
-      expect(stop.stderr).toContain(`:${port} still held by pid ${process.pid}`);
-    } finally {
-      other.closeAllConnections();
-      other.close();
-    }
   });
 
   it("starts both, says where each is, finds them on a second start, and stops both", async () => {

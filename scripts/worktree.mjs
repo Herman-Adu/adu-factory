@@ -214,7 +214,8 @@ async function devStop(dir, servers, port) {
         console.error(`worktree: :${portLabel(s)} ${STILL_HELD} by pid ${h.pid}, ${whose}: ${h.cmd}`);
       }
       if (r.foreign.length === 0) console.error(`worktree: :${portLabel(s)} ${STILL_HELD}, and who holds it could not be read`);
-      if (r.killed.length) stuck = true;
+      // One of ours outlived the kill, or may have: with nobody listed there is no telling. A stranger on the port is not ours to wait for.
+      if (survivor || (r.killed.length && r.foreign.length === 0)) stuck = true;
       continue;
     }
     const what = launchers.size || r.killed.length ? "stopped" : "nothing was running";
@@ -232,14 +233,17 @@ async function devStart(dir, servers, port) {
     for (const s of list) console.log(`up: ${s.name ? `${s.name} ` : ""}http://localhost:${s.port}${note}`);
   };
   let mine = readServers(dir);
-  if (mine.length && !mine.some((s) => isAlive(s.pid)) && (await heldPorts(mine, 0)).length) {
+  // A pid can have gone to another process since. With no table to tell by, one that is alive is believed.
+  const table = mine.some((s) => isAlive(s.pid)) ? processTable() : new Map();
+  const runs = (s) => isAlive(s.pid) && (table.size === 0 || ownsPid(s.pid, dir, table, s.startedAt));
+  if (mine.length && !mine.some(runs) && (await heldPorts(mine, 0)).length) {
     // The command is gone and something still holds a port of it. If that is its server, a new record would orphan it.
     await devStop(dir, servers);
     mine = [];
   }
   let services;
   let started = false;
-  if (mine.some((s) => isAlive(s.pid))) {
+  if (mine.some(runs)) {
     // Never overwrite the only record of a live server: that would orphan it.
     const running = mine.map((s) => s.port).join(", ");
     if (port !== undefined && mine[0].port !== port) die(`this worktree's server is already running on :${running}; run dev stop first, or use --port ${running}`);
