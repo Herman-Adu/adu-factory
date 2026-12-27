@@ -213,17 +213,18 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(fs.readdirSync(inRepo(".git/worktrees"))).toEqual(["feat-7-x"]);
   });
 
-  it("gives commands that delete no work when the folder is back before they are run", () => {
+  it("gives commands that delete nothing when the folder is back before they are run", () => {
     configure({});
+    fs.writeFileSync(inRepo(".git/info/exclude"), "local.env\n");
     expect(create().status).toBe(0);
-    fs.writeFileSync(inTree("work.txt"), "not committed");
+    fs.writeFileSync(inTree("local.env"), "mine"); // ignored, so to git the worktree is clean
     const away = path.join(base, "away");
     fs.renameSync(tree, away); // as on a drive that is not there for a while
     const { stderr } = create();
     fs.renameSync(away, tree);
 
     expect(() => follow(stderr)).toThrow();
-    expect(read(inTree("work.txt"))).toBe("not committed");
+    expect(read(inTree("local.env"))).toBe("mine");
   });
 
   it("says the same when the first create had not finished", () => {
