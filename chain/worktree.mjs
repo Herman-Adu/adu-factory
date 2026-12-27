@@ -28,7 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { freePort, holdersOf, isAlive, killTree, mentionsDir, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
+import { freePort, holdersOf, isAlive, killTree, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
 import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, serversOf, STILL_HELD, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
@@ -209,10 +209,12 @@ async function devStop(dir, servers, port) {
     // One that outlived the kill, or that took the port over from one that did not.
     const ours = (h) => r.killed.includes(h.pid) || h.chain.some((c) => mentionsDir(c.cmd, dir));
     const survivor = r.foreign.find(ours);
-    if (survivor) survivors.push({ name: s.name, port: s.port, pid: survivor.pid, startedAt: table.get(survivor.pid)?.started });
+    if (survivor) survivors.push({ name: s.name, port: s.port, pid: survivor.pid, startedAt: (table.get(survivor.pid) ?? processTable().get(survivor.pid))?.started }); // one that came since is not in the table
     if (!r.free) {
       for (const h of r.foreign) {
-        const whose = ours(h) ? "this worktree's server, which did not stop when told to; end it by hand and re-run" : "not this worktree's, left running";
+        const whose = r.killed.includes(h.pid)
+          ? "this worktree's server, which did not stop when told to; end it by hand and re-run"
+          : ours(h) ? "another process of this worktree, which took the port over; end it, and what starts it, by hand and re-run" : "not this worktree's, left running";
         console.error(`worktree: :${portLabel(s)} ${STILL_HELD} by pid ${h.pid}, ${whose}: ${h.cmd}`);
       }
       if (r.foreign.length === 0) console.error(`worktree: :${portLabel(s)} ${STILL_HELD}, and who holds it could not be read`);
@@ -239,9 +241,10 @@ async function devStart(dir, servers, port) {
   };
   let mine = readServers(dir);
   // A pid can have gone to another process since: one that started well after the record was made. Anything less certain, such as a clock that
-  // was set or a start time that cannot be read, leaves the server on record: a second one beside it would be worse.
+  // was set or a start time that cannot be read, leaves the server on record: a second one beside it would be worse. So does a recorded
+  // listener that still has the port.
   const table = mine.some((s) => isAlive(s.pid)) ? processTable() : new Map();
-  const recycled = (s) => table.get(s.pid)?.started > s.startedAt + PID_REUSE_MARGIN_MS && !ownsPid(s.pid, dir, table, s.startedAt);
+  const recycled = (s) => table.get(s.pid)?.started > s.startedAt + PID_REUSE_MARGIN_MS && !ownsPid(s.pid, dir, table, s.startedAt) && !(s.listener && listenersOn(s.port).includes(s.listener.pid));
   const runs = (s) => isAlive(s.pid) && !recycled(s);
   if (mine.length && !mine.some(runs) && (await heldPorts(mine, 0)).length) {
     // The command is gone and something still holds a port of it. If that is its server, a new record would orphan it.

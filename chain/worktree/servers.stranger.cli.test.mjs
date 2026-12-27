@@ -103,16 +103,18 @@ describe("worktree.mjs dev beside another app on the port", { timeout: 180_000 }
     // A supervisor started by hand: its command line names the worktree, its child has the port, and it takes over when that ends.
     const script = path.join(one, "supervise.mjs");
     fs.writeFileSync(script, `import { spawn } from "node:child_process"; import net from "node:net";
-const child = spawn(process.execPath, ["-e", \`require("net").createServer().listen(${port}, "::", () => console.log("up"));${EXIT_WITH_TEST}\`], { stdio: "inherit" });
-const take = () => { const s = net.createServer(); s.once("error", () => setTimeout(take, 1)); s.listen(${port}, "::"); };
-child.once("spawn", () => setTimeout(take, 1000));${EXIT_WITH_TEST}`);
+const child = spawn(process.execPath, ["-e", \`require("net").createServer().listen(${port}, "::", () => console.log("up"));${EXIT_WITH_TEST}\`], { stdio: ["ignore", "pipe", "inherit"] });
+const take = () => { const s = net.createServer(); s.once("error", () => setImmediate(take)); s.listen(${port}, "::"); };
+child.stdout.once("data", () => { console.log("up"); take(); });${EXIT_WITH_TEST}`);
     const supervisor = spawn(process.execPath, [script], { stdio: ["ignore", "pipe", "inherit"] });
     await new Promise((done) => supervisor.stdout.once("data", done));
-    await new Promise((r) => setTimeout(r, 1500));
     try {
       const stop = run("dev", "stop", one);
-      expect(stop.stderr).toContain(`:${port} still held by pid ${supervisor.pid}, this worktree's server`);
+      expect(stop.stderr).toContain(`:${port} still held by pid ${supervisor.pid}, another process of this worktree`);
       expect(stop.status).toBe(1);
+      const [left] = JSON.parse(fs.readFileSync(path.join(one, ".dev-server.json"), "utf8")).servers;
+      expect(left.pid).toBe(supervisor.pid);
+      expect(typeof left.startedAt).toBe("number");
     } finally {
       supervisor.kill();
     }
@@ -124,11 +126,11 @@ child.once("spawn", () => setTimeout(take, 1000));${EXIT_WITH_TEST}`);
     expect(run("dev", "start", one).status).toBe(0);
     const file = path.join(one, ".dev-server.json");
     const record = JSON.parse(fs.readFileSync(file, "utf8"));
-    // The clock was set since: what the system says of the start is seconds away from what was recorded.
-    for (const s of record.servers) s.startedAt -= 5000;
+    // The clock was set since: what the system says of the start is minutes away from what was recorded.
+    for (const s of record.servers) s.startedAt -= 120_000;
     fs.writeFileSync(file, JSON.stringify(record));
     expect(run("dev", "start", one).stdout).toBe(`up: http://localhost:${port} (already running for this worktree)\n`);
-    for (const s of record.servers) s.startedAt += 5000; // so that the stop after the test knows it
+    for (const s of record.servers) s.startedAt += 120_000; // so that the stop after the test knows it
     fs.writeFileSync(file, JSON.stringify(record));
   });
 
