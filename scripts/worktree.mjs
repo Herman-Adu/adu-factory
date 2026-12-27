@@ -161,7 +161,7 @@ async function create(...args) {
     if (!fs.existsSync(existing.path)) {
       // The lock stays until the person decides: the folder may be on a drive that is not there now.
       const [why, unlockFirst] = existing.locked === null ? ["", ""] : [` It is locked${existing.locked && `: ${existing.locked}`}.`, `\n  git worktree unlock "${existing.path}"`];
-      die(`the worktree of ${branch} is on record, but its folder is gone.${why} Bring it back, then re-run create with --recopy:${unlockFirst}\n  git worktree remove --force "${existing.path}"\n  git worktree add "${existing.path}" ${branch}`);
+      die(`the worktree of ${branch} is on record, but its folder is gone.${why} Bring it back, then re-run create with --recopy:${unlockFirst}\n  git worktree remove "${existing.path}"\n  git worktree add "${existing.path}" ${branch}`);
     }
     console.error(`worktree: ${branch} already has a worktree, running its setup again`);
     // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.
