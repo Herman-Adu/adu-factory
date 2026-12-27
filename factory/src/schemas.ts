@@ -125,8 +125,8 @@ export const ConfigSchema = z.object({
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
-/** The config a job is run with, from `loadJobConfig` (auto-merge.ts): `job merge`, the approver and the queue take
- * this, so the file's own `Config`, which skips the rule, does not compile there. The stage rules take either. */
+/** The config a job is run with, from `loadJobConfig` (auto-merge.ts): `job merge`, the approver and the queue's rules
+ * take this, so the file's own `Config`, which skips the rule, does not compile there. The stage rules take either. */
 export type JobConfig = Config & {
   /** Why a declared `autoMerge` was turned off, or null. */
   autoMergeProblem: string | null;

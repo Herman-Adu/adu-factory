@@ -16,7 +16,7 @@ import { createJob, jobDir as storeJobDir, jobId, newJob, readJob, writeJob } fr
 
 const configPath = path.resolve(import.meta.dirname, "../config.json");
 const bin = path.resolve(import.meta.dirname, "../bin/job.ts");
-const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(configPath, "utf8")));
+const config = { ...ConfigSchema.parse(JSON.parse(fs.readFileSync(configPath, "utf8"))), autoMergeProblem: null };
 const now = new Date("2026-12-14T10:00:00Z");
 const roles: ReadonlySet<Role> = new Set<Role>();
 const jobDir = (root: string, n: number) => storeJobDir(root, jobId(n));

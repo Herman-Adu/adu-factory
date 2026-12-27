@@ -47,12 +47,14 @@ the doctor name that reason (`factory/src/auto-merge.ts`). A PR approved while t
 if the mark or `autoMerge` is taken away before `job merge` ran, press "Ready for review" on GitHub before merging. v2 has no such rule: a repo without tests merges on `APPROVE`.
 
 An `APPROVE` has to have a legal move. It is this: the job **waits in `approve`**, the PR is ready, and
-`job queue` reports it as `wait`, `merge PR #n, then run job reconcile <issue>`, with the reason. A job a crash left in
-`merging` is still a `resume`: `job merge` refuses it and says how a person finishes it (`job advance <issue> needs-human`,
-then merge and reconcile). The queue cannot say so itself: it cannot tell a crash from a merge still running. It holds no concurrency
-slot. When a person merges the PR, the queue reports it as `resume`, `PR #n is merged: reconcile`, and
+`job queue` reports it as `wait`, `merge PR #n, then run job reconcile <issue>`, with the reason. It holds no
+concurrency slot. When a person merges the PR, the queue reports it as `resume`, `PR #n is merged: reconcile`, and
 `job reconcile <issue>` moves it `approve -> merged` (the host must say merged; the approver's `APPROVE`
 must be on the job) and closes the issue. `approve -> merged` is the one edge added for this.
+
+A job a crash left in `merging` stays a `resume` and keeps its slot, because the queue cannot tell a crash from a merge
+still running. `job merge` can, by its lock: it refuses the crashed one and says how a person finishes it
+(`job advance <issue> needs-human`, then merge and reconcile).
 
 ## `job merge`
 
