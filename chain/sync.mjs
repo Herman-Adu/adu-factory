@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { TEMPLATE_REPO, chainFiles, normalise, render, settingsText, withStopHook } from "../factory/src/chain-manifest.mjs";
+import { TEMPLATE_REPO, chainFiles, normalise, render, settingsText, withChainSettings } from "../factory/src/chain-manifest.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
@@ -30,7 +30,7 @@ function expected() {
     const bytes = fs.readFileSync(path.join(root, f.from));
     out.set(f.to, f.kind === "starter" ? render(bytes, TEMPLATE_REPO) : normalise(bytes).toString("utf8"));
   }
-  out.set(".claude/settings.json", settingsText(withStopHook({})));
+  out.set(".claude/settings.json", settingsText(withChainSettings({})));
   return out;
 }
 

@@ -6,6 +6,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
+import { FACTORY_ALLOW } from "../src/chain-manifest.mjs";
+import { runCommands } from "../src/doctor.ts";
 import { installChain } from "./install-chain.ts";
 
 const template = path.resolve(import.meta.dirname, "../..");
@@ -26,6 +28,21 @@ describe("the factory skill", () => {
       "of the worktree engine only `name` and `create`: its other commands merge a PR, waive a review or remove a worktree",
     );
     assert.doesNotMatch(front, /Write|Edit|NotebookEdit/);
+  });
+
+  // The skill's grant ends with the turn that invoked it; the settings rules are what the later turns run on (#203).
+  it("has everything it pre-approves allowed in the shipped settings too, but Read, which needs no rule in the working directory", () => {
+    const tools = /^allowed-tools: (.*)$/m.exec(front)?.[1] ?? "";
+    assert.deepEqual(tools.split(/,\s*/).sort(), [...FACTORY_ALLOW, "Read"].sort());
+  });
+
+  it("tells run mode to run the commands the doctor checks the project's ask and deny rules against, and no other", () => {
+    const runMode = body.slice(0, body.indexOf("## Talk mode"));
+    const named = (text: string) => [...new Set([...text.matchAll(/node (factory\/bin\/job\.ts [\w-]+|factory\/bin\/gate\.ts|scripts\/worktree\.mjs [\w-]+)/g)].map((m) => m[1]))].sort();
+    const targets = (text: string) => [...new Set([...text.matchAll(/advance (?:<n>|1) ([\w-]+)/g)].map((m) => m[1]))].sort();
+    const checked = runCommands(true).join("\n");
+    assert.deepEqual(named(runMode), named(checked));
+    assert.deepEqual(targets(runMode), targets(checked), "the stages it moves a job to");
   });
 
   it("has no command line in any fenced block but the spine's scripts (and the usage lines)", () => {

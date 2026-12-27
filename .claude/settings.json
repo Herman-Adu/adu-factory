@@ -10,5 +10,13 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(node factory/bin/job.ts:*)",
+      "Bash(node factory/bin/gate.ts:*)",
+      "Bash(node scripts/worktree.mjs name:*)",
+      "Bash(node scripts/worktree.mjs create:*)"
+    ]
   }
 }

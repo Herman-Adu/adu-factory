@@ -9,7 +9,8 @@ export interface ChainFile {
 export function chainFiles(root: string): ChainFile[];
 export const FACTORY_DIRS: string[];
 export function factoryFiles(root: string): string[];
-export function withStopHook(settings: Record<string, any>): Record<string, any>;
+export const FACTORY_ALLOW: string[];
+export function withChainSettings(settings: Record<string, any>): Record<string, any>;
 export function settingsText(settings: Record<string, any>): string;
 export function repoOfRemote(url: string): string | null;
 export function normalise(buf: Buffer): Buffer;

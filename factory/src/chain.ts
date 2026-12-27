@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { readPackageManager, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
-import { chainFiles, factoryFiles, render, settingsText, shippedBefore, starterRepo, withStopHook } from "./chain-manifest.mjs";
+import { chainFiles, factoryFiles, render, settingsText, shippedBefore, starterRepo, withChainSettings } from "./chain-manifest.mjs";
 import { assertRegularPath, lstatOrNull } from "./agents.ts";
 import type { FactoryLock, StarterLock } from "./schemas.ts";
 import { readScripts, worktreeConfigStarter } from "./starters.ts";
@@ -236,7 +236,7 @@ export function planChain(template: string, target: string, lock: PreviousInstal
   return result;
 }
 
-/** The settings with the Stop hook in them, or why it cannot be merged in. */
+/** The settings with the Stop hook and the factory's allow rules in them, or why they cannot be merged in. */
 function planSettings(settingsPath: string): { outcome: ChainInstall["settings"]; text: string } | string {
   const existing = fs.existsSync(settingsPath);
   let current: Record<string, unknown> = {};
@@ -244,15 +244,22 @@ function planSettings(settingsPath: string): { outcome: ChainInstall["settings"]
     try {
       current = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
     } catch {
-      return ".claude/settings.json is not valid JSON, so the Stop hook cannot be merged into it; fix it and re-run";
+      return ".claude/settings.json is not valid JSON, so the Stop hook and the factory's allow rules cannot be merged into it; fix it and re-run";
     }
   }
   const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
   const hooks = isObject(current) ? current["hooks"] : undefined;
-  if (!isObject(current) || (hooks !== undefined && (!isObject(hooks) || (hooks["Stop"] !== undefined && !Array.isArray(hooks["Stop"]))))) {
-    return ".claude/settings.json is not shaped so the Stop hook can be merged into it (an object whose hooks.Stop is a list); fix it and re-run";
+  /** Can a list at `section.key` be added to? Either may be absent. */
+  const takesList = (settings: Record<string, unknown>, section: string, key: string) => {
+    const at = settings[section];
+    return at === undefined || (isObject(at) && (at[key] === undefined || Array.isArray(at[key])));
+  };
+  const isGroup = (group: unknown) => isObject(group) && (group["hooks"] === undefined || (Array.isArray(group["hooks"]) && group["hooks"].every(isObject)));
+  const stop = isObject(hooks) && Array.isArray(hooks["Stop"]) ? hooks["Stop"] : [];
+  if (!isObject(current) || !takesList(current, "hooks", "Stop") || !stop.every(isGroup) || !takesList(current, "permissions", "allow")) {
+    return ".claude/settings.json is not shaped so the Stop hook and the factory's allow rules can be merged into it (an object whose hooks.Stop is a list of hook groups and permissions.allow a list); fix it and re-run";
   }
-  const text = settingsText(withStopHook(current));
+  const text = settingsText(withChainSettings(current));
   if (!existing) return { outcome: "written", text };
   return { outcome: text === fs.readFileSync(settingsPath, "utf8").replace(/\r\n/g, "\n") ? "unchanged" : "merged", text };
 }
