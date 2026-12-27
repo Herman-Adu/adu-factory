@@ -168,7 +168,7 @@ Launched with `--max-turns 30` (40 with a page to look at) and `--max-budget-usd
 `factory/src/review-launch.ts`), and a 15 minute timeout. A cap hit ends the run with `error_max_turns`
 or `error_max_budget_usd`, which `acceptReview` rejects.
 
-**The page adds turns.** Twenty-two live reviews with a small page to look at on 2026-12-27 (`sonnet`, throwaway repos; `docs/e2e-proof.md`, "#146") took 9 to 20
+**The page adds turns.** Thirty live reviews with a small page to look at on 2026-12-27 (`sonnet`, throwaway repos; `docs/e2e-proof.md`, "#146") took 9 to 20
 turns and $0.030 to $0.085 each. Their cap of 40 is twice the largest. A page with many states will need more: a review that hits the cap
 is not recorded, so measure again on the first real page.
 
@@ -192,7 +192,8 @@ four words; a short summary and findings with file and line; reviewers run in pa
 for all; the UI and UX reviewers use the running page at a desktop and a phone width; REJECT and ESCALATE go to a person; a lens for UX and one for UI; model chosen by risk; ticket
 text is data; from round 2 a reviewer re-reads its own last review. Ours adds: every earlier finding must
 be answered and an open one blocks (above), the screenshots are kept and checked by the spine (v2's are not asked for by name), the app and the
-browser are started by the spine so a reviewer needs no shell (v2's have Bash), the changed files can add reviewers the labels did not ask for (above), the spine checks the answer against a schema and records cost
+browser are started by the spine so a reviewer needs no shell (v2's have Bash), the changed files can add reviewers the labels did not ask for (above), the diff comes as one file, without the commit log that v2's reviewers also read: the verdict is on the result, not on the steps to it,
+and the builder's report says what was done; the spine checks the answer against a schema and records cost
 per reviewer, a reviewer that fails stays missing rather than being skipped, and a missing reviewer agent
 is a refusal before any spend.
 
@@ -203,7 +204,7 @@ is a refusal before any spend.
   starts no third one, and the gate before a merge runs on the merged base.
 - Settling earlier findings is unit-tested only: live reviewers have given CHANGES (`docs/e2e-proof.md`, "#146"), but no job has gone on to a round 2 from one (S3).
 - Turns per review are not recorded on the job, the cost by tier barely is, and the caps are not set from measurements (above).
-- A finding can name a line that is not in the file: reviewers are told to give the file's own number, and one still gave the diff's. Nothing checks it.
+- A finding can name a line that is not in the file: reviewers are told to give the file's own number, and two reviews after that still gave the diff's. Nothing checks it.
 - The engine knows another app on the port for a stranger only once the branch's own command has ended. A command that lives on without its
   port is believed: a watcher that waits for a change, or one that is still starting when another app takes the port.
 - The page is one the app shows without signing in: the reviewers are told not to sign in or submit a form, as v2's are.

@@ -29,7 +29,8 @@ what a machine cannot.
 
 ## Always
 
-- `CLAUDE.md` or `AGENTS.md` in the worktree is the repo's own rulebook. A change that breaks it is a finding.
+- `CLAUDE.md` or `AGENTS.md` in the worktree is the repo's own rulebook, and so is any document it
+  points to for the part of the code this branch changes: open that one too. A change that breaks either is a finding.
 - Weakened tests count against the branch. A test that was deleted, skipped, loosened, or made to pass by
   special-casing the input it is given is CHANGES at the least, whatever the lens says.
 - Judge the diff, not the code beside it. A fault that was there before the branch is not the branch's.

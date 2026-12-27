@@ -346,18 +346,18 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
   - the session that merged #97 reported "fake completion notices" for that job's gate, review and approval. They were real: its log has a `task_notification` for each. It ignored them and moved the job only on what `job.ts` had recorded, so nothing went wrong
 
 ### #146 the UI and UX reviewers look at the page (2026-12-27): live reviews, not a fixture run
-- what ran: `runReviews` with live `claude` reviewers (2.1.358, risk low, so `sonnet`), the engine, the browser and a small page, each case in its own throwaway repo, side by side. Only `reviewer-ui` and `reviewer-ux` were routed. No GitHub, intake, builder, gate or approver, so this is not a scenario pass. Run three times, as the code review changed the code and the prompts; the figures below are the third run, with the prompts as merged
-- sound page (a table of two jobs): both APPROVE, 15 and 14 turns, $0.056 each
-- the same page with a 352 px left padding on the second column: both CHANGES, because the Status column is off screen at 390 px; both name `web/style.css:7`. 12 and 13 turns, $0.046 each
-- a library function in a repo that has a page: both APPROVE, "Not looked at", with the reason, and "Reviewed from the diff". 16 turns each, $0.050 each
-- a page that kills the server when it is opened: both CHANGES, naming `web/server.mjs:6`, "Not looked at", with what they did see. 16 and 12 turns, $0.064 and $0.049
-- a branch whose server imports a file that is not there: no browser, both CHANGES, naming `web/server.mjs:3` and the error in `app.log`. 11 turns each, $0.046 and $0.048; 83 s, of which 60 is the engine waiting for the app
-- the two runs before gave the same verdicts for the cases they had. Over all runs a review with a page to look at took 9 to 20 turns and $0.030 to $0.085 (22 reviews)
+- what ran: `runReviews` with live `claude` reviewers (2.1.358, risk low, so `sonnet`), the engine, the browser and a small page, each case in its own throwaway repo, side by side. Only `reviewer-ui` and `reviewer-ux` were routed. No GitHub, intake, builder, gate or approver, so this is not a scenario pass. Run four times, as the code review changed the code and the prompts; the figures below are the fourth run
+- sound page (a table of two jobs): both APPROVE, 17 and 14 turns, $0.050 and $0.047
+- the same page with a 352 px left padding on the second column: both CHANGES, because the Status column is off screen at 390 px; both name `web/style.css:7`. 14 turns each, $0.040 and $0.041
+- a library function in a repo that has a page: both APPROVE, "Not looked at", with the reason, and "Reviewed from the diff". 16 turns each, $0.042 and $0.043
+- a page that kills the server when it is opened: both CHANGES, naming `web/server.mjs:6`, "Not looked at", with what they did see. 16 and 13 turns, $0.047 and $0.043
+- a branch whose server imports a file that is not there: no browser, both CHANGES, naming `web/server.mjs:3` and the error in `app.log`. 12 and 10 turns, $0.045 and $0.039; 85 s, of which 60 is the engine waiting for the app
+- the runs before gave the same verdicts for the cases they had. Over all runs a review with a page to look at took 9 to 20 turns and $0.030 to $0.085 (30 reviews)
 - each reviewer that viewed the page left a 1280x800 and a 390x844 screenshot. Every run left the worktree clean and its app stopped (no run reported a problem), and took 31 to 41 s when the app came up, the clashed run below aside
 - the browser alone, tried with a Haiku agent on the pinned version: a screenshot named `../escape.png` was refused ("outside allowed roots"), and so was `https://example.com` (`ERR_BLOCKED_BY_CLIENT`)
 - finding, fixed with #146: on Windows a port held on `127.0.0.1`, `::1` or `0.0.0.0` alone read as free, and the health check was then answered by the other server
-- finding, fixed with #146: in the third run the server that could not start was taken to be up, because the run beside it had been given the same port once the first had died. Both reviewers saw that the page was not the branch's and gave CHANGES. `dev start` now refuses when its command has ended and another app answers; the case was run again after the fix, alone, and the clash itself is a test (`chain/worktree/servers.stranger.cli.test.mjs`)
-- finding, open: two findings gave a line's place in the diff instead of its number in the file, the second one after all reviewers had been told which
+- finding, fixed with #146: in the third run the server that could not start was taken to be up, because the run beside it had been given the same port once the first had died. Both reviewers saw that the page was not the branch's and gave CHANGES. `dev start` now refuses when its command has ended and another app answers; the clash is a test (`chain/worktree/servers.stranger.cli.test.mjs`), and it came up again by itself in the fourth run: refused after 16 s with nothing spent, and a new run of the case then went through
+- finding, open: three findings gave a line's place in the diff instead of its number in the file, two of them after all reviewers had been told which
 - open: a fixture job that changes a page. It needs a page and a `devServer` in the fixture and a re-install of the template with #146 in it
 
 ## Findings

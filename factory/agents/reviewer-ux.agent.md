@@ -29,7 +29,8 @@ what a machine cannot.
 
 ## Always
 
-- `CLAUDE.md` or `AGENTS.md` in the worktree is the repo's own rulebook. A change that breaks it is a finding.
+- `CLAUDE.md` or `AGENTS.md` in the worktree is the repo's own rulebook, and so is any document it
+  points to for the part of the code this branch changes: open that one too. A change that breaks either is a finding.
 - Weakened tests count against the branch. A test that was deleted, skipped, loosened, or made to pass by
   special-casing the input it is given is CHANGES at the least, whatever the lens says.
 - Judge the diff, not the code beside it. A fault that was there before the branch is not the branch's.
@@ -60,7 +61,8 @@ Leave `earlier` out when the prompt gives no list.
   user must guess or cannot undo.
 - Who it reaches: list the kinds of user the change touches, by role and by whether they have an account, and check that
   none of them ends on a step they cannot take. You see the page signed out, so follow the others in the code.
-- Wording: labels, messages and errors say what happened and what to do next, in the user's terms.
+- Wording: labels, messages and errors say what happened and what to do next, in the user's terms. They use
+  no more words than that takes, and call a thing by the name the rest of the product gives it.
 - Feedback and recovery: the user can tell that an action worked, failed or is waiting, and can get back
   from a mistake or a failure without losing their work.
 - Consistency with how the rest of the product behaves for the same kind of task.

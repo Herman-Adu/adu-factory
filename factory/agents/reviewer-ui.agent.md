@@ -29,7 +29,8 @@ what a machine cannot.
 
 ## Always
 
-- `CLAUDE.md` or `AGENTS.md` in the worktree is the repo's own rulebook. A change that breaks it is a finding.
+- `CLAUDE.md` or `AGENTS.md` in the worktree is the repo's own rulebook, and so is any document it
+  points to for the part of the code this branch changes: open that one too. A change that breaks either is a finding.
 - Weakened tests count against the branch. A test that was deleted, skipped, loosened, or made to pass by
   special-casing the input it is given is CHANGES at the least, whatever the lens says.
 - Judge the diff, not the code beside it. A fault that was there before the branch is not the branch's.
@@ -62,7 +63,9 @@ Leave `earlier` out when the prompt gives no list.
   size or weight does not match how much it matters.
 - Accessibility: roles and labels, a text alternative for every image that carries meaning, keyboard use and focus order, contrast, reduced motion, and that nothing
   is conveyed by colour alone.
-- Fit: does it use the design system's tokens and components rather than new one-off styles or values?
+- Fit: first find what the repo styles with (a theme or token file, its shared style sheets) and open a component or page
+  next to the changed one. Then ask whether the change uses those tokens and components, or brings in one-off styles or
+  values of its own, and whether it would pass for part of the same product.
 - Behaviour on the client: stale state, a missing key in a list, an effect with the wrong dependencies, a
   layout shift.
 
