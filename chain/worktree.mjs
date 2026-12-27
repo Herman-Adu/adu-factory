@@ -28,7 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { freePort, holdersOf, isAlive, killTree, listenersOn, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
+import { freePort, holdersOf, isAlive, killTree, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
 import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, serversOf, STILL_HELD, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
@@ -257,14 +257,11 @@ async function devStart(dir, servers, port) {
     recordListeners(dir);
     const strangers = answeredByOthers(dir, services.filter((s) => !down.includes(s)));
     for (const s of strangers) {
-      console.error(`worktree: :${portLabel(s)} is answered by another app: the command here has ended, see ${path.join(dir, LOG_FILE)}`);
+      console.error(`worktree: :${portLabel(s)} is answered by another app, as far as can be told: the command here has ended. What it printed: ${path.join(dir, LOG_FILE)}`);
       reportHolders(s.port, root);
     }
-    if (strangers.length > 0) {
-      // Not ours, so not on our record: a stop would wait for it.
-      writeServers(dir, readServers(dir).filter((m) => !strangers.some((s) => s.port === m.port)));
-      throw new Exit(3);
-    }
+    // The record stays: if it is a server that the command left behind, a stop names it.
+    if (strangers.length > 0) throw new Exit(3);
   }
   say(services.filter((s) => !down.includes(s)));
   if (down.length === 0) return;
@@ -274,12 +271,12 @@ async function devStart(dir, servers, port) {
 
 /**
  * The services that answer while the command that was to serve them is gone and nobody listening there can be tied to it: it died
- * first, and another app took the port since it was picked. Call it after `recordListeners`. While the command lives it is believed, because
- * one that starts a container is not the listener either; and with nobody listed there is nothing to go by.
+ * first, and another app took the port since it was picked. Call it after `recordListeners`. While the command lives it is believed,
+ * because one that starts a container is not the listener either.
  */
 function answeredByOthers(dir, answering) {
   const gone = new Set(readServers(dir).filter((m) => !m.listener && !isAlive(m.pid)).map((m) => m.port));
-  return answering.filter((s) => gone.has(s.port) && listenersOn(s.port).length > 0);
+  return answering.filter((s) => gone.has(s.port));
 }
 
 /** Add to the record who holds each port, now that the servers are up: once the command is gone nothing else may tell whose they are.

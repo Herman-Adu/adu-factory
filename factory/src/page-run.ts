@@ -110,6 +110,7 @@ export function engineApp(root: string, prepareBrowser: (root: string) => void =
     } catch (e) {
       const problems = [e instanceof Error ? e.message : String(e)];
       attempt(problems, "and then", () => stop(worktree, log));
+      problems.push(`what the app printed is in ${log}`); // the stop moved it there
       throw new Error(problems.join("; "));
     }
   };

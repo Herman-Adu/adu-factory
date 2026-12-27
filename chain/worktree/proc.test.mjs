@@ -34,6 +34,21 @@ describe("mentionsDir", () => {
   });
 });
 
+describe("listenersOn", () => {
+  for (const host of ["127.0.0.1", "::1", "::"]) {
+    it(`names the process that listens on ${host}`, async (t) => {
+      const server = net.createServer();
+      const bound = await new Promise((done) => server.once("error", () => done(false)).listen(0, host, () => done(true)));
+      if (!bound) return t.skip(`this machine has no ${host}`);
+      try {
+        expect(listenersOn(server.address().port)).toEqual([process.pid]);
+      } finally {
+        server.close();
+      }
+    });
+  }
+});
+
 describe("isPortFree", () => {
   const held = (host) => new Promise((resolve, reject) => {
     const srv = net.createServer().once("error", reject);

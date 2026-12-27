@@ -66,13 +66,16 @@ describe("worktree.mjs dev with several servers", { timeout: 180_000 }, () => {
     const ended = new Promise((done) => start.once("close", done));
     while (!fs.existsSync(died)) await new Promise((r) => setTimeout(r, 20));
     const other = http.createServer((q, r) => r.end("someone else's"));
-    await new Promise((done) => other.listen(port, done));
+    await new Promise((done) => other.listen(port, "127.0.0.1", done));
     try {
       expect(await ended).toBe(3);
       expect(said).toContain(`:${port} is answered by another app`);
       expect(said).toContain(`pid ${process.pid}`);
       expect(said).not.toContain("up: http");
-      expect(fs.existsSync(path.join(one, ".dev-server.json"))).toBe(false);
+      // It may be a server that the command left behind, so the record stays and a stop names who has the port.
+      expect(fs.existsSync(path.join(one, ".dev-server.json"))).toBe(true);
+      const stop = run("dev", "stop", one);
+      expect(stop.stderr).toContain(`:${port} still held by pid ${process.pid}`);
     } finally {
       other.closeAllConnections();
       other.close();

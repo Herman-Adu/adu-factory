@@ -75,11 +75,11 @@ export function appLines(app: App, screenshots: string): string[] {
   }
 }
 
-/** The `## Page` part of a review: whether the verdict rests on the page, or on the diff alone and why. `folder` is relative to the review. */
+/** The `## Page` part of a review, with the screenshots it names: whether the verdict rests on the page, or on the diff alone and why. `folder` is relative to the review. */
 export function renderPage(app: App, page: PageLook | undefined, taken: Screenshot[], folder: string): string[] {
   if (app.kind === "none") return ["Not looked at: this repo's worktree.config.json starts no app. Reviewed from the diff."];
   if (app.kind === "down") return [`Not looked at: the app of this branch was started and did not come up (${path.basename(app.log)}). Reviewed from the diff.`];
-  if (page?.outcome !== "viewed") return [`Not looked at: ${page?.saw ?? "the reviewer did not say why"}`, "Reviewed from the diff."];
-  const size = (file: string) => { const s = taken.find((t) => t.file === file); return s ? ` (${s.width}x${s.height})` : ""; };
-  return [page.saw, "", ...page.screenshots.map((f) => `- ${folder}/${f}${size(f)}`)];
+  const shots = taken.filter((s) => page?.screenshots.includes(s.file)).map((s) => `- ${folder}/${s.file} (${s.width}x${s.height})`);
+  const said = page?.outcome === "viewed" ? [page.saw] : [`Not looked at: ${page?.saw ?? "the reviewer did not say why"}`, "Reviewed from the diff."];
+  return shots.length === 0 ? said : [...said, "", ...shots];
 }

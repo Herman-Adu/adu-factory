@@ -98,8 +98,8 @@ When the page is not looked at, `## Page` says so and why:
 | The change shows on no page, such as a library function | the reviewer says how it knows; the review rests on the diff |
 | The app's start fails, or it does not come up healthy | no browser; the reviewers get `app.log`. They are told to give CHANGES when the branch is the cause, else ESCALATE. The spine records an APPROVE as ESCALATE: nobody saw the page |
 | The start never got to the branch: the port of a `devServer` in use, or taken by another app when the branch's server died, an address another worktree's environment has, or `environment.status` cannot be read, as with no container engine | the run is refused before any spend; free it and run it again |
-| The page breaks under the reviewer | its CHANGES or ESCALATE counts and says the page was not looked at; an APPROVE is not accepted |
-| The browser fails the reviewer, or its screenshots cannot be read | an APPROVE is not accepted, nor is any verdict that rests on screenshots that are not there; running it again asks that reviewer only |
+| The page or the browser fails the reviewer | any verdict but APPROVE counts, and says the page was not looked at. An APPROVE is not accepted; running it again asks that reviewer only |
+| A reviewer says it viewed the page, and its screenshots are missing, unreadable or not at both widths | not accepted; running it again asks that reviewer only |
 | The app does not stop, or something still holds its port | the verdicts stand; the command names it and exits 1 |
 
 A container port that is fixed in the repo's own `start` is the one clash that is not refused: the command fails as a broken build does, and
@@ -205,7 +205,7 @@ is a refusal before any spend.
 - Turns per review are not recorded on the job, the cost by tier barely is, and the caps are not set from measurements (above).
 - A finding can name a line that is not in the file: reviewers are told to give the file's own number, and one still gave the diff's. Nothing checks it.
 - The engine knows another app on the port for a stranger only once the branch's own command has ended. A command that lives on without its
-  port, such as a watcher that waits for a change, is believed.
+  port is believed: a watcher that waits for a change, or one that is still starting when another app takes the port.
 - The page is one the app shows without signing in: the reviewers are told not to sign in or submit a form, as v2's are.
 - Fonts, pictures and embeds from other sites are blocked, so a page that depends on them looks different to the reviewer. It is told so.
 - A repo with a UI and no app in `worktree.config.json` gets reviews of the diff only. Each says so; nothing else warns.

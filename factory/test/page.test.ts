@@ -50,10 +50,15 @@ describe("what the prompt and the review say of the page", () => {
   it("the review names each screenshot by its path and size, or says that it rests on the diff and why", () => {
     assert.deepEqual(renderPage(up, look(), taken, "page-ui"), ["The badge sits beside the title.", "", "- page-ui/d.png (1280x800)", "- page-ui/p.png (390x844)"]);
     for (const lines of [
+      renderPage(up, look({ outcome: "could-not-view", saw: "It died.", screenshots: [] }), taken, "page-ui"),
       renderPage(up, look({ outcome: "not-on-a-page", saw: "It is a build script." }), [], "page-ui"),
       renderPage({ kind: "none" }, undefined, [], "page-ui"),
       renderPage({ kind: "down", log: "/j/app.log" }, undefined, [], "page-ui"),
     ]) assert.match(lines.join("\n"), /^Not looked at: [\s\S]*Reviewed from the diff\.$/);
+  });
+  it("a review that could not see the page still names the screenshots it did take, and only those", () => {
+    const lines = renderPage(up, look({ outcome: "could-not-view", saw: "/jobs killed the server.", screenshots: ["d.png", "x.png"] }), taken, "page-ui");
+    assert.deepEqual(lines, ["Not looked at: /jobs killed the server.", "Reviewed from the diff.", "", "- page-ui/d.png (1280x800)"]);
   });
   it("the browser may reach the origins of the app and works in the screenshots folder", () => {
     const app: App = { kind: "up", services: [{ name: "web", url: "http://localhost:3010/en?x=1" }, { name: "cms", url: "https://cms.test/admin" }, { name: "b", url: "http://localhost:3010" }] };

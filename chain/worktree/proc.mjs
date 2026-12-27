@@ -188,7 +188,8 @@ export function processTable() {
 export function listenersOn(port) {
   try {
     if (process.platform === "win32") {
-      return parseListeners(execFileSync("netstat", ["-ano", "-p", "tcp"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }), port);
+      // Without `-p`: `-p tcp` leaves out who listens on an IPv6 address alone.
+      return parseListeners(execFileSync("netstat", ["-ano"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }), port);
     }
     const out = execFileSync("lsof", ["-t", `-iTCP:${port}`, "-sTCP:LISTEN"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     return out.split("\n").map(Number).filter((n) => n > 0);
