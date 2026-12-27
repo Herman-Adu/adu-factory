@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { fakeGh } from "../fake-gh.mjs";
 import { tempDir } from "../test-fixtures.mjs";
 import { beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { recordGate } from "./record.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
 
@@ -127,6 +128,7 @@ syncBuiltinESMExports();`);
       const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tree, encoding: "utf8" }).trim();
       execFileSync("git", ["push", "-q", "-u", "origin", "feat/7-x"], { cwd: tree, stdio: "ignore" });
       writeConfig({ requiredChecks: [], review: "local" });
+      recordGate(tree, "review", sha);
       const pull = { number: 9, state: "open", draft: false, title: "feat: x", head: { ref: "feat/7-x", sha }, base: { ref: "main" } };
       gh = fakeGh(base, `if (call.includes("/merge")) throw new Error("it asked for the merge");
 if (args.includes("graphql")) return JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } });
@@ -197,6 +199,7 @@ return JSON.stringify(hit[1]);`);
 
   describe("a dirty worktree in local mode (read from worktree.config.json)", () => {
     const pull = { number: 9, state: "open", draft: true, head: { ref: "feat/7-x", sha: "a".repeat(40) }, base: { ref: "main" } };
+    const FIX = "next:   commit and push them (a new head needs its own review on record, or an owner waiver: docs/agents/copilot-review.md)";
     const refuse = (threads) => {
       writeConfig({ review: "local" });
       answerGh([pull], threads);
@@ -208,11 +211,11 @@ return JSON.stringify(hit[1]);`);
     };
 
     it("is not sent to a review station when every thread is resolved", () => {
-      expect(refuse([{ isResolved: true }])).toContain("next:   commit and push them, then node scripts/worktree.mjs finish 7");
+      expect(refuse([{ isResolved: true }])).toContain(`${FIX}, then node scripts/worktree.mjs finish 7`);
     });
 
     it("is sent there when a thread is open", () => {
-      expect(refuse([{ isResolved: false }])).toContain("next:   commit and push them, /resolve-review-suggestions 9, then node scripts/worktree.mjs finish 7");
+      expect(refuse([{ isResolved: false }])).toContain(`${FIX}, /resolve-review-suggestions 9, then node scripts/worktree.mjs finish 7`);
     });
   });
 });

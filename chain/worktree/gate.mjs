@@ -129,14 +129,36 @@ function ownerWaiver(waive, head) {
   return { ok: true, ownerWaived: true, reason: `owner waived the review of ${head}: ${waive.reason.trim()}` };
 }
 
+/** Both modes judge the head the caller cleared and no other: the refusal when there is none or it moved, else null. */
+function headProblem(head, expectedHead) {
+  if (!head) return { ok: false, reason: "no head sha to check" };
+  if (expectedHead && expectedHead !== head) return { ok: false, moved: true, reason: `head moved: cleared ${expectedHead}, PR is now at ${head}` };
+  return null;
+}
+
 /**
  * Local mode: no Copilot review is coming, so the head needs the local one on record (record.mjs) or the owner's waiver.
  * `finish` asks this before it touches the PR, and the gate asks it again before the merge.
- * @param {{ head: string, onRecord?: boolean, waive?: { reason?: string, sha?: string, admin?: boolean } }} input
+ * @param {object} input
+ * @param {string} input.head            The PR's current head sha.
+ * @param {string} [input.expectedHead]  The sha the caller cleared; a different head is refused.
+ * @param {string|null} [input.reviewed] The commit whose recorded review covers the head: itself, or one it only merges the base into.
+ * @param {{ reason?: string, sha?: string, admin?: boolean }} [input.waive] Owner waiver, as in copilot mode.
+ * @returns {{ ok: boolean, localReview?: boolean, reviewed?: string, ownerWaived?: boolean, waiverRefused?: boolean, unrecorded?: boolean, moved?: boolean, head?: string, reason: string }}
+ *   `unrecorded` means only a review or a (new) waiver helps; without it a refused waiver was not needed.
  */
-export function localReviewVerdict({ head, onRecord, waive }) {
-  if (onRecord === true && (!waive || waive.sha === head)) return { ok: true, localReview: true, head, reason: `a local review is on record for ${head}` };
-  if (waive) return ownerWaiver(waive, head);
+export function localReviewVerdict({ head, expectedHead, reviewed, waive }) {
+  const problem = headProblem(head, expectedHead);
+  if (problem) return problem;
+  if (reviewed) {
+    if (waive && waive.sha !== head) return { ok: false, waiverRefused: true, reason: `waiver was given for ${waive.sha ?? "no sha"}, but the PR head is ${head}, which a review on record covers: it needs no waiver` };
+    const reason = reviewed === head ? `a local review is on record for ${head}` : `${head} only merges the base; a local review is on record for ${reviewed}`;
+    return { ok: true, localReview: true, head, reviewed, reason };
+  }
+  if (waive) {
+    const v = ownerWaiver(waive, head);
+    return v.ok ? v : { ...v, unrecorded: true };
+  }
   return { ok: false, unrecorded: true, reason: `no review is on record for ${head}, nor for a commit it only merges the base into` };
 }
 
@@ -153,18 +175,12 @@ export function localReviewVerdict({ head, onRecord, waive }) {
  * @param {number} [input.pr]             The PR's number.
  * @param {(reviewed: string) => ({ commits: {sha: string, subject: string, parents: string[], mergesOnlyBase: boolean}[], files: string[] } | null)} [input.rangeSince]
  *   Commits (newest first, first-parent) and changed files from a reviewed commit to the head; null if it is not an ancestor; may throw.
- * @param {"copilot"|"local"} [input.review] The repo's review mode (worktree.config.json). `local` waits for no Copilot review: the owner chose it once.
- * @param {boolean} [input.onRecord]  Local mode: a review is on record for the head; anything but true is a no.
  * @param {{ reason?: string, sha?: string, admin?: boolean }} [input.waive] Owner waiver: valid only for `sha`, and only for an admin.
- * @returns {{ ok: boolean, localReview?: boolean, waived?: boolean, ownerWaived?: boolean, waiverRefused?: boolean, unrecorded?: boolean, fixOnly?: boolean, reviewed?: string, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
+ * @returns {{ ok: boolean, waived?: boolean, ownerWaived?: boolean, waiverRefused?: boolean, fixOnly?: boolean, reviewed?: string, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
  */
-export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr, rangeSince, waive, onRecord, review = "copilot" }) {
-  if (!head) return { ok: false, reason: "no head sha to check" };
-  if (expectedHead && expectedHead !== head) {
-    return { ok: false, moved: true, reason: `head moved: cleared ${expectedHead}, PR is now at ${head}` };
-  }
-  // Pinned to the head checked above; the caller records the pass on the PR.
-  if (review === "local") return localReviewVerdict({ head, onRecord, waive });
+export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr, rangeSince, waive }) {
+  const problem = headProblem(head, expectedHead);
+  if (problem) return problem;
   const mine = standing(reviews);
   if (mine.some((r) => r.commit_id === head)) return { ok: true, reason: `Copilot reviewed ${head}` };
 

@@ -78,5 +78,8 @@ export function recordedGates(cwd, commits) {
   return { verify: commits.includes(verify?.sha), review: reviewed, reinstall: reviewed && review.exemption === "reinstall" };
 }
 
-/** Whether a review on record in the worktree at `cwd` covers the PR head `sha`. A head it does not hold was never recorded there. */
-export const reviewCovers = (cwd, sha, baseRef) => holdsCommit(cwd, sha) && recordedGates(cwd, throughBaseMerges(cwd, sha, baseRef)).review;
+/**
+ * The commit whose recorded review covers `sha`: itself, or one it only merges the base into; null when there is none.
+ * `sha` must have been fetched, and `baseRef` be no older than the merge.
+ */
+export const reviewedCommit = (cwd, sha, baseRef) => throughBaseMerges(cwd, sha, baseRef).find((commit) => recordedGates(cwd, [commit]).review) ?? null;

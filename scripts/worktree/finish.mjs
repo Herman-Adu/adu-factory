@@ -166,11 +166,11 @@ export async function finish(issue, env, { waiver } = {}) {
   step("local", `clean, at PR head ${short(sha)}, no open threads`);
 
   // In local mode no review is on its way, so a head without one is refused while the PR is still a draft.
-  const recordReview = () => `in ${tree.path}: /code-review and any review skill CLAUDE.md names, then node scripts/worktree.mjs reviewed ${sha}, then ${again}. Only the owner may waive it: ${again} --waive-review "<reason>" --head ${sha}`;
+  const recordReview = () => `in ${tree.path}: /code-review and any review skill CLAUDE.md names, then node scripts/worktree.mjs reviewed ${sha}; then from the main checkout (${env.root}): ${again}. Only the owner may waive it, there: ${again} --waive-review "<reason>" --head ${sha}`;
   const requireLocalReview = () => {
     if (env.review !== "local") return;
     const v = env.localReview(tree.path, sha, waiver);
-    if (!v.ok) throw new Stop(v.reason, recordReview());
+    if (!v.ok) throw new Stop(v.reason, v.unrecorded ? recordReview() : again);
   };
   requireLocalReview();
 
@@ -233,8 +233,8 @@ export async function finish(issue, env, { waiver } = {}) {
     // The waiver's sha is the expected head: a later push is refused on every acceptance path, not only the waiver's.
     const v = env.gate(pr.number, waiver?.sha ?? sha, waiver);
     if (v.ok) return { done: true, value: v };
-    if (v.moved || v.waiverRefused) throw new Stop(v.reason, again);
     if (v.unrecorded) throw new Stop(v.reason, recordReview());
+    if (v.moved || v.waiverRefused) throw new Stop(v.reason, again);
     // A failed run is a verdict: stop now. A missing run may not be listed yet in the first minutes after a push: keep polling, then stop.
     if (v.requested === false && (v.failed || env.now() - gateStart >= LIMITS.listed)) {
       throw new Stop(v.reason, `ask the owner to re-request Copilot from the PR's Reviewers control (the API adds nobody), then ${again}`);

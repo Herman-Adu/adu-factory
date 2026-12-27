@@ -370,22 +370,24 @@ describe("finish: local review mode", () => {
     const e = await refusal(() => finish("7", env));
     expect(e.message).toBe("no review on record");
     expect(e.next).toContain(`node scripts/worktree.mjs reviewed ${SHA}`);
-    expect(e.next).toContain("/w/feat-7-x");
+    expect(e.next).toContain("in /w/feat-7-x: /code-review");
+    expect(e.next).toContain("from the main checkout (/r): node scripts/worktree.mjs finish 7");
     expect(e.next).toContain(`node scripts/worktree.mjs finish 7 --waive-review "<reason>" --head ${SHA}`);
-    for (const call of ["updateBranch", "markReady"]) expect(calls.includes(call)).toBe(false);
+    expect(calls).not.toContain("updateBranch");
+    expect(calls).not.toContain("markReady");
   });
 
   it("a head on record merges", async () => {
     const { env, calls } = world({ review: "local" });
     await finish("7", env);
-    expect(calls.some((c) => c.startsWith("merge"))).toBe(true);
+    expect(calls).toContain("merge feat: x a");
   });
 
   it("the head an update of the branch made is checked too, while the PR is still a draft", async () => {
     const { env, calls } = world({ review: "local", behind: 1, localReview: (sha) => (sha === SHA ? { ok: true, reason: "on record" } : unrecorded) });
     const e = await refusal(() => finish("7", env));
     expect(e.next).toContain(`--head ${"c".repeat(40)}`);
-    expect(calls.includes("markReady")).toBe(false);
+    expect(calls).not.toContain("markReady");
   });
 
   it("passes the owner's waiver on, and a refused one stops before the PR is ready", async () => {
@@ -394,7 +396,12 @@ describe("finish: local review mode", () => {
     const { env, calls } = world({ review: "local", localReview: (sha, given) => { seen.push(given); return { ok: false, waiverRefused: true, reason: "only a repository admin" }; } });
     expect((await refusal(() => finish("7", env, { waiver }))).message).toMatch(/only a repository admin/);
     expect(seen).toEqual([waiver]);
-    expect(calls.includes("markReady")).toBe(false);
+    expect(calls).not.toContain("markReady");
+  });
+
+  it("a waiver the head did not need is refused with the plain command, not a second review", async () => {
+    const { env } = world({ review: "local", localReview: () => ({ ok: false, waiverRefused: true, reason: "it needs no waiver" }) });
+    expect((await refusal(() => finish("7", env, { waiver: { reason: "r", sha: "d".repeat(40) } }))).next).toBe("node scripts/worktree.mjs finish 7");
   });
 
   it("an unrecorded head at the gate stops at once: no review is on its way", async () => {
@@ -403,13 +410,13 @@ describe("finish: local review mode", () => {
     const e = await refusal(() => finish("7", env));
     expect(n).toBe(1);
     expect(e.next).toContain(`node scripts/worktree.mjs reviewed ${SHA}`);
-    expect(calls.some((c) => c.startsWith("merge"))).toBe(false);
+    expect(calls).not.toContain("merge feat: x a");
   });
 
   it("copilot mode does not ask for a record", async () => {
     const { env, calls } = world({ localReview: () => unrecorded });
     await finish("7", env);
-    expect(calls.some((c) => c.startsWith("localReview"))).toBe(false);
+    expect(calls).not.toContain("localReview a");
   });
 });
 

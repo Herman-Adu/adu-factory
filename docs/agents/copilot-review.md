@@ -10,7 +10,7 @@ One owner setting in `worktree.config.json`: `"review": "copilot" | "local"`.
 Absent means `copilot`, today's behaviour. The owner sets it once; agents never
 change it and never waive a review themselves.
 
-- `copilot`: everything below applies.
+- `copilot`: everything below applies, except the `local` mode section.
 - `local`: for a repo with Copilot review switched off. `make-pr` runs `/code-review`
   and any repo-specific review skill its `CLAUDE.md` names before it pushes, unless the
   head is already on record as reviewed (`docs/agents/rungs.md`), ticks the PR
@@ -79,7 +79,7 @@ node scripts/worktree.mjs finish <issue> --waive-review "<reason>" --head <full-
 
 - Refused unless the authenticated GitHub user is a repository admin, and
   unless the reason is non-empty.
-- Valid only for the sha given. A later push is refused as `head moved`.
+- Valid only for the sha given. A later push is refused.
 - Prints `ok (waived by owner)` and posts the user, sha and reason as a PR
   comment. If the comment cannot be posted, the waiver is not granted.
 - Agents never waive on their own: the owner decides and types it.
