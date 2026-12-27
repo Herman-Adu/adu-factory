@@ -16,7 +16,9 @@ node scripts/worktree.mjs finish <issue>
 ```
 
 It owns every rule: where it may run, which PR it lands, the checks, the review
-gate, the squash merge pinned to the cleared SHA, teardown and the sync. It
+gate, the squash merge pinned to the cleared SHA, teardown, the sync and, when
+that changed the lockfile or an earlier install did not finish, an install in the
+main checkout. It
 prints one line per step, waits quietly, and prints the rung block last. Its
 deadlines are its own; do not poll, retry or work around it, and never merge,
 force or delete anything it refused.
@@ -26,7 +28,7 @@ The command is long-running: run it in the background (the Monitor tool, or
 
 ## Exit
 
-- `0`: merged and torn down. Report the `ok` lines, then what the command
+- `0`: merged and torn down. Report the `ok` and `warn` lines, then what the command
   printed about what is next, verbatim: from the first `next:` line down to the
   rung block. Do not pick a ticket yourself.
 - `3`: it refused. Say why in plain words, then give the `next:` line it printed.

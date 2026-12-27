@@ -7,14 +7,13 @@
 // ran the steps. The review half is the agent's word: /code-review leaves nothing a script can check.
 
 import fs from "node:fs";
-import path from "node:path";
 
-import { git } from "./git.mjs";
+import { git, gitPath } from "./git.mjs";
 import { isAncestor, makeBaseMerge, makeCleanMerge } from "./range.mjs";
 
 const FILE = "chain-gates.json";
 
-const recordPath = (cwd) => path.resolve(cwd, git(cwd, ["rev-parse", "--git-path", FILE]));
+const recordPath = (cwd) => gitPath(cwd, FILE);
 
 /** What the worktree at `cwd` has checked out. A gate covers `head` only when `clean`. */
 export const snapshot = (cwd) => ({ head: git(cwd, ["rev-parse", "HEAD"]), clean: git(cwd, ["status", "--porcelain", "--untracked-files=normal"]) === "" });

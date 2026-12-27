@@ -3,9 +3,8 @@
 // a container, and the repo allocates the ports.
 
 import fs from "node:fs";
-import path from "node:path";
 
-import { git } from "./git.mjs";
+import { gitPath } from "./git.mjs";
 import { runCommand } from "./proc.mjs";
 
 const MINUTE = 60_000;
@@ -20,7 +19,7 @@ const HEALTH = ["healthy", "starting", "unhealthy", "none"];
 // ---- The record: the engine started this worktree's environment ---------------------------
 
 // In the worktree's own git dir, like the gates' record: it cannot dirty the tree, and goes with it.
-const recordPath = (dir) => path.resolve(dir, git(dir, ["rev-parse", "--git-path", "chain-environment.json"]));
+const recordPath = (dir) => gitPath(dir, "chain-environment.json");
 
 /** Whether the engine started the worktree's environment and has not stopped it since. */
 export const wasStarted = (dir) => fs.existsSync(recordPath(dir));

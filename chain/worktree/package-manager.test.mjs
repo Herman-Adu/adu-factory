@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { tempDir } from "../test-fixtures.mjs";
 import { describe, expect, it } from "../test-kit.mjs";
-import { ownWords, packageManagerOf, readPackageManager, runScript, strayLockfiles, withArgs } from "./package-manager.mjs";
+import { ownWords, packageManagerOf, readPackageManager, pnpmPackages, runScript, strayLockfiles, withArgs } from "./package-manager.mjs";
 
 /** The package manager of a repo with these files. */
 const of = (files) => packageManagerOf((rel) => files[rel] ?? null);
@@ -57,15 +57,16 @@ describe("which package manager a repo uses", () => {
 
 describe("the commands of each", () => {
   it.each([
-    { name: "npm", files: {}, install: "npm ci", setup: "npm ci --prefer-offline" },
-    { name: "pnpm", files: { "pnpm-lock.yaml": "" }, install: "pnpm install --frozen-lockfile", setup: "pnpm install --frozen-lockfile --prefer-offline" },
-    { name: "yarn 1 by lockfile", files: { "yarn.lock": YARN_1 }, install: "yarn install --frozen-lockfile", setup: "yarn install --frozen-lockfile --prefer-offline" },
-    { name: "yarn 1 by field", files: field("yarn@1.22.22"), install: "yarn install --frozen-lockfile", setup: "yarn install --frozen-lockfile --prefer-offline" },
-    { name: "yarn 4 by lockfile", files: { "yarn.lock": YARN_4 }, install: "yarn install --immutable", setup: "yarn install --immutable" },
-    { name: "yarn 4 by field, whatever the lockfile", files: { ...field("yarn@4.5.0"), "yarn.lock": YARN_1 }, install: "yarn install --immutable", setup: "yarn install --immutable" },
-  ])("$name installs from the lockfile", ({ files, install, setup }) => {
+    { name: "npm", files: {}, install: "npm ci", setup: "npm ci --prefer-offline", refresh: "npm ci" },
+    { name: "pnpm", files: { "pnpm-lock.yaml": "" }, install: "pnpm install --frozen-lockfile", setup: "pnpm install --frozen-lockfile --prefer-offline", refresh: "pnpm install --frozen-lockfile --config.confirmModulesPurge=false" },
+    { name: "yarn 1 by lockfile", files: { "yarn.lock": YARN_1 }, install: "yarn install --frozen-lockfile", setup: "yarn install --frozen-lockfile --prefer-offline", refresh: "yarn install --frozen-lockfile" },
+    { name: "yarn 1 by field", files: field("yarn@1.22.22"), install: "yarn install --frozen-lockfile", setup: "yarn install --frozen-lockfile --prefer-offline", refresh: "yarn install --frozen-lockfile" },
+    { name: "yarn 4 by lockfile", files: { "yarn.lock": YARN_4 }, install: "yarn install --immutable", setup: "yarn install --immutable", refresh: "yarn install --immutable" },
+    { name: "yarn 4 by field, whatever the lockfile", files: { ...field("yarn@4.5.0"), "yarn.lock": YARN_1 }, install: "yarn install --immutable", setup: "yarn install --immutable", refresh: "yarn install --immutable" },
+  ])("$name installs from the lockfile", ({ files, install, setup, refresh }) => {
     expect(of(files).install.join(" ")).toBe(install);
     expect(of(files).setup.join(" ")).toBe(setup);
+    expect(of(files).refresh.join(" ")).toBe(refresh);
   });
 
   // docs.npmjs.com/cli/commands/npm-run: `--` keeps npm from parsing the flags itself.
@@ -96,5 +97,22 @@ describe("the commands of each", () => {
 
   it("a command that is no package manager's keeps the `--` it always got", () => {
     expect(withArgs(["node", "server.mjs"], ["-p", "1"])).toEqual(["node", "server.mjs", "--", "-p", "1"]);
+  });
+});
+
+describe("the packages a pnpm lockfile lists", () => {
+  const lock = (importers) => `lockfileVersion: '9.0'\n\n${importers}packages:\n\n  a@1.0.0:\n    resolution: {}\n`;
+  it("are the importers: with dependencies, without, and quoted", () => {
+    expect(pnpmPackages(lock("importers:\n\n  .:\n    dependencies:\n      b:\n        version: 1.0.0\n\n  apps/x: {}\n\n  '@odd/y':\n    dependencies:\n      c:\n        version: 1.0.0\n\n"))).toEqual([".", "apps/x", "@odd/y"]);
+  });
+  it("the same with Windows line ends", () => {
+    expect(pnpmPackages(lock("importers:\n\n  .: {}\n\n  apps/x: {}\n\n").replaceAll("\n", "\r\n"))).toEqual([".", "apps/x"]);
+  });
+  it("are those of the workspace when pnpm put a document of its own first", () => {
+    const own = "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n    packageManagerDependencies:\n      pnpm:\n        specifier: 12.31.0\n        version: 12.31.0\n\npackages: {}\n\n---\n";
+    expect(pnpmPackages(own + lock("importers:\n\n  .: {}\n\n  apps/x: {}\n\n"))).toEqual([".", "apps/x"]);
+  });
+  it("are not told by one that has no importers", () => {
+    expect(pnpmPackages(lock(""))).toBeNull();
   });
 });

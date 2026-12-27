@@ -35,6 +35,7 @@ function world(over = {}) {
     localTip: null,
     next: () => [],
     ports: [],
+    install: null,
     review: "copilot",
     localReview: () => ({ ok: true, reason: "on record" }),
     unreported: () => [],
@@ -76,7 +77,8 @@ function world(over = {}) {
     gate: (pr, sha) => { calls.push(`gate ${sha.slice(0, 1)}`); return w.gate(); },
     merge: (pr, title, sha) => { if (w.mergeFails) throw new Error("Head branch was modified"); calls.push(`merge ${title} ${sha.slice(0, 1)}`); return MERGED; },
     teardown: async () => { calls.push("teardown"); return w.teardown; },
-    sync: () => calls.push("sync"),
+    sync: () => { calls.push("sync"); if (w.syncFails) throw new Error("not a fast-forward"); },
+    install: () => { calls.push("install"); return w.install; },
     remoteBranchGone: () => true,
     deployStatus: () => ({ total: 0, state: "pending" }),
     ports: async () => w.ports,
@@ -433,7 +435,7 @@ describe("finish: merging and tearing down", () => {
     const { env, calls, lines } = world();
     await finish("7", env);
     const order = calls.filter((c) => !c.startsWith("api"));
-    expect(order).toEqual(["pull", "markReady", "checks a", "gate a", "merge feat: x a", "teardown", "sync"]);
+    expect(order).toEqual(["pull", "markReady", "checks a", "gate a", "merge feat: x a", "teardown", "sync", "install"]);
     expect(lines.map((l) => l.split(/\s+/)[1])).toEqual(["checkout", "resolve", "local", "checks", "gate", "merge", "teardown", "sync", "deploy"]);
   });
 
@@ -455,7 +457,7 @@ describe("finish: merging and tearing down", () => {
     const { env, calls } = world({ behind: 3 });
     await finish("7", env);
     const order = calls.filter((c) => !c.startsWith("api") && c !== "pull");
-    expect(order).toEqual(["updateBranch", "unreported c", "markReady", "checks c", "gate c", "merge feat: x c", "teardown", "sync"]);
+    expect(order).toEqual(["updateBranch", "unreported c", "markReady", "checks c", "gate c", "merge feat: x c", "teardown", "sync", "install"]);
   });
 
   it("a behind draft whose own run never appears is not marked ready", async () => {
@@ -555,7 +557,7 @@ describe("finish: a re-run after the merge", () => {
   it("goes straight to teardown, with no checks, gate or merge", async () => {
     const { env, calls } = world({ prs: [merged], pr: merged });
     await finish("7", env);
-    expect(calls.filter((c) => !c.startsWith("api"))).toEqual(["teardown", "sync"]);
+    expect(calls.filter((c) => !c.startsWith("api"))).toEqual(["teardown", "sync", "install"]);
   });
 
   it("refuses when the worktree holds later work", async () => {
@@ -577,6 +579,39 @@ describe("finish: a re-run after the merge", () => {
     const absent = world({ tree: null, prs: [done], pr: done });
     await finish("7", absent.env);
     expect(absent.calls.includes("teardown")).toBe(true);
+  });
+});
+
+describe("finish: the main checkout's dependencies", () => {
+  it("reports the install that followed a lockfile change, between the sync and the deploy", async () => {
+    const { env, lines } = world({ install: { ok: true, detail: "ran npm ci for package-lock.json" } });
+    await finish("7", env);
+    const at = lines.findIndex((l) => l.startsWith("ok    sync"));
+    expect(lines[at + 1]).toBe("ok    install   ran npm ci for package-lock.json");
+    expect(lines[at + 2]).toMatch(/^ok {4}deploy/);
+  });
+
+  it("a failed install is a warning that says to re-run, and the rest is still reported", async () => {
+    const { env, lines } = world({ install: { ok: false, detail: "pnpm install for pnpm-lock.yaml exited 1" }, next: () => ["next: #8"] });
+    await finish("7", env);
+    expect(lines).toContain("warn  install   pnpm install for pnpm-lock.yaml exited 1. The PR is merged; fix that, then node scripts/worktree.mjs finish 7");
+    expect(lines.at(-1)).toBe("next: #8");
+  });
+
+  it("a sync that failed says to re-run, and installs nothing", async () => {
+    const { env, calls } = world({ syncFails: true });
+    const e = await refusal(() => finish("7", env));
+    expect(e.message).toMatch(/merged and torn down, but main did not sync/);
+    expect(e.next).toMatch(/node scripts\/worktree\.mjs finish 7: it pulls, and installs/);
+    expect(calls).not.toContain("install");
+  });
+
+  it("a remote branch that cannot be read is a note, and the install still runs", async () => {
+    const { env, calls, lines } = world();
+    env.remoteBranchGone = () => { throw new Error("could not resolve host"); };
+    await finish("7", env);
+    expect(lines).toContain("ok    sync      main fast-forwarded; could not read whether remote feat/7-x is gone (could not resolve host)");
+    expect(calls).toContain("install");
   });
 });
 

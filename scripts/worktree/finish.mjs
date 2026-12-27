@@ -263,7 +263,7 @@ export async function finish(issue, env, { waiver } = {}) {
   return teardown(env, { issue, branch, tree, pr, mergeSha, cleared: sha });
 }
 
-/** Steps 7 and 8: remove the worktree and branch, sync the base, report. */
+/** Steps 7 and 8: remove the worktree and branch, sync the base and its dependencies, report. */
 async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
   const { log, base } = env;
   const again = `node scripts/worktree.mjs finish ${issue}`;
@@ -287,9 +287,20 @@ async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
   try {
     env.sync();
   } catch (e) {
-    throw new Stop(`merged and torn down, but ${base} did not sync (${failure(e)})`, `git pull --ff-only on ${base}`);
+    throw new Stop(`merged and torn down, but ${base} did not sync (${failure(e)})`, `fix that, then ${again}: it pulls, and installs if the lockfile changed`);
   }
-  step("sync", `${base} fast-forwarded${env.remoteBranchGone(branch) ? "" : `; remote ${branch} is still present`}`);
+  let remote = "";
+  try {
+    if (!env.remoteBranchGone(branch)) remote = `; remote ${branch} is still present`;
+  } catch (e) {
+    remote = `; could not read whether remote ${branch} is gone (${failure(e)})`; // the PR is landed, so this is a note
+  }
+  step("sync", `${base} fast-forwarded${remote}`);
+
+  // The PR is landed whatever the install does, so a failure is a warning, never a refusal.
+  const installed = env.install();
+  if (installed?.ok) step("install", installed.detail);
+  else if (installed) log(`warn  ${"install".padEnd(9)} ${installed.detail}. The PR is merged; fix that, then ${again}`);
 
   const sha = mergeSha ?? pr.merge_commit_sha;
   if (sha) {
