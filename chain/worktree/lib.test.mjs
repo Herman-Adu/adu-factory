@@ -49,11 +49,12 @@ describe("paths", () => {
 });
 
 describe("porcelain", () => {
-  it("parses paths and branches, tolerating CRLF and detached heads", () => {
-    const text = "worktree C:/r/adu-dev\r\nHEAD abc\r\nbranch refs/heads/main\r\n\r\nworktree C:/r/worktrees/x\r\nHEAD def\r\ndetached\r\n";
+  it("parses paths, branches and locks, tolerating CRLF and detached heads", () => {
+    const text = "worktree C:/r/adu-dev\r\nHEAD abc\r\nbranch refs/heads/main\r\n\r\nworktree C:/r/worktrees/x\r\nHEAD def\r\ndetached\r\nlocked\r\n\r\nworktree C:/r/worktrees/y\r\nHEAD fed\r\nbranch refs/heads/fix/1-y\r\nlocked on a stick\r\n";
     expect(parseWorktrees(text)).toEqual([
-      { path: "C:/r/adu-dev", branch: "main" },
-      { path: "C:/r/worktrees/x", branch: null },
+      { path: "C:/r/adu-dev", branch: "main", locked: null },
+      { path: "C:/r/worktrees/x", branch: null, locked: "" },
+      { path: "C:/r/worktrees/y", branch: "fix/1-y", locked: "on a stick" },
     ]);
   });
 });

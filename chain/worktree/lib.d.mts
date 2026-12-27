@@ -2,6 +2,8 @@
 export interface Tree {
   path: string;
   branch: string | null;
+  /** Why it is locked, "" when no reason was given; null when it is not. */
+  locked: string | null;
 }
 export const NO_DIFF_LABEL: string;
 export function parseWorktrees(text: string): Tree[];

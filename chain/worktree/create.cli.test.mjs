@@ -212,6 +212,28 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(read(inTree("tracked.txt"))).toBe("local");
   });
 
+  it("says the same when the first create had not finished", () => {
+    configure({ copy: ["blocked"] });
+    fs.mkdirSync(inRepo("blocked")); // cannot be copied, so the copies stay owed
+    expect(create().status).toBe(1);
+    fs.rmSync(tree, { recursive: true, force: true });
+    configure({ copy: ["tracked.txt"] });
+    fs.writeFileSync(inRepo("tracked.txt"), "local");
+    const res = create();
+    expect(res.status).toBe(1);
+
+    follow(res.stderr);
+    expect(read(inTree("tracked.txt"))).toBe("local");
+  });
+
+  it("leaves a lock that a person set", () => {
+    configure({});
+    expect(create().status).toBe(0);
+    git(repo, "worktree", "lock", "--reason", "mine", tree);
+    expect(create().status).toBe(0);
+    expect(execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: repo, encoding: "utf8" })).toContain("locked mine");
+  });
+
   it("leaves a stranger on the recorded port running, says so, sets up, and keeps the record for a later stop", async () => {
     const [port] = await freePorts(1);
     configure({ postSetup: [["node", "-e", "require('fs').writeFileSync('ran.txt','')"]] });

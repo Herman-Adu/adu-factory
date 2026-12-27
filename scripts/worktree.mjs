@@ -125,14 +125,14 @@ function noDiffIssue(root, number) {
 
 /**
  * Why git has a new worktree locked until its `copy` files are there: a create cut off before that left the committed version of
- * a tracked one. Git sets the lock as it makes the worktree, so there is no moment without it, and it goes when the worktree does.
+ * a tracked one. Git sets the lock as it makes the worktree, so there is no moment without it, and it goes when git removes the worktree.
  */
 const COPIES_OWED = "worktree.mjs create has not finished: run it again, or remove the worktree with worktree.mjs remove";
-const owesCopies = (dir) => {
-  const lock = gitPath(dir, "locked");
-  return fs.existsSync(lock) && fs.readFileSync(lock, "utf8").trim() === COPIES_OWED;
+const owesCopies = (root, dir) => listTrees(root).some((t) => t.locked === COPIES_OWED && sameDir(t.path, dir));
+/** Takes that lock off, and no other. */
+const unlock = (root, dir) => {
+  if (owesCopies(root, dir)) git(["worktree", "unlock", dir], root);
 };
-const unlock = (root, dir) => owesCopies(dir) && git(["worktree", "unlock", dir], root);
 
 async function create(...args) {
   const usage = "usage: create <branch> [base] [--recopy]";
@@ -158,7 +158,10 @@ async function create(...args) {
   if (existing) {
     // A half-finished create (e.g. npm ci failed) is finished, and a tree of an earlier session made ready again.
     if (sameDir(existing.path, root)) die(`${branch} is checked out in the main checkout, which is no worktree to set up. Give it one, then re-run create with --recopy:\n  git switch ${base}\n  git worktree add "${dir}" ${branch}`);
-    if (!fs.existsSync(existing.path)) die(`the worktree of ${branch} is on record, but its folder is gone. Bring it back, then re-run create with --recopy:\n  git worktree add --force "${existing.path}" ${branch}`);
+    if (!fs.existsSync(existing.path)) {
+      unlock(root, existing.path); // or git refuses the command below; --recopy sees to the copies
+      die(`the worktree of ${branch} is on record, but its folder is gone. Bring it back, then re-run create with --recopy:\n  git worktree add --force "${existing.path}" ${branch}`);
+    }
     console.error(`worktree: ${branch} already has a worktree, running its setup again`);
     // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.
     if (readServers(existing.path).length > 0) {
@@ -167,7 +170,7 @@ async function create(...args) {
       writeServers(existing.path, held);
       if (held.length > 0) console.error("worktree: running the setup all the same; its record is kept, in case that is this worktree's server");
     }
-    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || owesCopies(existing.path) });
+    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || owesCopies(root, existing.path) });
   }
   const nest = nestingProblem(dir, trees);
   if (nest) die(`refusing to nest: ${nest}`);
@@ -488,7 +491,7 @@ async function portStatus() {
 /** Why git would not remove this worktree however clean it is, or null: asked first, so that nothing is stopped or unlinked for a removal that cannot happen. */
 function neverRemoved(root, dir) {
   if (sameDir(root, dir)) return "is the main checkout, not a worktree of it";
-  if (fs.existsSync(gitPath(dir, "locked")) && !owesCopies(dir)) return `is locked; \`git worktree unlock "${dir}"\` first`;
+  if (fs.existsSync(gitPath(dir, "locked")) && !owesCopies(root, dir)) return `is locked; \`git worktree unlock "${dir}"\` first`;
   // As git decides it: a submodule's repository is kept here, or one is checked out.
   const submodules = git(["-C", dir, "ls-files", "--stage", "-z"], root, { maxBuffer: 64 * 1024 * 1024 }).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
   if (fs.existsSync(gitPath(dir, "modules")) || submodules.some((sub) => fs.existsSync(path.join(dir, sub, ".git")))) return "has a submodule, and git removes no worktree with one; remove it by hand";
