@@ -379,7 +379,7 @@ describe("the factory's allow rules", () => {
     assert.doesNotMatch(f.message, /job\.ts|worktree\.mjs/);
   });
   it("fails when an ask or a deny rule stops the commands all the same, and names it", () => {
-    for (const list of ["ask", "deny"]) for (const rule of ["*", "B*", "Bash", "Bash(*)", "Bash(node *)", "Bash(node:*)", "Bash(node factory/bin/job.ts:*)", "Bash(* scripts/worktree.mjs *)", "Bash(node factory/bin/job.ts report:*)", "Bash(node factory/bin/job.ts queue *)", "Bash(node factory/bin/job.ts queue)", "Bash(node factory/bin/job.ts advance * review)", "Bash(run_in_background:true)"]) {
+    for (const list of ["ask", "deny"]) for (const rule of ["*", "B*", "Bash", "Bash(*)", "Bash(node *)", "Bash(node:*)", "Bash(node factory/bin/job.ts:*)", "Bash(* scripts/worktree.mjs *)", "Bash(node factory/bin/job.ts report:*)", "Bash(node factory/bin/job.ts queue *)", "Bash(node factory/bin/job.ts queue)", "Bash(node factory/bin/job.ts advance * review)", "Bash(run_in_background:true)", "Bash(run_in_background:*)", "Bash( run_in_background : true )"]) {
       const f = checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, [list]: ["Read(.env)", rule] } }) }), true);
       assert.equal(f.level, "fail", `${list} ${rule}`);
       assert.ok(f.message.includes(`${list}: ${rule}`), f.message);
@@ -396,7 +396,7 @@ describe("the factory's allow rules", () => {
     assert.match(f.message, /ask: Bash\(node \*\)/);
   });
   it("is ok beside a rule for other commands, or for a subcommand no run needs", () => {
-    const deny = ["Read(.env)", "Web*", "mcp__*", "Bash(node other.ts:*)", "Bash(node)", "Bash(rm *)", "Bash(*>*)", "Bash(*<*)", "Bash(* factory/bin/job.ts queue *)", "Bash(node factory/bin/job.ts reopen:*)", 3];
+    const deny = ["Read(.env)", "Web*", "mcp__*", "Bash(node other.ts:*)", "Bash(node)", "Bash(rm *)", "Bash(*>*)", "Bash(*<*)", "Bash(* factory/bin/job.ts queue *)", "Bash(node factory/bin/job.ts reopen:*)", "Bash(run_in_background:false)", 3];
     assert.equal(checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, deny } }) }), true).level, "ok");
   });
   it("names all of them when the settings are absent, unreadable or hold no list", () => {

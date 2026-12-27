@@ -341,13 +341,14 @@ const glob = (pattern: string, text: string): boolean => new RegExp(`^${pattern.
 
 /**
  * Does this ask or deny rule match a Bash command that the skill runs in the background? Claude Code's syntax (code.claude.com/docs/en/permissions): the tool's name may be a glob, a
- * trailing `:*` is ` *`, and that one matches the bare command too when it is the only wildcard. A rule may also name a parameter of the tool.
+ * trailing `:*` is ` *`, and that one matches the bare command too when it is the only wildcard. A rule may also name a parameter of the tool and its value, with spaces around the colon.
  */
 function matches(rule: unknown, command: string): boolean {
   const [, tool = "", inner] = /^([^()]+)(?:\((.*)\))?$/.exec(String(rule)) ?? [];
   if (!glob(tool, "Bash")) return false;
   if (inner === undefined) return true;
-  if (inner === "run_in_background:true") return true;
+  const background = /^\s*run_in_background\s*:(.*)$/.exec(inner)?.[1];
+  if (background !== undefined) return glob(background.trim(), "true");
   const pattern = inner.replace(/:\*$/, " *");
   return glob(pattern, command) || pattern === `${command} *`;
 }
