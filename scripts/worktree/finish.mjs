@@ -284,18 +284,23 @@ async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
   }
   step("teardown", tree ? `removed ${tree.path}, deleted ${branch}` : `deleted ${branch}`);
 
-  let from;
   try {
-    from = env.sync();
+    env.sync();
   } catch (e) {
-    throw new Stop(`merged and torn down, but ${base} did not sync (${failure(e)})`, `git pull --ff-only on ${base}, and install the dependencies if that changes the lockfile`);
+    throw new Stop(`merged and torn down, but ${base} did not sync (${failure(e)})`, `fix that, then ${again}: it pulls, and installs if the lockfile changed`);
   }
-  step("sync", `${base} fast-forwarded${env.remoteBranchGone(branch) ? "" : `; remote ${branch} is still present`}`);
+  let remote = "";
+  try {
+    if (!env.remoteBranchGone(branch)) remote = `; remote ${branch} is still present`;
+  } catch (e) {
+    remote = `; could not read whether remote ${branch} is gone (${failure(e)})`; // the PR is landed, so this is a note
+  }
+  step("sync", `${base} fast-forwarded${remote}`);
 
-  // The PR is landed whatever the install does, so a failure is a warning, never a refusal.
-  const installed = env.install(from);
-  if (installed?.problem) log(`warn  ${"install".padEnd(9)} ${installed.lockfile} changed, but the dependencies of ${env.root} are not up to date: ${installed.problem}. The PR is merged; run there: ${installed.command}`);
-  else if (installed) step("install", `${installed.lockfile} changed: ran ${installed.command}`);
+  // Nor does a failed install undo it: a warning, never a refusal.
+  const installed = env.install();
+  if (installed?.ok) step("install", installed.detail);
+  else if (installed) log(`warn  ${"install".padEnd(9)} ${installed.detail}. The PR is merged; fix that, then ${again}`);
 
   const sha = mergeSha ?? pr.merge_commit_sha;
   if (sha) {

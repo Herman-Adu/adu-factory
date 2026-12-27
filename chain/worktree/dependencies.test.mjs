@@ -3,28 +3,19 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { fakeBin } from "../fake-bin.mjs";
+import { fakeManagers } from "../fake-bin.mjs";
 import { tempDir } from "../test-fixtures.mjs";
 import { beforeEach, describe, expect, it } from "../test-kit.mjs";
-import { installAfterPull } from "./dependencies.mjs";
+import { beforePull, installAfterPull } from "./dependencies.mjs";
 
 const PNPM = "pnpm install --frozen-lockfile --config.confirmModulesPurge=false";
 const environment = { ...process.env };
-let bin;
+let managers;
 let repo;
-
-beforeEach(() => {
-  const base = tempDir("dependencies-");
-  bin = path.join(base, "bin");
-  repo = path.join(base, "repo");
-  fs.mkdirSync(repo);
-  Object.assign(process.env, environment); // the stand-ins of the test before are off PATH again
-  Object.assign(process.env, fakeBin(bin, ["npm", "pnpm", "yarn"], `const fs = require("fs"), path = require("path");
-fs.appendFileSync(path.join(__dirname, "ran.log"), process.argv.slice(2).join(" ") + " in " + path.basename(process.cwd()) + "\\n");
-if (fs.existsSync(path.join(__dirname, "fail"))) { for (let i = 1; i <= 30; i++) console.log("line " + i); process.exit(7); }`));
-});
+let said;
 
 const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+/** One more commit, as a pull would bring it. */
 const commit = (files) => {
   for (const [name, text] of Object.entries(files)) {
     if (text === null) fs.rmSync(path.join(repo, name));
@@ -33,51 +24,90 @@ const commit = (files) => {
   git("add", "-A");
   git("commit", "-q", "-m", "x");
 };
-/** What it says in a repo with the files `before`, moved on by a commit that changes them as `after` says. */
+const run = () => installAfterPull(repo, (line) => said.push(line));
+/** What it says in a repo with the files `before`, when the pull changes them as `after` says. */
 const install = (before, after) => {
-  git("init", "-q");
   commit(before);
-  const from = git("rev-parse", "HEAD");
+  beforePull(repo);
   commit(after);
-  return installAfterPull(repo, from);
+  return run();
 };
-const ran = () => (fs.existsSync(path.join(bin, "ran.log")) ? fs.readFileSync(path.join(bin, "ran.log"), "utf8").trim().split("\n") : []);
+const NPM = { "package-lock.json": "{}" };
+const NPM_2 = { "package-lock.json": "{ }" };
+
+beforeEach(() => {
+  const base = tempDir("dependencies-");
+  repo = path.join(base, "repo");
+  fs.mkdirSync(repo);
+  git("init", "-q");
+  said = [];
+  managers = fakeManagers(path.join(base, "bin"), ["npm", "pnpm", "yarn"]);
+  Object.assign(process.env, environment); // the stand-ins of the test before are off PATH again
+  Object.assign(process.env, managers.env);
+});
 
 describe("installAfterPull", () => {
   it.each([
-    { what: "npm", before: { "package-lock.json": "{}" }, after: { "package-lock.json": "{ }" }, lockfile: "package-lock.json", command: "npm ci" },
+    { what: "npm", before: NPM, after: NPM_2, lockfile: "package-lock.json", command: "npm ci" },
     { what: "pnpm", before: { "pnpm-lock.yaml": "a" }, after: { "pnpm-lock.yaml": "b" }, lockfile: "pnpm-lock.yaml", command: PNPM },
     { what: "yarn", before: { "yarn.lock": "a" }, after: { "yarn.lock": "b" }, lockfile: "yarn.lock", command: "yarn install --frozen-lockfile" },
-    { what: "pnpm, moved to from npm", before: { "package-lock.json": "{}" }, after: { "package-lock.json": null, "pnpm-lock.yaml": "b" }, lockfile: "pnpm-lock.yaml", command: PNPM },
-  ])("installs with $what", ({ before, after, lockfile, command }) => {
-    expect(install(before, after)).toEqual({ lockfile, command, problem: null });
-    expect(ran()).toEqual([`${command} in repo`]);
+    { what: "pnpm, moved to from npm", before: NPM, after: { "package-lock.json": null, "pnpm-lock.yaml": "b" }, lockfile: "pnpm-lock.yaml", command: PNPM },
+  ])("installs with $what, and says so first", ({ before, after, lockfile, command }) => {
+    expect(install(before, after)).toEqual({ ok: true, detail: `${lockfile} changed: ran ${command}` });
+    expect(managers.ran()).toEqual([`${command} in repo`]);
+    expect(said).toEqual([`${lockfile} changed: ${command} in ${repo}`]);
   });
 
   it.each([
-    { what: "no lockfile changed", before: { "package-lock.json": "{}" }, after: { "package.json": "{}" } },
-    { what: "only another manager's leftover changed", before: { "package-lock.json": "{}", "yarn.lock": "a" }, after: { "yarn.lock": "b" } },
-    { what: "the lockfile is gone", before: { "package-lock.json": "{}" }, after: { "package-lock.json": null } },
+    { what: "no lockfile changed", before: NPM, after: { "package.json": "{}" } },
+    { what: "only another manager's leftover changed", before: { ...NPM, "yarn.lock": "a" }, after: { "yarn.lock": "b" } },
+    { what: "the lockfile is gone", before: NPM, after: { "package-lock.json": null } },
   ])("does not when $what", ({ before, after }) => {
-    expect(install(before, after)).toBe(null);
-    expect(ran()).toEqual([]);
+    expect(install(before, after)).toBeNull();
+    expect(managers.ran()).toEqual([]);
   });
 
-  it("a failed install gives the exit code and the end of what was printed", () => {
-    fs.writeFileSync(path.join(bin, "fail"), "");
-    const r = install({ "package-lock.json": "{}" }, { "package-lock.json": "{ }" });
-    expect(r.problem).toBe("it exited 7");
+  it("once installed, the next pull starts from there", () => {
+    install(NPM, NPM_2);
+    beforePull(repo);
+    commit({ "README.md": "x" });
+    expect(run()).toBeNull();
+    expect(managers.ran()).toEqual(["npm ci in repo"]);
+  });
+
+  it("a failed install gives the exit code and the end of what was printed, and is made up for even when the lockfile changed back", () => {
+    managers.failing(true);
+    const r = install(NPM, NPM_2);
+    expect([r.ok, r.detail]).toEqual([false, "package-lock.json changed, but npm ci exited 7"]);
     expect(r.output.split("\n")).toEqual(Array.from({ length: 20 }, (_, i) => `line ${i + 11}`));
+
+    managers.failing(false);
+    beforePull(repo);
+    commit(NPM);
+    expect(run().ok).toBe(true);
+    beforePull(repo);
+    expect(run()).toBeNull();
+  });
+
+  it("a run cut off between the pull and the install is made up for by the next one", () => {
+    commit(NPM);
+    beforePull(repo);
+    commit(NPM_2);
+    beforePull(repo); // the re-run, whose own pull brings nothing
+    expect(run().ok).toBe(true);
   });
 
   it("a repo that does not say which manager it uses is a problem, not a guess", () => {
-    expect(install({ "pnpm-lock.yaml": "a" }, { "yarn.lock": "b" }).problem).toMatch(/cannot tell which package manager/);
-    expect(ran()).toEqual([]);
+    const r = install({ "pnpm-lock.yaml": "a" }, { "yarn.lock": "b" });
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/^yarn\.lock changed, but nothing was installed: cannot tell which package manager/);
+    expect(managers.ran()).toEqual([]);
   });
 
-  it("a commit that cannot be read is a problem, not a crash", () => {
-    git("init", "-q");
-    commit({ "package-lock.json": "{}" });
-    expect(installAfterPull(repo, "0".repeat(40)).problem).toMatch(/bad object/);
+  it("installs when the commit it was on cannot be read any more", () => {
+    commit(NPM);
+    beforePull(repo);
+    fs.writeFileSync(path.join(repo, ".git", "chain-install-from"), "1".repeat(40));
+    expect(run().ok).toBe(true);
   });
 });
