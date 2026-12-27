@@ -192,13 +192,16 @@ four words; a short summary and findings with file and line; reviewers run in pa
 for all; the UI and UX reviewers use the running page at a desktop and a phone width; REJECT and ESCALATE go to a person; a lens for UX and one for UI; model chosen by risk; ticket
 text is data; from round 2 a reviewer re-reads its own last review. Ours adds: every earlier finding must
 be answered and an open one blocks (above), the screenshots are kept and checked by the spine (v2's are not asked for by name), the app and the
-browser are started by the spine so a reviewer needs no shell (v2's have Bash), the changed files can add reviewers the labels did not ask for (above), the diff comes as one file, without the commit log that v2's reviewers also read: the verdict is on the result, not on the steps to it,
-and the builder's report says what was done; the spine checks the answer against a schema and records cost
+browser are started by the spine so a reviewer needs no shell (v2's have Bash), the changed files can add reviewers the labels did not ask for (above), the spine checks the answer against a schema and records cost
 per reviewer, a reviewer that fails stays missing rather than being skipped, and a missing reviewer agent
 is a refusal before any spend.
 
 ## Known limits
 
+- No reviewer sees the commit log: the diff comes as one file. v2's reviewers read it, and its `reviewer-code` also judges the messages and stray
+  commits. Ours does not (`docs/v2-comparison.md`, Known gaps).
+- The UI and UX reviewers share one running app, where v2's start one each. A page that kills the server for one takes it from the other too, which
+  then reports a page it could not open (seen live, `docs/e2e-proof.md`, "#146").
 - The path map is only as good as its patterns, and no live run has added a reviewer from a diff yet: it is unit-tested.
 - If the diff adds an exclusive surface while another job with that surface is running, both run on. The queue
   starts no third one, and the gate before a merge runs on the merged base.
