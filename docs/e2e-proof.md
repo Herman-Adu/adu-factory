@@ -340,7 +340,7 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - cost: #97 $0.72, #98 $0.89, total $1.61. The operator sessions are not in `job summary`: $1.25 for the four, $0.26 of it the failed launch
 - wall time: #97 4 min 9 s, #98 3 min 21 s to `needs-human`, both including about 45 s idle between two sessions
 - findings:
-  - #203 (open): the skill's `allowed-tools` grant ends with the turn that invoked it, so the first unattended session stopped after intake, refused `job report`. The next one was given the same list with `--allowedTools` and resumed both jobs from `build`
+  - #203 (open then, fixed since): the skill's `allowed-tools` grant ends with the turn that invoked it, so the first unattended session stopped after intake, refused `job report`. The next one was given the same list with `--allowedTools` and resumed both jobs from `build`
   - fixed with #173: `finish` waited on the green PR fixture#99. It was marked ready seconds after it opened, so the draft's skipped `verify` row got a higher check-run id than the real run, and `checks.mjs` took the highest id as the newest. A re-run of the CI job unblocked it. `job merge` already ignored the skipped row (#137)
   - launching from Git Bash: `claude -p "/factory run"` arrives as a Windows path and the skill does not load. Pass the line on stdin
   - the session that merged #97 reported "fake completion notices" for that job's gate, review and approval. They were real: its log has a `task_notification` for each. It ignored them and moved the job only on what `job.ts` had recorded, so nothing went wrong
@@ -359,6 +359,15 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - finding, fixed with #146: in the third run the server that could not start was taken to be up, because the run beside it had been given the same port once the first had died. Both reviewers saw that the page was not the branch's and gave CHANGES. `dev start` now refuses when its command has ended and another app answers; the clash is a test (`chain/worktree/servers.stranger.cli.test.mjs`), and it came up again by itself in the fourth run: refused after 16 s with nothing spent, and a new run of the case then went through
 - finding, open: three findings gave a line's place in the diff instead of its number in the file, two of them after all reviewers had been told which
 - open: a fixture job that changes a page. It needs a page and a `devServer` in the fixture and a re-install of the template with #146 in it
+
+### #203 an unattended `/factory run` with no extra flag (2026-12-27)
+- what ran: the branch of #203 installed into the fixture's working tree and not committed; the install's `doctor` said `ok factory-allow`. One ticket, #105 `compact(items)`. `printf '/factory run' | claude -p --output-format stream-json --verbose`, Claude Code 2.1.358, no `--allowedTools`, in the main checkout, a folder that was already trusted
+- result: **PASS.** One session took the job through intake, build, gate, review and approve in one round, over six turns, five of them started by a task report. No turn's `permission_denials` held anything. The same launch on #97 and #98 was refused its first command after intake
+- it stopped at `approve`, waiting for a person, as it should: the fixture's `factory/checks.json` marks no check as the tests. `job merge` was not part of this run
+- an untrusted folder, tried apart with a throwaway repo and one allow rule: `claude -p` printed `Ignoring 1 permissions.allow entry from .claude/settings.json: this workspace has not been trusted` on stderr, refused the command and exited 0. The same command with `--allowedTools` ran
+- cost: #105 $0.80; the operator session $0.50, not in `job summary`
+- wall time: 16:38:56 to the last review at 16:41:15, then the approver
+- afterwards: PR #106 was closed by hand and not merged. `job reject` refuses a job in `approve`, so an approved job nobody wants has no command that ends it. The fixture went back to its committed install, whose older scripts cannot read this job's record (schema 5), so the record is kept in `factory/jobs/parked/`
 
 ## Findings
 
@@ -379,7 +388,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-24).
 - **#114 (closed).** Recording S1; superseded by this document.
 - **#119, #120, #121, #122 with #115, #123, #134, #140 (fixed).** The merge race (not shown by a lock log), reconcile at any stage, a BLOCKED build's PR, cleanup on finish, the builder's `git fetch` and `git merge`, the reject label, the installer's doctor.
 - **#150 (fixed, PR #191).** The approver's always-escalate list. Shown live on #98 for a new dependency; the other entries are not.
-- **#203 (open).** An unattended `/factory run` stops after its first step: the skill's tool grant ends with the turn.
+- **#203 (fixed; shown live on #105).** An unattended `/factory run` stopped after its first step: the skill's tool grant ends with the turn. Install now puts the same commands in the project's `permissions.allow`. The folder has to be trusted.
 - **#204 (open).** The approver's turn cap is 1.4 times the largest live run, not the documented two.
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
