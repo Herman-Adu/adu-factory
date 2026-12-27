@@ -84,7 +84,7 @@ describe("worktree.mjs rungs and the no-diff label", () => {
   it("finish refuses it and points at that command", () => {
     const res = run(LABELLED, "finish", "7");
     expect(res.status).toBe(3);
-    expect(res.stderr).toMatch(/labelled `no-diff` is closed on GitHub instead/);
+    expect(res.stderr).toMatch(/labelled `no-diff`: once its result is on the issue, close it/);
     expect(res.stdout).toContain('"repos/o/r/issues/7"');
   });
 
@@ -127,14 +127,16 @@ describe("worktree.mjs rungs and the no-diff label", () => {
     expect(run(LABELLED, "rungs", "7").stdout).not.toContain("note:");
   });
 
-  it("says so when origin cannot be read, and still reports this clone's branches", () => {
+  it("says so when origin cannot be read, and reports this clone's branches and origin's as last fetched", () => {
     git(repo, "checkout", "-q", "-b", "fix/7-y");
     git(repo, "commit", "-q", "--allow-empty", "-m", "one");
+    git(repo, "push", "-q", "origin", "fix/7-y:fix/7-fetched");
     git(repo, "checkout", "-q", "main");
     git(repo, "remote", "set-url", "origin", path.join(base, "gone.git"));
     const res = run(LABELLED, "rungs", "7");
     expect(res.stderr).toMatch(/could not read the branches on origin/);
     expect(res.stdout).toContain("note: fix/7-y has 1 commit not on origin/main\n");
+    expect(res.stdout).toContain("note: fix/7-fetched has 1 commit not on origin/main\n");
   });
 
   it("without the label, or with it unreadable, the usual block stands", () => {

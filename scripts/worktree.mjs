@@ -626,16 +626,16 @@ function reviewThreads(root, pr) {
   return nodes;
 }
 
-/** The heads on origin for an issue, name to sha: asked of origin, since a tracking ref may be missing or outlive its branch. */
+/** The heads on origin for an issue, name to sha: asked of origin, since a tracking ref may be missing or outlive its branch. When it does not answer, those refs are what is left. */
 function headsOnOrigin(issue, root) {
   let out;
   try {
     out = git(["ls-remote", "--heads", "origin", `refs/heads/*/${issue}-*`], root);
   } catch (e) {
-    console.error(`worktree: could not read the branches on origin (${failure(e)}); only those of this clone are reported`);
-    return new Map();
+    console.error(`worktree: could not read the branches on origin (${failure(e)}); reporting them as last fetched`);
+    out = git(["for-each-ref", "--format=%(objectname)%09%(refname)", "refs/remotes/origin"], root);
   }
-  return new Map(out.split("\n").filter(Boolean).map((l) => l.split("\t")).map(([sha, ref]) => [ref.replace("refs/heads/", ""), sha]));
+  return new Map(out.split("\n").filter(Boolean).map((l) => l.split("\t")).map(([sha, ref]) => [ref.replace(/^refs\/(heads|remotes\/origin)\//, ""), sha]));
 }
 
 /** The branches of an issue, here or on origin, that have commits origin/<base> lacks, or a worktree. */

@@ -137,7 +137,35 @@ describe("finish: resolving the PR", () => {
 
   it("no worktree and no merged PR has nothing to finish", async () => {
     const { env } = world({ tree: null, prs: [] });
-    expect((await refusal(() => finish("7", env))).message).toMatch(/no worktree and no merged PR/);
+    const e = await refusal(() => finish("7", env));
+    expect(e.message).toMatch(/no worktree and no merged PR/);
+    expect(e.next).toBe("nothing to finish; check the issue number"); // the label could not be read
+  });
+
+  describe("a ticket and the no-diff label", () => {
+    const next = async (issue, over) => {
+      const { env } = world({ prs: [], ...over });
+      const { api } = env;
+      env.api = (args) => (args[0].endsWith("/issues/7") ? issue : api(args));
+      return (await refusal(() => finish("7", env))).next;
+    };
+    const labels = [{ name: "no-diff" }];
+
+    it("open: close it as the rung block says", async () => {
+      expect(await next({ state: "open", labels }, { tree: null })).toMatch(/labelled `no-diff`: once its result is on the issue, close it with the command in the rung block/);
+    });
+    it("closed: it is done", async () => {
+      expect(await next({ state: "closed", labels }, { tree: null })).toMatch(/closed, so it is done/);
+    });
+    it("with a worktree: the label or the worktree goes, never make-pr", async () => {
+      const to = await next({ state: "open", labels });
+      expect(to).toMatch(/take the label off if feat\/7-x is wanted, else remove \/w\/feat-7-x/);
+      expect(to).not.toContain("make-pr");
+    });
+    it("without the label nothing changes", async () => {
+      expect(await next({ state: "open", labels: [] })).toBe("/make-pr from /w/feat-7-x");
+      expect(await next({ state: "open", labels: [] }, { tree: null })).toBe("nothing to finish; check the issue number");
+    });
   });
 });
 

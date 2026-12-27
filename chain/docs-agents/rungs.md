@@ -91,7 +91,8 @@ There is no `implement`, `make-pr` or `finish-work` for it.
 A branch of the issue that has commits `origin/<base>` lacks, or a worktree, is named in a
 `note:` under the rungs: either the ticket does have a diff, so take the label off and
 the usual rungs are back, or the branch is a leftover. The script reads the branches of this
-clone and asks `origin` for its own; when `origin` does not answer it says so on stderr.
+clone and asks `origin` for its own; when `origin` does not answer it says so
+on stderr and uses the ones last fetched.
 
 When the label cannot be read, the script says so on stderr, prints the usual rungs, and
 `create` goes on.

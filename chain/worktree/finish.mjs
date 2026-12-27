@@ -4,7 +4,7 @@
 // The rules: refuse on anything unreadable or unknown, never merge on a guess, never force. Every
 // wait has a deadline. A refusal is a `Stop`: what is wrong, and what to run next.
 
-import { branchPr, failure, finishedPr, issueBranch } from "./lib.mjs";
+import { branchPr, failure, finishedPr, isNoDiff, issueBranch, NO_DIFF_LABEL } from "./lib.mjs";
 import { verdictTag } from "./gate.mjs";
 
 export const POLL_MS = 30_000;
@@ -17,6 +17,20 @@ export class Stop extends Error {
     super(message);
     this.next = next;
   }
+}
+
+/** What to do with a ticket that has nothing to land: `usual`, unless it is labelled `no-diff`. An unreadable label is `usual`: the rung block says it could not be read. */
+function nothingToLand(env, issue, usual, tree) {
+  let ticket;
+  try {
+    ticket = env.api([`repos/{owner}/{repo}/issues/${issue}`]);
+  } catch {
+    return usual;
+  }
+  if (!isNoDiff(ticket)) return usual;
+  if (tree) return `#${issue} is labelled \`${NO_DIFF_LABEL}\` and gets no PR: take the label off if ${tree.branch} is wanted, else remove ${tree.path} by hand`;
+  if (ticket.state === "closed") return `nothing: #${issue} is labelled \`${NO_DIFF_LABEL}\` and closed, so it is done`;
+  return `#${issue} is labelled \`${NO_DIFF_LABEL}\`: once its result is on the issue, close it with the command in the rung block`;
 }
 
 const short = (sha) => String(sha).slice(0, 7);
@@ -78,7 +92,7 @@ export async function finish(issue, env, { waiver } = {}) {
     listed = branchPr(prs);
     if (!listed) {
       if (prs.length) throw new Stop(`PR #${prs[0].number} for ${tree.branch} is closed without merging`, `reopen it on GitHub and re-run, or remove ${tree.path} by hand if the work is abandoned`);
-      throw new Stop(`${tree.branch} has no PR`, `/make-pr from ${tree.path}`);
+      throw new Stop(`${tree.branch} has no PR`, nothingToLand(env, issue, `/make-pr from ${tree.path}`, tree));
     }
   } else {
     // A re-run after a partial teardown: no worktree, so the merged PR is the only record.
@@ -87,7 +101,7 @@ export async function finish(issue, env, { waiver } = {}) {
     const open = mine.find((p) => p.state === "open");
     if (open) throw new Stop(`PR #${open.number} is open but its worktree is gone, so there is nothing to check it against`, `reattach the branch: git worktree add <path> ${open.head.ref} (if the local branch is absent: git fetch origin ${open.head.ref}, then git worktree add --track -b ${open.head.ref} <path> origin/${open.head.ref}), then ${again}`);
     listed = finishedPr(prs, issue);
-    if (!listed) throw new Stop(`issue #${issue} has no worktree and no merged PR`, "nothing to finish; check the issue number. A ticket labelled `no-diff` is closed on GitHub instead: the rung block has the command");
+    if (!listed) throw new Stop(`issue #${issue} has no worktree and no merged PR`, nothingToLand(env, issue, "nothing to finish; check the issue number"));
   }
   const pr = env.api([`repos/{owner}/{repo}/pulls/${listed.number}`]);
   const branch = pr.head.ref;
