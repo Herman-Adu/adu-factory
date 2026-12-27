@@ -413,10 +413,10 @@ describe("finish: local review mode", () => {
     expect(calls).not.toContain("merge feat: x a");
   });
 
-  it("a gate that stays unreadable says so, and does not send the owner to decide on a review", async () => {
+  it("a gate that keeps failing says so, and does not send the owner to decide on a review", async () => {
     const { env, calls } = world({ review: "local", gate: () => { throw new Error("could not resolve host"); } });
     const e = await refusal(() => finish("7", env));
-    expect(e.message).toBe("could not read the review gate for aaaaaaa in 15 minutes (could not read: could not resolve host)");
+    expect(e.message).toBe("the review gate for aaaaaaa did not complete in 15 minutes (could not read: could not resolve host)");
     expect(e.next).toBe("node scripts/worktree.mjs finish 7");
     expect(calls).not.toContain("merge feat: x a");
   });
