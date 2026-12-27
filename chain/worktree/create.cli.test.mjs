@@ -226,6 +226,22 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(read(inTree("tracked.txt"))).toBe("local");
   });
 
+  it("does so too in a folder that was left empty, and refuses one that has only other files", () => {
+    configure({});
+    expect(create().status).toBe(0);
+    fs.rmSync(tree, { recursive: true, force: true });
+    fs.mkdirSync(tree);
+    fs.writeFileSync(inTree("other.txt"), "mine");
+    const res = create();
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("already exists");
+    expect(read(inTree("other.txt"))).toBe("mine");
+
+    fs.rmSync(inTree("other.txt"));
+    expect(create().status).toBe(0);
+    expect(read(inTree("tracked.txt"))).toBe("committed");
+  });
+
   it("leaves a lock that a person set", () => {
     configure({});
     expect(create().status).toBe(0);
