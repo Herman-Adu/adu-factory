@@ -394,6 +394,6 @@ One line each. Open means the issue is open at the time of writing (2026-12-24; 
 - **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
 - **Gap: no fixture job has had a page to look at** (#146).
 - **Gap: `job summary` has no per-agent split and cannot count a job whose record a person deleted** (#91's $0.13 left the total after an `rm` of its folder; no factory code removes a record). Retire a waiting job with `job reject`, not `rm`. Not filed.
-- **Gap: an approved job nobody wants cannot be ended by a command** (#105): `job reject` refuses a job in `approve`, and only the approver's ESCALATE moves one from there to `needs-human`. Filed as #237.
+- **Gap: an approved job nobody wants cannot be ended by a command** (#105): `job reject` refuses a job in `approve`, and only the approver's ESCALATE moves one from there to `needs-human`. Filed as #237 (open).
 - **Gap: no `needs-info` label is applied while a job waits** (v2 applies one). An owner decision, not filed.
 - **Observed, not a defect: `reviewer-standards` treats the template files installed in the fixture as the repo's style** (#86).

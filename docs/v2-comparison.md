@@ -51,7 +51,7 @@ Licence note: v2 is GPLv3. This repo uses its design and structure and copies no
 This is the list; the runbook (`docs/e2e-proof.md`, Findings) repeats it so a reader of either sees it.
 
 - **An unattended `/factory run` in a folder nobody has trusted stops after its first step**, with exit 0 and a warning on stderr: Claude Code ignores a project's allow rules there. Trust it once, or pass the skill's tool list (#203; README, "Steps in each installed repo").
-- **An approved job nobody wants cannot be ended by a command.** `job reject` refuses a job in `approve`, and only the approver's ESCALATE moves one from there to `needs-human` (#105). Filed as #237.
+- **An approved job nobody wants cannot be ended by a command.** `job reject` refuses a job in `approve`, and only the approver's ESCALATE moves one from there to `needs-human` (#105). Filed as #237 (open).
 - **`job merge`'s line for a close that failed** (#154) is unit-tested only.
 - **Gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **S3 (reviewer CHANGES to round 2) and S10 (rounds exhausted) are not proved live** after #29, #86, #42 and #91. A ticket cannot force either; unit-tested (`stages.ts`). So a reviewer settling its earlier findings (#149) is not shown live either.
