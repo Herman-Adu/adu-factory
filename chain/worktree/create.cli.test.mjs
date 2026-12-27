@@ -25,17 +25,12 @@ const read = (file) => fs.readFileSync(file, "utf8");
 const lastLine = (res) => res.stdout.trim().split(/\r?\n/).at(-1);
 const configure = (config) => fs.writeFileSync(inRepo("worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] }, ...config }));
 
-/** Runs the git commands a refusal gives, as written; returns whether all of them worked. */
-function runCommands(stderr) {
+/** Does what a refusal says: runs its git commands as written, and then `create` again. */
+function follow(stderr) {
   const steps = [...stderr.matchAll(/^ {2}git (.*)$/gm)].map((m) => [...m[1].matchAll(/"([^"]*)"|(\S+)/g)].map((w) => w[1] ?? w[2]));
   expect(steps.length > 0).toBe(true);
-  return steps.map((step) => spawnSync("git", step, { cwd: repo }).status).every((status) => status === 0);
-}
-
-/** Does what a refusal says: its git commands, and then `create` again. */
-function follow(stderr) {
-  expect(runCommands(stderr)).toBe(true);
-  expect(stderr).toContain("then re-run create:");
+  for (const step of steps) git(repo, ...step);
+  expect(stderr).toContain("re-run create:");
   expect(create().status).toBe(0);
 }
 
@@ -191,61 +186,43 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
   });
 
   it("refuses a branch that is checked out in the main checkout, runs no setup there, and says what does work", () => {
-    configure({ copy: ["local.env"], postSetup: [["node", "-e", "process.exit(9)"]] });
-    fs.writeFileSync(inRepo("local.env"), "main");
+    configure({ copy: ["tracked.txt"], postSetup: [["node", "-e", "process.exit(9)"]] });
+    fs.writeFileSync(inRepo("tracked.txt"), "local");
     git(repo, "checkout", "-q", "-b", "feat/7-x");
     const res = create();
     expect(res.status).toBe(1);
     expect(res.stderr).toMatch(/feat\/7-x is checked out in the main checkout/);
     expect(res.stderr).not.toContain("setup step failed");
 
-    configure({ copy: ["local.env"] });
+    configure({ copy: ["tracked.txt"] });
     follow(res.stderr);
-    expect(read(inTree("local.env"))).toBe("main");
+    expect(read(inTree("tracked.txt"))).toBe("local");
   });
 
-  it("says how to bring back a worktree whose folder is gone, with the copies a new one gets", () => {
+  it("makes a worktree again whose folder is gone, with its commits and the copies a new one gets", () => {
     configure({ copy: ["tracked.txt"] });
     fs.writeFileSync(inRepo("tracked.txt"), "local");
     expect(create().status).toBe(0);
+    git(tree, "commit", "-q", "--allow-empty", "-m", "work");
     fs.rmSync(path.dirname(tree), { recursive: true, force: true }); // with the folder it is in, git can end up with two records of it
-    const res = create();
-    expect(res.status).toBe(1);
-    expect(res.stdout).toBe("");
 
-    follow(res.stderr);
+    const res = create();
+    expect(res.status).toBe(0);
+    expect(path.resolve(lastLine(res))).toBe(tree);
     expect(read(inTree("tracked.txt"))).toBe("local");
+    expect(execFileSync("git", ["log", "-1", "--format=%s"], { cwd: tree, encoding: "utf8" }).trim()).toBe("work");
     expect(fs.readdirSync(inRepo(".git/worktrees"))).toEqual(["feat-7-x"]);
   });
 
-  it("loses no edit when the folder is back before its commands are run", () => {
-    configure({ copy: ["local.env"] });
-    fs.writeFileSync(inRepo("local.env"), "main");
-    fs.writeFileSync(inRepo(".git/info/exclude"), "local.env\n");
-    expect(create().status).toBe(0);
-    fs.writeFileSync(inTree("local.env"), "mine"); // ignored, so to git the worktree is clean
-    const away = path.join(base, "away");
-    fs.renameSync(tree, away); // as on a drive that is not there for a while
-    const { stderr } = create();
-    fs.renameSync(away, tree);
-
-    expect(runCommands(stderr)).toBe(false); // the folder is there already
-    expect(create().status).toBe(0);
-    expect(read(inTree("local.env"))).toBe("mine");
-  });
-
-  it("says the same when the first create had not finished", () => {
+  it("does so too when the first create had not finished", () => {
     configure({ copy: ["blocked"] });
     fs.mkdirSync(inRepo("blocked")); // cannot be copied, so the copies stay owed
     expect(create().status).toBe(1);
     fs.rmSync(tree, { recursive: true, force: true });
     configure({ copy: ["tracked.txt"] });
     fs.writeFileSync(inRepo("tracked.txt"), "local");
-    const res = create();
-    expect(res.status).toBe(1);
-    expect(res.stderr).not.toMatch(/run it again|worktree\.mjs remove/); // neither works without the folder
 
-    follow(res.stderr);
+    expect(create().status).toBe(0);
     expect(read(inTree("tracked.txt"))).toBe("local");
   });
 

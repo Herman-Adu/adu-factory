@@ -156,15 +156,18 @@ async function create(...args) {
   const trees = listTrees(root);
   const existing = trees.find((t) => t.branch === branch);
   if (existing) {
-    // With the lock, so that a plain create after it makes the copies, and one after a command that failed keeps what is there.
-    const addCommand = (to) => `git worktree add --lock --reason "${COPIES_OWED}" "${to}" ${branch}`;
     // A half-finished create (e.g. npm ci failed) is finished, and a tree of an earlier session made ready again.
-    if (sameDir(existing.path, root)) die(`${branch} is checked out in the main checkout, which is no worktree to set up. Give it one, then re-run create:\n  git switch ${base}\n  ${addCommand(dir)}`);
+    if (sameDir(existing.path, root)) die(`${branch} is checked out in the main checkout, which is no worktree to set up. Give it one, then re-run create:\n  git switch ${base}\n  git worktree add --lock --reason "${COPIES_OWED}" "${dir}" ${branch}`);
     if (!fs.existsSync(existing.path)) {
-      // The lock stays until the person decides: the folder may be on a drive that is not there now. And no `git worktree remove`: if
-      // the folder is back by then, that deletes what git ignores in it.
-      const [why, unlockFirst] = existing.locked === null ? ["", ""] : [` It is locked${existing.locked && `: ${existing.locked}`}.`, `\n  git worktree unlock "${existing.path}"`];
-      die(`the worktree of ${branch} is on record, but its folder is gone.${why} Bring it back, then re-run create:${unlockFirst}\n  git worktree prune\n  ${addCommand(existing.path)}`);
+      const { locked } = existing;
+      // A person locks one whose folder is on a drive that is not always there.
+      if (locked !== null && locked !== COPIES_OWED) die(`the folder of ${branch}, ${existing.path}, is gone, and the worktree is locked${locked && `: ${locked}`}. If the folder will not come back, unlock it and re-run create:\n  git worktree unlock "${existing.path}"`);
+      console.error(`worktree: the folder of ${branch} is gone; making it again`);
+      // Without the folder it is in, git does not know the path again and makes a second record.
+      fs.mkdirSync(path.dirname(existing.path), { recursive: true });
+      // Forced twice, for our own lock. Git still refuses a folder that came back.
+      git(["worktree", "add", "--force", "--force", "--lock", "--reason", COPIES_OWED, existing.path, branch], root, UNCAPPED);
+      return setup(cfg, root, existing.path, { overwrite: true });
     }
     console.error(`worktree: ${branch} already has a worktree, running its setup again`);
     // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.
