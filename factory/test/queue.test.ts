@@ -214,6 +214,14 @@ describe("createRefusals", () => {
     assert.match(rows.find((r) => r.issue === 1)!.note, /labelled for both the work chain and the factory/);
   });
 
+  it("refuses and skips a queued ticket labelled no-diff, which would get no worktree", () => {
+    const labels = ["ready-for-factory", "no-diff", "surface:contract"];
+    assert.match(createRefusals(facts({ labels }), config, [], all).join(), /labelled no-diff, so there is nothing for the factory to build/);
+    const [row] = plan([issue(1, labels)], []);
+    assert.equal(row?.action, "skip");
+    assert.match(row?.note ?? "", /no-diff/);
+  });
+
   it("does not queue a ticket that only carries ready-for-agent", () => {
     assert.match(createRefusals(facts({ labels: ["ready-for-agent", "surface:contract"] }), config, [], all).join(), /not labelled ready-for-factory/);
   });

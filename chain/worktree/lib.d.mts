@@ -3,6 +3,7 @@ export interface Tree {
   path: string;
   branch: string | null;
 }
+export const NO_DIFF_LABEL: string;
 export function parseWorktrees(text: string): Tree[];
 export function isValidBranch(name: string): boolean;
 export function branchFromIssue(issue: { number: number; title: string; labels?: Array<string | { name: string }> }): string;

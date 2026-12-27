@@ -18,5 +18,10 @@ right-hand string. Edit that column to match any vocabulary you adopt later.
 None of these labels may exist on the repo yet. Create one on first use:
 `gh api "repos/{owner}/{repo}/labels" -f name=needs-triage -f color=ededed`.
 
+`no-diff` is not a triage role: it says what the ticket produces. Put it on a decision or
+research ticket whose result goes on the issue and changes nothing in the repo. The work
+chain then makes no worktree and prints a ladder of its own (`docs/agents/rungs.md`). The
+installer creates this label.
+
 `ready-for-agent` is for the work chain only. The factory queues a different label,
-`ready-for-factory` (`queueLabel` in `factory/config.json`), and refuses a ticket carrying both.
+`ready-for-factory` (`queueLabel` in `factory/config.json`), and refuses a ticket carrying both, or its own label and `no-diff`.

@@ -41,6 +41,11 @@ node scripts/worktree.mjs claim <n>
 `claim` assigns the ticket to your real login, so `worktree.mjs next` stops
 offering it. Exit `3`: it is closed, a pull request or someone else's; say which and stop.
 
+**Labelled `no-diff`?** Its result goes on the issue, so once claimed skip steps 3 and 4 and
+report in step 5 with `Worktree: none (no-diff)` and no branch, base or servers. The block
+then has its own rungs and says how to close the ticket (`docs/agents/rungs.md`). If the
+ticket has a worktree all the same, start nothing in it and report its path: the block names it too.
+
 ## 3. Create the worktree
 
 ```bash

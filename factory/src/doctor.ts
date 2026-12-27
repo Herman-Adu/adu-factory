@@ -4,6 +4,7 @@
 // a fake. `bin/doctor.ts` builds the real probe.
 import { MANAGER_TOOLS, ownWords, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { requiredSources, type RequiredSource } from "../../scripts/worktree/checks.mjs";
+import { NO_DIFF_LABEL } from "../../scripts/worktree/lib.mjs";
 import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { hashText } from "./agents.ts";
@@ -314,9 +315,12 @@ export function checkScripts(probe: Probe, pm: PackageManager | null, steps: str
     : fail(name, `package.json has no script ${problems.join(", ")}`, "add the script, or name the one this repo has")];
 }
 
-/** The queue label and the waiting labels must exist on the repo. */
+/** The labels install creates and the doctor asks for: the factory's, and the work chain's `no-diff`. */
+export const wantedLabels = (config: Pick<Config, "queueLabel" | "waitingLabels">): string[] => [config.queueLabel, ...config.waitingLabels, NO_DIFF_LABEL];
+
+/** Every wanted label exists on the repo. */
 export function checkLabels(have: string[], config: Pick<Config, "queueLabel" | "waitingLabels">): Finding {
-  const want = [config.queueLabel, ...config.waitingLabels];
+  const want = wantedLabels(config);
   const missing = want.filter((l) => !have.includes(l));
   return missing.length === 0
     ? ok("labels", `${want.join(", ")} exist`)

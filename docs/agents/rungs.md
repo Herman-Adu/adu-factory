@@ -74,6 +74,29 @@ With `"review": "local"` in `worktree.config.json` there is no `resolve-review-s
 
 The flow (`copilot` mode; in `local` mode `make-pr` ends with `← next: finish-work`): `make-pr` opens the PR as a draft and ends with `← next: resolve-review-suggestions` (awaiting review). The resolve station fixes threads, waits for the review of the new head, leaves the PR a draft, and with no thread left open hands to `finish-work`. If it stops without handing on, it says why. `finish-work` is one command, `node scripts/worktree.mjs finish <issue>`, which the owner can run in a terminal with no agent: it marks the PR ready, which starts the checks on GitHub, waits for them and the review, then merges and tears down. It prints the rung block last, also when it refuses.
 
+### A ticket with no diff
+
+A decision or research ticket changes nothing in the repo. Label it `no-diff` and the
+block has three rungs, read from the issue alone:
+
+| Rung | Ticked when |
+|---|---|
+| `start-work` | the issue has an assignee, or is closed |
+| `work` | the issue is closed: nothing else records that the work is done |
+| `close` | the issue is closed. Until then the command that closes it stands under `terminal:`; run it once the result is a comment on the issue |
+
+`start-work` claims such a ticket and stops, and `worktree.mjs create` refuses it (exit `3`).
+There is no `implement`, `make-pr` or `finish-work` for it.
+
+A branch of the issue that has commits `origin/<base>` lacks, or a worktree, is named in a
+`note:` under the rungs: either the ticket does have a diff, so take the label off and
+the usual rungs are back, or the branch is a leftover. The script reads the branches of this
+clone and asks `origin` for its own; when `origin` does not answer it says so
+on stderr and uses the ones last fetched.
+
+When the label cannot be read, the script says so on stderr, prints the usual rungs, and
+`create` goes on.
+
 ## Rules
 
 - **Numbers**: `start-work`, `implement` and `finish-work` take the ISSUE number;
@@ -81,8 +104,8 @@ The flow (`copilot` mode; in `local` mode `make-pr` ends with `← next: finish-
 - **Paths** are real: the worktree and the canonical root come from git, never a
   bare skill name or a branch switch.
 - Leading slashes are omitted on purpose: the station lines are a format, not
-  commands to run. The exceptions are the indented commands under an unticked
-  `finish-work`, two ways to run it, meant to be pasted:
+  commands to run. The exceptions are the indented commands: the one that closes a
+  `no-diff` ticket (above), and those under an unticked `finish-work`, two ways to run it, meant to be pasted:
   under `terminal:`, `cd <root>; node scripts/worktree.mjs finish <issue>`;
   under `Claude Code:`, `/finish-work <issue>`, in a session at the canonical root.
   In `copilot` mode, while the PR is open and its head sha is known, a second

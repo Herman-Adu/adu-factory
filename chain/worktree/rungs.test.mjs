@@ -1,6 +1,6 @@
 import { describe, expect, it } from "../test-kit.mjs";
 
-import { renderRungs } from "./rungs.mjs";
+import { renderNoDiffRungs, renderRungs } from "./rungs.mjs";
 
 const WT = "C:\\repo\\worktrees\\feat-84-x";
 const base = { issue: 84, worktree: WT, root: "C:\\repo\\adu-dev", commitsAhead: 0, gates: { verify: true, review: true }, pr: null, threads: null, prReviewed: true, merged: false, tornDown: false };
@@ -184,5 +184,47 @@ describe("renderRungs finish commands", () => {
     expect(renderRungs({ ...open, headSha: null })).not.toContain("--waive-review");
     expect(renderRungs({ ...open, merged: true, tornDown: true })).not.toContain("node scripts");
     expect(renderRungs({ ...open, merged: true, tornDown: true })).not.toContain("/finish-work");
+  });
+});
+
+describe("renderNoDiffRungs", () => {
+  const ticket = { issue: 199, repo: "o/r", base: "main", claimedBy: ["me"], closed: false, branches: [] };
+  const close = '      gh api --silent -X PATCH "repos/o/r/issues/199" -f state=closed -f state_reason=completed';
+
+  it("claimed: start-work is ticked, the work is next, and the block says how to close", () => {
+    expect(renderNoDiffRungs(ticket).split("\n")).toEqual([
+      "Rungs for Issue 199   ← next: work",
+      "",
+      "start-work #199  ✔  (claimed by me)",
+      "work #199 — labelled `no-diff`: no worktree and no PR, the result goes on the issue as a comment",
+      "close #199 — once the result is on the issue",
+      "    terminal:",
+      close,
+    ]);
+  });
+
+  it("unclaimed: start-work is next", () => {
+    expect(renderNoDiffRungs({ ...ticket, claimedBy: [] })).toContain("← next: start-work\n\nstart-work #199\n");
+  });
+
+  it("closed: every rung is ticked, claimed or not, and there is nothing left to run", () => {
+    const out = renderNoDiffRungs({ ...ticket, claimedBy: [], closed: true }).split("\n");
+    expect(out).toEqual([
+      "Rungs for Issue 199   ← next: none",
+      "",
+      "start-work #199  ✔",
+      "work #199 — labelled `no-diff`: no worktree and no PR, the result goes on the issue as a comment  ✔",
+      "close #199 — once the result is on the issue  ✔",
+    ]);
+  });
+
+  it("a branch is reported with what it holds and what to do, also when closed or uncounted", () => {
+    const branches = [{ name: "feat/199-x", ahead: 2, worktree: "C:\\wt" }, { name: "fix/199-y", ahead: null, worktree: null }, { name: "fix/199-z", ahead: 0, worktree: "C:\\z" }];
+    const out = renderNoDiffRungs({ ...ticket, closed: true, branches });
+    expect(out).toContain("← next: none");
+    expect(out).toContain("note: feat/199-x has 2 commits not on origin/main, in C:\\wt\n");
+    expect(out).toContain("note: fix/199-y has commits that could not be counted against origin/main (git fetch origin, then print this again)\n");
+    expect(out).toContain("note: fix/199-z has 0 commits not on origin/main, in C:\\z\n");
+    expect(out).toMatch(/take the `no-diff` label off for the usual rungs, or remove what is not needed$/);
   });
 });

@@ -84,6 +84,11 @@ describe("the shipped station skills", () => {
     expect(text).toContain("run steps 2 and 4"); // a reused worktree is claimed too
   });
 
+  it("start-work claims a no-diff ticket and makes no worktree for it", () => {
+    const step = sectionText(read("start-work"), /\n## 2\. Read and claim the ticket([\s\S]*?)\n## 3\./);
+    expect(step).toMatch(/`no-diff`.*once claimed skip steps 3 and 4/);
+  });
+
   it("make-pr records an out-of-scope finding on the ticket it affects before it reports", () => {
     const step = sectionText(read("make-pr"), /\n## 6\.([\s\S]*)$/);
     expect(step).toMatch(/out of this ticket's scope/);

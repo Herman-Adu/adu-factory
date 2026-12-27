@@ -2,14 +2,13 @@
 // sub-issues, in order, are the plan. Nothing is stored: every answer is read from GitHub. `gh`
 // comes in from the caller (`get` one object, `pages` a whole list, `post` and `remove` writes).
 
-import { failure } from "./lib.mjs";
+import { failure, logins } from "./lib.mjs";
 
 export const SPRINT_LABEL = "sprint";
 /** How many unplanned issues are named; the rest are counted. */
 const UNPLANNED_NAMED = 10;
 
 const repoRoute = (route) => `repos/{owner}/{repo}/${route}`;
-const logins = (issue) => (issue.assignees ?? []).map((a) => a.login);
 
 /** The open issues, pull requests left out, lowest number first. `filter` narrows the query. */
 const openIssues = (pages, filter = "") =>

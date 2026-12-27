@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import {
-  checkAddenda, checkAdminBypass, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy,
+  checkAddenda, checkAdminBypass, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
@@ -204,8 +204,9 @@ describe("package", () => {
 describe("labels, ignore, ruleset, merge method", () => {
   const config = { queueLabel: "ready-for-factory", waitingLabels: ["needs-info", "needs-human"] };
   it("labels: names the missing ones", () => {
-    assert.equal(checkLabels(["ready-for-factory", "needs-info", "needs-human"], config).level, "ok");
-    assert.match(checkLabels(["ready-for-factory"], config).message, /needs-info, needs-human/);
+    assert.equal(checkLabels(["ready-for-factory", "needs-info", "needs-human", "no-diff"], config).level, "ok");
+    assert.match(checkLabels(["ready-for-factory"], config).message, /needs-info, needs-human, no-diff/);
+    assert.deepEqual(wantedLabels(config), ["ready-for-factory", "needs-info", "needs-human", "no-diff"], "what install creates");
   });
   it("ignore: needs the line and git agreeing", () => {
     assert.equal(checkIgnore(probe({ ".gitignore": "node_modules/\nfactory/jobs/\n" })).level, "ok");
@@ -354,7 +355,7 @@ describe("runDoctor", () => {
     const calls: string[] = [];
     const gh = (p: string) => {
       calls.push(p);
-      if (p.endsWith("/labels?per_page=100")) return [{ name: "q" }, { name: "w" }];
+      if (p.endsWith("/labels?per_page=100")) return [{ name: "q" }, { name: "w" }, { name: "no-diff" }];
       if (p.startsWith("repos/o/r/rules/branches/release")) return [];
       if (p === "repos/o/r/branches/release") return { protected: true, protection: { required_status_checks: { contexts: ["verify"], checks: [] } } };
       if (p === "repos/o/r/branches/release/protection") return { enforce_admins: { enabled: false } };
