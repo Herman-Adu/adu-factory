@@ -1,4 +1,4 @@
-// Which gates cleared which commit: the evidence behind the `implement` tick. Each holds one
+// Which gates cleared which commit: the evidence behind the `implement` tick and, in local review mode, the merge. Each holds one
 // sha, so a later commit invalidates it with nothing to clean up; the caller says which commits
 // count (HEAD, and with a PR open those under a clean merge of the base).
 //
@@ -77,3 +77,9 @@ export function recordedGates(cwd, commits) {
   const reviewed = commits.includes(review?.sha);
   return { verify: commits.includes(verify?.sha), review: reviewed, reinstall: reviewed && review.exemption === "reinstall" };
 }
+
+/**
+ * The commit whose recorded review covers `sha`: itself, or one it only merges the base into; null when there is none.
+ * `sha` must have been fetched, and `baseRef` be no older than the merge.
+ */
+export const reviewedCommit = (cwd, sha, baseRef) => throughBaseMerges(cwd, sha, baseRef).find((commit) => recordedGates(cwd, [commit]).review) ?? null;

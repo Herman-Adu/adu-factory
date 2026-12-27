@@ -68,6 +68,11 @@ pushed that head and the worktree lacks it. The exception, with a PR open, is a
 clean merge of the base, which `finish` makes itself: it adds no work of the branch's own
 and the PR's checks run on it.
 
+In `local` mode `finish` and `gate` read the review half too, and count a clean merge of
+the base the same way. A head it does not cover is refused, by `finish` before it marks the
+PR ready, unless the owner waives it (`docs/agents/copilot-review.md`). Both fetch the PR
+head themselves; the rung does not, so it stays un-ticked until the worktree holds that head.
+
 With `"review": "local"` in `worktree.config.json` there is no `resolve-review-suggestions` rung at all, so `← next:` goes from `make-pr` to `finish-work` (`docs/agents/copilot-review.md`).
 
 `← next:` marks the first unticked rung, and reads `none` once all are ticked. A merged PR ticks every rung before `finish-work`; with the worktree gone the script finds that PR by its branch name, so the block still prints after teardown. Thread state needs GraphQL; where that is blocked (cloud sessions) the rung reads `(review threads unreadable)` and stays unticked until the merge, failing closed.
@@ -111,7 +116,7 @@ When the label cannot be read, the script says so on stderr, prints the usual ru
   In `copilot` mode, while the PR is open and its head sha is known, a second
   line under `terminal:` shows the waiver form with the live 40-char head sha.
   Edit its `<reason>` placeholder before running it; `local` mode prints no
-  waiver line.
+  waiver line here; `finish` prints that form when it refuses an unrecorded head.
 - **After `finish-work`**: `finish` prints what is next
   (`node scripts/worktree.mjs next`, see `docs/agents/issue-tracker.md`). Repeat
   those lines, then end with the block for the issue just finished.

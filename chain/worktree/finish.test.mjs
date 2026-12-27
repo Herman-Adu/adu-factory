@@ -36,6 +36,7 @@ function world(over = {}) {
     next: () => [],
     ports: [],
     review: "copilot",
+    localReview: () => ({ ok: true, reason: "on record" }),
     unreported: () => [],
     ...over,
   };
@@ -67,6 +68,7 @@ function world(over = {}) {
     openThreads: () => { if (w.threadsThrow) throw new Error("HTTP 403"); return w.threads; },
     behindBy: () => w.behind,
     updateBranch: () => calls.push("updateBranch"),
+    localReview: (tree, sha, waiver) => { calls.push(`localReview ${sha.slice(0, 1)}`); return w.localReview(sha, waiver); },
     markReady: () => { if (w.readyFails) throw new Error("HTTP 403"); calls.push("markReady"); },
     checksReader: () => (sha) => env.checks(sha),
     checks: (sha) => { calls.push(`checks ${sha.slice(0, 1)}`); return w.checks(); },
@@ -252,6 +254,7 @@ describe("finish: ready and checks", () => {
 describe("finish: what to run next after a dirty worktree, unpushed commits or a red check", () => {
   const AGAIN = "then node scripts/worktree.mjs finish 7";
   const GATE = "a new head needs a Copilot review or an owner waiver, unless only review-fix commits or base merges follow a reviewed one: docs/agents/copilot-review.md";
+  const LOCAL = "a new head needs its own review on record, or an owner waiver: docs/agents/copilot-review.md";
   const RED = { state: "fail", reason: "verify concluded failure" };
   const beforeChecks = [
     { name: "a dirty worktree", over: { dirty: true }, fix: "commit and push them" },
@@ -260,9 +263,9 @@ describe("finish: what to run next after a dirty worktree, unpushed commits or a
   const redCheck = { name: "a red check", over: { checks: () => RED }, fix: "fix it in /w/feat-7-x, push" };
   const cases = [...beforeChecks, redCheck];
 
-  it.each(cases)("local mode, $name: fix, push and run finish again", async ({ over, fix }) => {
+  it.each(cases)("local mode, $name: also says a new head needs its review on record", async ({ over, fix }) => {
     const { env } = world({ ...over, review: "local" });
-    expect((await refusal(() => finish("7", env))).next).toBe(`${fix}, ${AGAIN}`);
+    expect((await refusal(() => finish("7", env))).next).toBe(`${fix} (${LOCAL}), ${AGAIN}`);
   });
 
   it.each(cases)("copilot mode, $name: also says what a new head needs", async ({ over, fix }) => {
@@ -272,20 +275,20 @@ describe("finish: what to run next after a dirty worktree, unpushed commits or a
 
   it.each(beforeChecks)("$name with a thread open: names the station too", async ({ over, fix }) => {
     const { env } = world({ ...over, threads: 1, review: "local" });
-    expect((await refusal(() => finish("7", env))).next).toBe(`${fix}, /resolve-review-suggestions 9, ${AGAIN}`);
+    expect((await refusal(() => finish("7", env))).next).toBe(`${fix} (${LOCAL}), /resolve-review-suggestions 9, ${AGAIN}`);
   });
 
   it("a red check with a thread that landed while the checks ran: names the station too", async () => {
     const { env, w } = world({ review: "local" });
     env.checks = () => { w.threads = 1; return RED; };
-    expect((await refusal(() => finish("7", env))).next).toBe(`${redCheck.fix}, /resolve-review-suggestions 9, ${AGAIN}`);
+    expect((await refusal(() => finish("7", env))).next).toBe(`${redCheck.fix} (${LOCAL}), /resolve-review-suggestions 9, ${AGAIN}`);
   });
 
   it("threads that cannot be read keep the refusal, and the hint says so", async () => {
     const { env } = world({ dirty: true, threadsThrow: true, review: "local" });
     const e = await refusal(() => finish("7", env));
     expect(e.message).toMatch(/uncommitted or untracked files/);
-    expect(e.next).toBe(`commit and push them, /resolve-review-suggestions 9 if a review thread is open (they could not be read), ${AGAIN}`);
+    expect(e.next).toBe(`commit and push them (${LOCAL}), /resolve-review-suggestions 9 if a review thread is open (they could not be read), ${AGAIN}`);
   });
 });
 
@@ -356,6 +359,72 @@ describe("finish: the Copilot gate", () => {
     env.openThreads = () => { opened.push(1); return opened.length === 1 ? 0 : 1; };
     expect((await refusal(() => finish("7", env))).message).toMatch(/1 unresolved review thread .*while the checks ran/);
     expect(calls.some((c) => c.startsWith("merge"))).toBe(false);
+  });
+});
+
+describe("finish: local review mode", () => {
+  const unrecorded = { ok: false, unrecorded: true, reason: "no review on record" };
+
+  it("a head with no review on record stops before anything changes on GitHub, and names what records it", async () => {
+    const { env, calls } = world({ review: "local", behind: 1, localReview: () => unrecorded });
+    const e = await refusal(() => finish("7", env));
+    expect(e.message).toBe("no review on record");
+    expect(e.next).toContain(`node scripts/worktree.mjs reviewed ${SHA}`);
+    expect(e.next).toContain("in /w/feat-7-x: /code-review");
+    expect(e.next).toContain("from the main checkout (/r): node scripts/worktree.mjs finish 7");
+    expect(e.next).toContain(`node scripts/worktree.mjs finish 7 --waive-review "<reason>" --head ${SHA}`);
+    expect(calls).not.toContain("updateBranch");
+    expect(calls).not.toContain("markReady");
+  });
+
+  it("a head on record merges", async () => {
+    const { env, calls } = world({ review: "local" });
+    await finish("7", env);
+    expect(calls).toContain("merge feat: x a");
+  });
+
+  it("the head an update of the branch made is checked too, while the PR is still a draft", async () => {
+    const { env, calls } = world({ review: "local", behind: 1, localReview: (sha) => (sha === SHA ? { ok: true, reason: "on record" } : unrecorded) });
+    const e = await refusal(() => finish("7", env));
+    expect(e.next).toContain(`--head ${"c".repeat(40)}`);
+    expect(calls).not.toContain("markReady");
+  });
+
+  it("passes the owner's waiver on, and a refused one stops before the PR is ready", async () => {
+    const waiver = { reason: "no credits", sha: SHA };
+    const seen = [];
+    const { env, calls } = world({ review: "local", localReview: (sha, given) => { seen.push(given); return { ok: false, waiverRefused: true, reason: "only a repository admin" }; } });
+    expect((await refusal(() => finish("7", env, { waiver }))).message).toMatch(/only a repository admin/);
+    expect(seen).toEqual([waiver]);
+    expect(calls).not.toContain("markReady");
+  });
+
+  it("a waiver the head did not need is refused with the plain command, not a second review", async () => {
+    const { env } = world({ review: "local", localReview: () => ({ ok: false, waiverRefused: true, reason: "it needs no waiver" }) });
+    expect((await refusal(() => finish("7", env, { waiver: { reason: "r", sha: "d".repeat(40) } }))).next).toBe("node scripts/worktree.mjs finish 7");
+  });
+
+  it("an unrecorded head at the gate stops at once: no review is on its way", async () => {
+    let n = 0;
+    const { env, calls } = world({ review: "local", gate: () => (++n, unrecorded) });
+    const e = await refusal(() => finish("7", env));
+    expect(n).toBe(1);
+    expect(e.next).toContain(`node scripts/worktree.mjs reviewed ${SHA}`);
+    expect(calls).not.toContain("merge feat: x a");
+  });
+
+  it("a gate that keeps failing says so, and does not send the owner to decide on a review", async () => {
+    const { env, calls } = world({ review: "local", gate: () => { throw new Error("could not resolve host"); } });
+    const e = await refusal(() => finish("7", env));
+    expect(e.message).toBe("the review gate for aaaaaaa did not complete in 15 minutes (could not read: could not resolve host)");
+    expect(e.next).toBe("node scripts/worktree.mjs finish 7");
+    expect(calls).not.toContain("merge feat: x a");
+  });
+
+  it("copilot mode does not ask for a record", async () => {
+    const { env, calls } = world({ localReview: () => unrecorded });
+    await finish("7", env);
+    expect(calls).not.toContain("localReview a");
   });
 });
 

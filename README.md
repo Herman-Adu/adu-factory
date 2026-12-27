@@ -47,7 +47,7 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 }
 ```
 
-`base`, `copy`, `postSetup`, `devServer`, `devServers`, `environment`, `review`, `requiredChecks`, `checksTimeoutMinutes` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. A repo with no server simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs. This repo's own values are in its `worktree.config.json`.
+`base`, `copy`, `postSetup`, `devServer`, `devServers`, `environment`, `review`, `requiredChecks`, `checksTimeoutMinutes` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. A repo with no server simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs, which `finish` needs on record for the head it merges. This repo's own values are in its `worktree.config.json`.
 
 **Required checks.** Before a merge, `finish` and the factory's `job merge` wait for the same checks, read by the same code (`chain/worktree/checks.mjs`):
 

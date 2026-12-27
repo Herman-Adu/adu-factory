@@ -9,8 +9,9 @@
 //   node scripts/worktree.mjs remove <branch>            stops its dev servers and environment and removes its worktree; the branch stays
 //   node scripts/worktree.mjs cleanup <branch>           remove, then delete the branch
 //   node scripts/worktree.mjs port                          exit 0 all free, 3 one held (names the holder)
-//   node scripts/worktree.mjs gate <pr> [head-sha] [--waive-review "<reason>"]   (with "review": "local" in worktree.config.json, passes for any head and records a local-review comment)
-//                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha)
+//   node scripts/worktree.mjs gate <pr> [head-sha] [--waive-review "<reason>"]
+//                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha);
+//                                                          with "review": "local" in worktree.config.json, only if a review is on record for it (or that waiver)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if the checks worktree.config.json names and GitHub requires passed
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
 //   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here
@@ -30,7 +31,7 @@ import { fileURLToPath } from "node:url";
 
 import { freePort, holdersOf, isAlive, killTree, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
 import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, serversOf, STILL_HELD, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
-import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
+import { copilotReviewVerdict, localReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
 import { checksReader, unreported } from "./worktree/checks.mjs";
@@ -39,7 +40,7 @@ import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { unlinkOutward } from "./worktree/links.mjs";
 import { gitWithoutHooks } from "./worktree/git.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
-import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
+import { holdsCommit, recordedGates, recordGate, reviewedCommit, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderNoDiffRungs, renderRungs } from "./worktree/rungs.mjs";
 import { finish, LIMITS, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
@@ -538,13 +539,25 @@ function deleteBranch(root, branch) {
   fetchWithoutPruning({ git: (args) => git(args, root), remote: "origin" });
 }
 
+/** An owner waiver as the gate reads it: it needs the admin bit of whoever is authenticated. */
+const withAdmin = (root, waiver) => waiver && { reason: waiver.reason, sha: waiver.sha, admin: ghApi(root).get("repos/{owner}/{repo}").permissions?.admin === true };
+
 /** The gate's verdict for a PR head. [sha] pins the head the caller cleared. */
 function gateVerdict(pr, sha, waiver) {
   const cwd = canonicalRoot();
-  const review = loadConfig(cwd).review;
+  const { base, review } = loadConfig(cwd);
   const gh = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8", cwd, maxBuffer: 64 * 1024 * 1024 }));
   const prData = gh([`repos/{owner}/{repo}/pulls/${pr}`]);
   const head = prData.head.sha;
+  const waive = withAdmin(cwd, waiver);
+  if (review === "local") {
+    // The record is in the branch's worktree; with none here, nothing is on record.
+    // git still lists a worktree whose folder was deleted by hand.
+    const tree = listTrees(cwd).find((t) => t.branch === prData.head.ref && fs.existsSync(t.path));
+    // The head may be a merge GitHub made that nobody has pulled yet.
+    if (tree) git(["fetch", "--quiet", "origin", base, `refs/pull/${pr}/head`], cwd);
+    return localReviewVerdict({ head, expectedHead: sha, reviewed: tree && reviewedCommit(tree.path, head, `origin/${base}`), waive });
+  }
   // --slurp: one array of pages, so a long review history cannot hide the head review.
   const reviews = gh(["--paginate", "--slurp", `repos/{owner}/{repo}/pulls/${pr}/reviews?per_page=100`]).flat();
   const headParents = gh([`repos/{owner}/{repo}/commits/${head}`]).parents.map((p) => p.sha);
@@ -564,8 +577,6 @@ function gateVerdict(pr, sha, waiver) {
   // Fix-only rule: the first-parent commits from a reviewed commit to the head. null when it is not
   // an ancestor on that line; any git failure throws, and the verdict refuses.
   const rangeSince = makeRangeSince({ run, baseMerge, head, fetchHead });
-  // An owner waiver needs the admin bit of whoever is authenticated.
-  const waive = waiver ? { reason: waiver.reason, sha: waiver.sha, admin: gh(["repos/{owner}/{repo}"]).permissions?.admin === true } : undefined;
   // Supplemental and best-effort: a failed lookup never changes ok, only the advice.
   const tryPages = (route) => {
     try {
@@ -580,26 +591,27 @@ function gateVerdict(pr, sha, waiver) {
   const headRepo = prData.head.repo?.full_name;
   const branch = encodeURIComponent(`refs/heads/${prData.head.ref}`);
   const pushes = headRepo ? tryPages(`repos/${headRepo}/activity?ref=${branch}&per_page=100`)?.flat() : undefined;
-  return copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, pushes, pr: prData.number, rangeSince, waive, review });
+  return copilotReviewVerdict({ reviews, head, expectedHead: sha, headParents, mergesOnlyBase, timeline, runs, pushes, pr: prData.number, rangeSince, waive });
 }
 
 /** An owner waiver is never silent: record who, why and for which head on the PR. Throws if it cannot. */
 function postWaiverComment(pr, sha, reason) {
   const cwd = canonicalRoot();
+  const whose = loadConfig(cwd).review === "local" ? "Local" : "Copilot";
   const user = JSON.parse(execFileSync("gh", ["api", "user"], { encoding: "utf8", cwd })).login;
-  const body = `Copilot review waived by @${user} for head \`${sha}\`.\n\nReason: ${reason.trim()}\n\nThis applies to that sha only; a later push needs a new review or a new waiver.`;
+  const body = `${whose} review waived by @${user} for head \`${sha}\`.\n\nReason: ${reason.trim()}\n\nThis applies to that sha only; a later push needs a new review or a new waiver.`;
   execFileSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/issues/${pr}/comments`, "-f", `body=${body}`], { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** Local review mode: the PR records who passed it without a Copilot review, once per head. Throws if it cannot. */
-function postLocalReviewComment(pr, sha) {
+function postLocalReviewComment(pr, sha, reviewed) {
   const cwd = canonicalRoot();
   const gh = (args) => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8", cwd, maxBuffer: 64 * 1024 * 1024 }));
   const marker = `Local review for head \`${sha}\``;
   const seen = gh(["--paginate", "--slurp", `repos/{owner}/{repo}/issues/${pr}/comments?per_page=100`]).flat();
   if (seen.some((c) => String(c.body).startsWith(marker))) return;
   const user = gh(["user"]).login;
-  const body = `${marker}, by @${user}.\n\nReason: this repo sets "review": "local" in worktree.config.json, so no Copilot review was awaited. The review was the local /code-review make-pr ran, which is not independent of the author.\n\nThis applies to that sha only.`;
+  const body = `${marker}, by @${user}.\n\nReason: this repo sets "review": "local" in worktree.config.json, so no Copilot review was awaited. ${reviewed === sha ? "The review on record for it" : `It only merges the base into \`${reviewed}\`, and the review on record for that commit`} is a local one (/code-review, or a verified template re-install), which is not independent of the author.\n\nThis applies to that sha only.`;
   execFileSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/issues/${pr}/comments`, "-f", `body=${body}`], { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "pipe"] });
 }
 
@@ -607,7 +619,7 @@ function postLocalReviewComment(pr, sha) {
 function gateWithWaiver(pr, sha, waiver) {
   const v = gateVerdict(pr, sha, waiver);
   if (v.ok && v.ownerWaived) postWaiverComment(pr, sha, waiver.reason);
-  if (v.ok && v.localReview) postLocalReviewComment(pr, v.head ?? sha);
+  if (v.ok && v.localReview) postLocalReviewComment(pr, v.head, v.reviewed);
   return v;
 }
 
@@ -619,7 +631,7 @@ function takeFlag(args, flag) {
   return { value: args[i + 1], rest: [...args.slice(0, i), ...args.slice(i + 2)] };
 }
 
-/** Exit 0 only when Copilot has reviewed the PR head, or the update-branch waiver holds. [sha] pins the head the caller cleared. */
+/** Exit 0 only when the PR head is reviewed (by Copilot, or on record in local mode) or a waiver holds. [sha] pins the head the caller cleared. */
 function gate(...args) {
   const { value: reason, rest } = takeFlag(args, "--waive-review");
   const [pr, sha] = rest;
@@ -790,6 +802,7 @@ function finishEnv(root, cfg) {
     base: cfg.base ?? "main",
     checksMs: checksLimitMs(cfg, LIMITS.checks),
     review: cfg.review,
+    localReview: (tree, sha, waiver) => localReviewVerdict({ head: sha, reviewed: reviewedCommit(tree, sha, `origin/${cfg.base ?? "main"}`), waive: withAdmin(root, waiver) }),
     root,
     cwd: process.cwd(),
     log: (line) => console.log(line),

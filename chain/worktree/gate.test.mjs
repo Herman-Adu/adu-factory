@@ -1,6 +1,6 @@
 import { describe, expect, it } from "../test-kit.mjs";
 
-import { COPILOT, copilotReviewVerdict } from "./gate.mjs";
+import { COPILOT, copilotReviewVerdict, localReviewVerdict } from "./gate.mjs";
 
 const HEAD = "5126106aaaa";
 const review = (commit_id, login = COPILOT, state = "COMMENTED") => ({ user: { login }, commit_id, state });
@@ -423,26 +423,70 @@ describe("copilotReviewVerdict", () => {
   });
 });
 
-describe("copilotReviewVerdict in local review mode", () => {
-  it("passes with no Copilot review at all, and says which head", () => {
-    const v = copilotReviewVerdict({ reviews: [], head: HEAD, review: "local" });
+describe("localReviewVerdict", () => {
+  const BEFORE_MERGE = "before-the-base-merge";
+  const waive = { reason: "no credits", sha: HEAD, admin: true };
+
+  it("passes a head with its own review on record, and says which head", () => {
+    const v = localReviewVerdict({ head: HEAD, reviewed: HEAD });
     expect(v.ok).toBe(true);
     expect(v.localReview).toBe(true);
     expect(v.head).toBe(HEAD);
+    expect(v.reason).toBe(`a local review is on record for ${HEAD}`);
   });
 
-  it("still refuses a head that moved since it was cleared", () => {
-    const v = copilotReviewVerdict({ reviews: [], head: HEAD, expectedHead: "other", review: "local" });
+  it("names the commit that was reviewed when the head only merges the base into it", () => {
+    const v = localReviewVerdict({ head: HEAD, reviewed: BEFORE_MERGE });
+    expect(v.ok).toBe(true);
+    expect(v.reviewed).toBe(BEFORE_MERGE);
+    expect(v.reason).toBe(`${HEAD} only merges the base; a local review is on record for ${BEFORE_MERGE}`);
+  });
+
+  it("refuses a head that moved since it was cleared", () => {
+    const v = localReviewVerdict({ head: HEAD, reviewed: HEAD, expectedHead: "other" });
     expect(v.ok).toBe(false);
     expect(v.moved).toBe(true);
   });
 
-  it("still refuses without a head sha", () => {
-    expect(copilotReviewVerdict({ reviews: [], head: "", review: "local" }).ok).toBe(false);
+  it("refuses without a head sha", () => {
+    expect(localReviewVerdict({ head: "", reviewed: HEAD }).ok).toBe(false);
   });
 
-  it("copilot mode, the default, still waits", () => {
-    expect(copilotReviewVerdict({ reviews: [], head: HEAD, review: "copilot" }).ok).toBe(false);
-    expect(copilotReviewVerdict({ reviews: [], head: HEAD }).ok).toBe(false);
+  it.each([null, undefined])("refuses a head with no review on record (%s)", (reviewed) => {
+    const v = localReviewVerdict({ head: HEAD, reviewed });
+    expect(v.ok).toBe(false);
+    expect(v.unrecorded).toBe(true);
+    expect(v.reason).toContain(HEAD);
+  });
+
+  it("an admin's waiver passes an unrecorded head, and is not reported as a review", () => {
+    const v = localReviewVerdict({ head: HEAD, waive });
+    expect(v.ok).toBe(true);
+    expect(v.ownerWaived).toBe(true);
+    expect(v.localReview).toBe(undefined);
+  });
+
+  it.each([
+    { name: "a blank reason", over: { reason: " " } },
+    { name: "a user who is no admin", over: { admin: false } },
+    { name: "another sha", over: { sha: "other" } },
+  ])("refuses a waiver with $name, and the head still needs its review", ({ over }) => {
+    const v = localReviewVerdict({ head: HEAD, waive: { ...waive, ...over } });
+    expect(v.ok).toBe(false);
+    expect(v.waiverRefused).toBe(true);
+    expect(v.unrecorded).toBe(true);
+  });
+
+  it("refuses a waiver for another sha on a covered head too, and says none is needed", () => {
+    const v = localReviewVerdict({ head: HEAD, reviewed: BEFORE_MERGE, waive: { ...waive, sha: BEFORE_MERGE } });
+    expect(v.waiverRefused).toBe(true);
+    expect(v.unrecorded).toBe(undefined);
+    expect(v.reason).toMatch(/needs no waiver/);
+  });
+
+  it("a covered head passes as reviewed, not as waived", () => {
+    const v = localReviewVerdict({ head: HEAD, reviewed: HEAD, waive });
+    expect(v.localReview).toBe(true);
+    expect(v.ownerWaived).toBe(undefined);
   });
 });
