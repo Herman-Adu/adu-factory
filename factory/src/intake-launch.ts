@@ -53,6 +53,15 @@ export function lastResult(stdout: string): unknown {
   return Array.isArray(out) ? out.findLast((e) => (e as { type?: string } | null)?.type === "result") ?? null : out;
 }
 
+/**
+ * What a finished `claude` hands on, or null when that is nothing. A run that hit a cap exits 1 with its full result, which says why it
+ * ended and what it cost (docs/probes/caps.md); that result says `is_error`, so it is never accepted. Any other failed exit is dropped.
+ */
+export function outputOf(code: number | null, stdout: string): string | null {
+  if (code === 0) return stdout;
+  return (lastResult(stdout) as { is_error?: unknown } | null)?.is_error === true ? stdout : null;
+}
+
 /** What a fixture expects from the spine's verdict (after decideIntake), not from the raw agent. */
 export interface Expect {
   verdicts: Verdict[];

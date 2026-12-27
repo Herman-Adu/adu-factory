@@ -28,8 +28,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { freePort, holdersOf, isAlive, killTree, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
-import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, serversOf, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
+import { freePort, holdersOf, isAlive, killTree, listenersOn, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
+import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, serversOf, STILL_HELD, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
@@ -211,8 +211,9 @@ async function devStop(dir, servers, port) {
     if (!r.free) {
       for (const h of r.foreign) {
         const whose = r.killed.includes(h.pid) ? "this worktree's server, which did not stop when told to; end it by hand and re-run" : "not this worktree's, left running";
-        console.error(`worktree: :${portLabel(s)} still held by pid ${h.pid}, ${whose}: ${h.cmd}`);
+        console.error(`worktree: :${portLabel(s)} ${STILL_HELD} by pid ${h.pid}, ${whose}: ${h.cmd}`);
       }
+      if (r.foreign.length === 0) console.error(`worktree: :${portLabel(s)} ${STILL_HELD}, and who holds it could not be read`);
       if (r.killed.length) stuck = true;
       continue;
     }
@@ -252,11 +253,33 @@ async function devStart(dir, servers, port) {
 
   // Gate on the response code, not the port: a listening socket proves nothing.
   const down = await waitHealthy(services);
-  if (started) recordListeners(dir);
+  if (started) {
+    recordListeners(dir);
+    const strangers = answeredByOthers(dir, services.filter((s) => !down.includes(s)));
+    for (const s of strangers) {
+      console.error(`worktree: :${portLabel(s)} is answered by another app: the command here has ended, see ${path.join(dir, LOG_FILE)}`);
+      reportHolders(s.port, root);
+    }
+    if (strangers.length > 0) {
+      // Not ours, so not on our record: a stop would wait for it.
+      writeServers(dir, readServers(dir).filter((m) => !strangers.some((s) => s.port === m.port)));
+      throw new Exit(3);
+    }
+  }
   say(services.filter((s) => !down.includes(s)));
   if (down.length === 0) return;
   for (const s of down) console.error(`worktree: started but not answering ${s.expect} on :${portLabel(s)}; see ${path.join(dir, LOG_FILE)}`);
   throw new Exit(1);
+}
+
+/**
+ * The services that answer while the command that was to serve them is gone and nobody listening there can be tied to it: it died
+ * first, and another app took the port since it was picked. Call it after `recordListeners`. While the command lives it is believed, because
+ * one that starts a container is not the listener either; and with nobody listed there is nothing to go by.
+ */
+function answeredByOthers(dir, answering) {
+  const gone = new Set(readServers(dir).filter((m) => !m.listener && !isAlive(m.pid)).map((m) => m.port));
+  return answering.filter((s) => gone.has(s.port) && listenersOn(s.port).length > 0);
 }
 
 /** Add to the record who holds each port, now that the servers are up: once the command is gone nothing else may tell whose they are.

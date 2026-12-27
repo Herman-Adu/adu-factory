@@ -9,6 +9,8 @@ import { tempDir } from "../../chain/test-fixtures.mjs";
 import { acceptRun, recordIntake } from "../src/intake-result.ts";
 import { ConfigSchema } from "../src/schemas.ts";
 import { transition } from "../src/stages.ts";
+import { lastResult, outputOf } from "../src/intake-launch.ts";
+import { acceptReview } from "../src/review.ts";
 import { createJob, newJob, readJob } from "../src/store.ts";
 
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
@@ -36,6 +38,12 @@ for (const c of capCases) {
       const r = acceptRun(run, config);
       assert.ok(!r.ok && r.reason.includes(c.subtype));
     });
+    it("reaches the reviews' record although the run exits 1, and is refused there for its subtype", () => {
+      const out = outputOf(1, JSON.stringify([{ type: "system" }, run]));
+      assert.ok(out !== null);
+      const r = acceptReview(lastResult(out), 0);
+      assert.ok(!r.ok && r.reason.includes(c.subtype));
+    });
     it("is rejected even if someone adds a valid output to it", () => {
       const out = { verdict: "PROCEED", risk: "low", surfaces: ["docs"], questions: [], reason: "x", injection_suspected: false };
       assert.equal(acceptRun({ ...run, structured_output: out }, config).ok, false);
@@ -50,3 +58,11 @@ for (const c of capCases) {
     });
   });
 }
+
+describe("a run that failed in any other way", () => {
+  it("hands on nothing, whatever it printed", () => {
+    const success = JSON.stringify({ type: "result", subtype: "success", is_error: false });
+    for (const out of ["", "not json", success]) for (const code of [1, null]) assert.equal(outputOf(code, out), null, out);
+    assert.equal(outputOf(0, success), success);
+  });
+});

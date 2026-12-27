@@ -69,12 +69,14 @@ export type AcceptedReview = { ok: true; review: Review } | { ok: false; reason:
 /**
  * A review counts only from a run that finished cleanly with output that parses and settles all `earlierCount` findings.
  * `taken` is for a reviewer that was given a running page: the screenshots its run left, which must bear out what it says it saw. A
- * suspected injection counts without them, because stopping at once is the right answer to one.
+ * suspected injection counts without them, because stopping at once is the right answer to one. A page the reviewer could not look at
+ * sinks only its APPROVE: the branch may be what broke the page, and then the builder has to hear of it.
  */
 export function acceptReview(run: unknown, earlierCount: number, taken: Screenshot[] | null = null): AcceptedReview {
   const accepted = acceptWith(reviewSchema(earlierCount, taken !== null), run);
   if (!accepted.ok || taken === null || accepted.review.injection_suspected) return accepted;
-  const problem = accepted.review.page === undefined ? null : pageProblem(accepted.review.page, taken);
+  const { page, verdict } = accepted.review;
+  const problem = page === undefined || (page.outcome === "could-not-view" && verdict !== "APPROVE") ? null : pageProblem(page, taken);
   return problem === null ? accepted : { ok: false, reason: problem };
 }
 

@@ -97,9 +97,14 @@ When the page is not looked at, `## Page` says so and why:
 | The repo starts no app | no browser; the review rests on the diff |
 | The change shows on no page, such as a library function | the reviewer says how it knows; the review rests on the diff |
 | The app's start fails, or it does not come up healthy | no browser; the reviewers get `app.log`. They are told to give CHANGES when the branch is the cause, else ESCALATE. The spine records an APPROVE as ESCALATE: nobody saw the page |
-| The start never got to the branch: a port or address in use, or `environment.status` cannot be read, as with no container engine | the run is refused before any spend; free it and run it again |
-| The browser fails the reviewer, or its screenshots cannot be read | not accepted; running it again asks that reviewer only |
+| The start never got to the branch: the port of a `devServer` in use, or taken by another app when the branch's server died, an address another worktree's environment has, or `environment.status` cannot be read, as with no container engine | the run is refused before any spend; free it and run it again |
+| The page breaks under the reviewer | its CHANGES or ESCALATE counts and says the page was not looked at; an APPROVE is not accepted |
+| The browser fails the reviewer, or its screenshots cannot be read | an APPROVE is not accepted, nor is any verdict that rests on screenshots that are not there; running it again asks that reviewer only |
 | The app does not stop, or something still holds its port | the verdicts stand; the command names it and exits 1 |
+
+A container port that is fixed in the repo's own `start` is the one clash that is not refused: the command fails as a broken build does, and
+nothing but its output tells them apart. The reviewers judge it. `app.log` then also lists what is up in the other worktrees, they are told to
+give ESCALATE for a cause outside the branch, and a person sends the job back. A `start` that takes its ports from the worktree avoids it.
 
 ## From round 2: a reviewer settles its own earlier findings
 
@@ -163,7 +168,7 @@ Launched with `--max-turns 30` (40 with a page to look at) and `--max-budget-usd
 `factory/src/review-launch.ts`), and a 15 minute timeout. A cap hit ends the run with `error_max_turns`
 or `error_max_budget_usd`, which `acceptReview` rejects.
 
-**The page adds turns.** Twelve live reviews with a small page to look at on 2026-12-27 (`sonnet`, throwaway repos; `docs/e2e-proof.md`, "#146") took 9 to 20
+**The page adds turns.** Twenty-two live reviews with a small page to look at on 2026-12-27 (`sonnet`, throwaway repos; `docs/e2e-proof.md`, "#146") took 9 to 20
 turns and $0.030 to $0.085 each. Their cap of 40 is twice the largest. A page with many states will need more: a review that hits the cap
 is not recorded, so measure again on the first real page.
 
@@ -198,6 +203,9 @@ is a refusal before any spend.
   starts no third one, and the gate before a merge runs on the merged base.
 - Settling earlier findings is unit-tested only: live reviewers have given CHANGES (`docs/e2e-proof.md`, "#146"), but no job has gone on to a round 2 from one (S3).
 - Turns per review are not recorded on the job, the cost by tier barely is, and the caps are not set from measurements (above).
+- A finding can name a line that is not in the file: reviewers are told to give the file's own number, and one still gave the diff's. Nothing checks it.
+- The engine knows another app on the port for a stranger only once the branch's own command has ended. A command that lives on without its
+  port, such as a watcher that waits for a change, is believed.
 - The page is one the app shows without signing in: the reviewers are told not to sign in or submit a form, as v2's are.
 - Fonts, pictures and embeds from other sites are blocked, so a page that depends on them looks different to the reviewer. It is told so.
 - A repo with a UI and no app in `worktree.config.json` gets reviews of the diff only. Each says so; nothing else warns.

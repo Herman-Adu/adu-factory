@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { LOG_FILE, readServers } from "../../scripts/worktree/servers.mjs";
+import { LOG_FILE, STILL_HELD, readServers } from "../../scripts/worktree/servers.mjs";
 import { attempt } from "./attempt.ts";
 import { runEngine, startWithEngine } from "./engine.ts";
 import type { App } from "./page.ts";
@@ -68,7 +68,7 @@ export function engineApp(root: string, prepareBrowser: (root: string) => void =
     // Only what is on record: with none, a stop would wait for whoever else has the port, and the start then names them.
     if (readServers(worktree).length > 0) attempt(problems, "the dev server did not stop", () => {
       // The engine ends well when it leaves a server it cannot tie to the worktree, and says so. It may be this app's.
-      const held = runEngine(root, "dev", "stop", worktree).stderr.split("\n").filter((l) => l.includes("still held by pid"));
+      const held = runEngine(root, "dev", "stop", worktree).stderr.split("\n").filter((l) => l.includes(STILL_HELD));
       if (held.length > 0) throw new Error(held.join("; "));
     });
     if (environment) attempt(problems, "the app environment did not stop", () => { runEngine(root, "env", "stop", worktree); });

@@ -33,6 +33,7 @@ describe("what counts as a look at the page", () => {
   it("takes a change that is on no page, and refuses a browser that failed: that one is run again", () => {
     assert.equal(pageProblem(look({ outcome: "not-on-a-page", screenshots: [] }), []), null);
     assert.match(pageProblem(look({ outcome: "could-not-view", saw: "timed out", screenshots: [] }), []) ?? "", /could not look at it: timed out/);
+    // Whether that sinks the review depends on its verdict: see review.test.ts.
   });
 });
 
@@ -149,7 +150,21 @@ if (cmd === "status") console.log(JSON.stringify({ up: false, services: [] }));`
     const { port } = other.address() as { port: number };
     const r = repo({ devServer: { command: ["node", "-e", "0"], port } });
     fs.writeFileSync(path.join(r.wt, ".dev-server.json"), JSON.stringify({ servers: [{ name: null, port, pid: 2 ** 22 + 1, startedAt: 0 }] }));
+    const record = path.join(r.wt, ".dev-server.json");
+    const kept = fs.readFileSync(record);
     assert.throws(() => r.app.stop(r.wt, r.log), new RegExp(`:${port} still held by pid ${process.pid}`));
+
+    // Without the tool that lists who listens (netstat, lsof), nobody can be named, and the port is held all the same.
+    fs.writeFileSync(record, kept);
+    const PATH = process.env["PATH"];
+    const git = execFileSync(process.platform === "win32" ? "where" : "which", ["git"], { encoding: "utf8" }).split(/\r?\n/)[0] as string;
+    let only = path.dirname(git);
+    if (process.platform !== "win32") {
+      only = tempDir("page-no-lsof-"); // lsof can sit beside git
+      fs.symlinkSync(git, path.join(only, "git"));
+    }
+    process.env["PATH"] = only;
+    try { assert.throws(() => r.app.stop(r.wt, r.log), new RegExp(`:${port} still held, and who holds it could not be read`)); } finally { process.env["PATH"] = PATH; }
   });
 
   it("an environment that is up gives the addresses it reports, and leaves out what is not a web page", () => {

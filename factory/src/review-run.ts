@@ -1,7 +1,7 @@
 // One live review round: run every routed reviewer that has not yet spoken this round, in parallel, wait for
 // all of them, record each verdict and its cost, write round-<n>/review-<lens>.md, and then let the stage
-// rules pick the next stage. When a reviewer among them looks at pages, the branch's app is up while they run. Process spawning and git are injected, so the whole join is testable with stub
-// reviewers and no model. Fail closed: a reviewer whose run is not accepted records nothing and the job
+// rules pick the next stage. When a reviewer among them looks at pages, the branch's app is up while they run.
+// Process spawning and git are injected, so the whole join is testable with stub reviewers and no model. Fail closed: a reviewer whose run is not accepted records nothing and the job
 // stays in review, so a run again asks only the ones still missing.
 import fs from "node:fs";
 import os from "node:os";

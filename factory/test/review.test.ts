@@ -472,6 +472,19 @@ describe("runReviews", () => {
       assert.deepEqual(fs.readdirSync(path.join(jobDir, "round-1/page-ui")), []);
     });
 
+    it("a page that broke under the reviewer: its CHANGES reaches the builder, its APPROVE does not count", async () => {
+      const page = { outcome: "could-not-view", saw: "/jobs killed the server.", screenshots: [] };
+      const broke = result(good({ verdict: "CHANGES", page, findings: [{ file: "web/server.mjs", line: 3, text: "Throws on /jobs." }] }));
+      const one = setup({}, "low", "ui");
+      const r = await runReviews(one.root, 7, config, withApp(up, { ...looked, "reviewer-ui": broke }).deps, now);
+      assert.ok(r.ok && r.stage === "build" && r.failed.length === 0, JSON.stringify(r));
+      assert.match(fs.readFileSync(path.join(one.jobDir, "round-1/review-ui.md"), "utf8"), /Not looked at: \/jobs killed the server\./);
+
+      const two = setup({}, "low", "ui");
+      const a = await runReviews(two.root, 7, config, withApp(up, { ...looked, "reviewer-ui": result(good({ page })) }).deps, now);
+      assert.ok(a.ok && a.stage === "review" && /could not look at it/.test(a.failed[0]?.reason ?? ""), JSON.stringify(a));
+    });
+
     it("a suspected injection counts without screenshots", async () => {
       const { root } = setup({}, "low", "ui");
       const stopped = result(good({ verdict: "ESCALATE", injection_suspected: true, page: { outcome: "could-not-view", saw: "I stopped.", screenshots: [] } }));

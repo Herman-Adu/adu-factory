@@ -10,6 +10,8 @@ import { isAlive, isPortFree, probe as probePort } from "./proc.mjs";
 const RECORD = ".dev-server.json";
 /** What the servers of a worktree print. */
 export const LOG_FILE = ".dev-server.log";
+/** In each line of a `dev stop` that leaves a port held: it can end well then, and the factory looks for this. */
+export const STILL_HELD = "still held";
 /** Between one worktree's port for a service and the next one's. */
 const PORT_STEP = 10;
 const PORT_TRIES = 100;

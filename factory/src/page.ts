@@ -45,7 +45,7 @@ export function readScreenshots(dir: string): Screenshot[] {
   }).sort((a, b) => a.file.localeCompare(b.file));
 }
 
-/** Why what a reviewer says of the page does not count, or null. */
+/** Why what a reviewer says of the page does not bear out an APPROVE, or null. */
 export function pageProblem(page: PageLook, taken: Screenshot[]): string | null {
   if (page.outcome === "could-not-view") return `the app was up, but the reviewer could not look at it: ${page.saw}`;
   if (page.outcome === "not-on-a-page") return null;

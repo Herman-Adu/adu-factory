@@ -84,7 +84,8 @@ Then fill in `page`:
 - **viewed**: `saw` says which pages and states you looked at and what they showed, and `screenshots` names the
   files, one at each size at the least.
 - **not-on-a-page**: nothing the branch changes shows up on any page. `saw` says how you know. Review from the diff.
-- **could-not-view**: the browser or the app failed you. `saw` says how. Never pass a read of the diff off as a look.
+- **could-not-view**: the browser or the app failed you. `saw` says how. Never pass a read of the diff off as a look, and never
+  give APPROVE. If the branch broke the page, give CHANGES with a finding. If you cannot tell, give ESCALATE.
 
 When the app did not come up, read what it printed. If the branch is the cause, that is CHANGES. If the cause lies
 outside the branch, or you cannot tell, give ESCALATE. An APPROVE does not count then: nobody has seen the page. Leave `page` out whenever you were given no running app.
