@@ -15,7 +15,7 @@ agent. Run it from the **main checkout, on `main`**:
 node scripts/worktree.mjs finish <issue>
 ```
 
-It owns every rule: where it may run, which PR it lands, the checks, the Copilot
+It owns every rule: where it may run, which PR it lands, the checks, the review
 gate, the squash merge pinned to the cleared SHA, teardown and the sync. It
 prints one line per step, waits quietly, and prints the rung block last. Its
 deadlines are its own; do not poll, retry or work around it, and never merge,
@@ -31,7 +31,8 @@ The command is long-running: run it in the background (the Monitor tool, or
   rung block. Do not pick a ticket yourself.
 - `3`: it refused. Say why in plain words, then give the `next:` line it printed.
   Do not act on it: resolving threads, re-requesting Copilot, `git branch -D`
-  and merging without a review are the owner's decisions.
+  and merging without a review are the owner's decisions. Never record a review
+  (`reviewed <sha>`) from here to get past a refusal.
 - `1`: it could not read or run something. Quote the message.
 - `2`: usage error (no issue number). Nothing ran and no rung block is printed; run `node scripts/worktree.mjs rungs <issue>` for it.
 

@@ -424,21 +424,62 @@ describe("copilotReviewVerdict", () => {
 });
 
 describe("copilotReviewVerdict in local review mode", () => {
-  it("passes with no Copilot review at all, and says which head", () => {
-    const v = copilotReviewVerdict({ reviews: [], head: HEAD, review: "local" });
+  const local = (extra = {}) => copilotReviewVerdict({ reviews: [], head: HEAD, review: "local", onRecord: true, ...extra });
+  const waive = { reason: "no credits", sha: HEAD, admin: true };
+
+  it("passes a head on record with no Copilot review at all, and says which head", () => {
+    const v = local();
     expect(v.ok).toBe(true);
     expect(v.localReview).toBe(true);
     expect(v.head).toBe(HEAD);
   });
 
   it("still refuses a head that moved since it was cleared", () => {
-    const v = copilotReviewVerdict({ reviews: [], head: HEAD, expectedHead: "other", review: "local" });
+    const v = local({ expectedHead: "other" });
     expect(v.ok).toBe(false);
     expect(v.moved).toBe(true);
   });
 
   it("still refuses without a head sha", () => {
-    expect(copilotReviewVerdict({ reviews: [], head: "", review: "local" }).ok).toBe(false);
+    expect(local({ head: "" }).ok).toBe(false);
+  });
+
+  it("refuses a head with no review on record, also when nobody says whether there is one", () => {
+    for (const onRecord of [false, undefined]) {
+      const v = local({ onRecord });
+      expect(v.ok).toBe(false);
+      expect(v.unrecorded).toBe(true);
+      expect(v.reason).toContain(HEAD);
+    }
+  });
+
+  it("a Copilot review does not stand in for the record", () => {
+    expect(local({ onRecord: false, reviews: [review(HEAD)] }).ok).toBe(false);
+  });
+
+  it("an admin's waiver passes an unrecorded head, and is not reported as a review", () => {
+    const v = local({ onRecord: false, waive });
+    expect(v.ok).toBe(true);
+    expect(v.ownerWaived).toBe(true);
+    expect(v.localReview === undefined).toBe(true);
+  });
+
+  it("a waiver has the limits it has in copilot mode", () => {
+    for (const w of [{ ...waive, reason: " " }, { ...waive, admin: false }, { ...waive, sha: "other" }]) {
+      const v = local({ onRecord: false, waive: w });
+      expect(v.ok).toBe(false);
+      expect(v.waiverRefused).toBe(true);
+    }
+  });
+
+  it("a waiver for another sha is refused even on a recorded head, as the gate would refuse it later", () => {
+    expect(local({ waive: { ...waive, sha: "other" } }).waiverRefused).toBe(true);
+  });
+
+  it("a recorded head needs no waiver, and says it was reviewed", () => {
+    const v = local({ waive });
+    expect(v.localReview).toBe(true);
+    expect(v.ownerWaived === undefined).toBe(true);
   });
 
   it("copilot mode, the default, still waits", () => {

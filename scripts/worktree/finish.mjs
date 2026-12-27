@@ -131,8 +131,8 @@ export async function finish(issue, env, { waiver } = {}) {
 
   // What to run after a fix: push and re-run, by way of /resolve-review-suggestions only when a thread is open.
   // Threads that cannot be read never replace the refusal being raised: the hint says so instead.
-  // In copilot mode a new head can need the review gate again; say so now, not after a CI run.
-  const headGate = env.review === "local" ? "" : " (a new head needs a Copilot review or an owner waiver, unless only review-fix commits or base merges follow a reviewed one: docs/agents/copilot-review.md)";
+  // A new head can need its review again; say so now, not after a CI run.
+  const headGate = env.review === "local" ? " (a new head needs its own review on record, or an owner waiver: docs/agents/copilot-review.md)" : " (a new head needs a Copilot review or an owner waiver, unless only review-fix commits or base merges follow a reviewed one: docs/agents/copilot-review.md)";
   const resolveThreads = `/resolve-review-suggestions ${pr.number}`;
   const afterPush = (fix) => {
     let station;
@@ -165,6 +165,15 @@ export async function finish(issue, env, { waiver } = {}) {
   threadsOpen("");
   step("local", `clean, at PR head ${short(sha)}, no open threads`);
 
+  // In local mode no review is on its way, so a head without one is refused while the PR is still a draft.
+  const recordReview = () => `in ${tree.path}: /code-review and any review skill CLAUDE.md names, then node scripts/worktree.mjs reviewed ${sha}, then ${again}. Only the owner may waive it: ${again} --waive-review "<reason>" --head ${sha}`;
+  const requireLocalReview = () => {
+    if (env.review !== "local") return;
+    const v = env.localReview(tree.path, sha, waiver);
+    if (!v.ok) throw new Stop(v.reason, recordReview());
+  };
+  requireLocalReview();
+
   // 4a. A branch behind the base is brought up to date before the draft is marked ready, so only one run starts.
   let updated = false;
   if (env.behindBy(base, sha) > 0) {
@@ -184,6 +193,7 @@ export async function finish(issue, env, { waiver } = {}) {
     if (now !== sha) throw new Stop(`${tree.path} is at ${short(now)} after the update, not the updated head ${short(sha)}: it may track another upstream`, `bring ${branch} in line with the PR, then ${again}`);
     updated = true;
     step("update", `${branch} was behind ${base}; now ${short(sha)}`);
+    requireLocalReview(); // a clean merge of the base keeps the record; a waiver was for the old head only
   }
 
   // 4b. Ready, then wait for the run that starts. A draft run that appears late would cancel the real one.
@@ -216,7 +226,7 @@ export async function finish(issue, env, { waiver } = {}) {
   }
   step("checks", `${ran.value}, on ${short(sha)}`);
 
-  // 5. Gate: Copilot reviewed this head, and no thread opened while the checks ran.
+  // 5. Gate: this head is reviewed (by Copilot, or on record in local mode), and no thread opened while the checks ran.
   let waived = false;
   const gateStart = env.now();
   const reviewed = await waitFor(env, LIMITS.review, () => {
@@ -224,6 +234,7 @@ export async function finish(issue, env, { waiver } = {}) {
     const v = env.gate(pr.number, waiver?.sha ?? sha, waiver);
     if (v.ok) return { done: true, value: v };
     if (v.moved || v.waiverRefused) throw new Stop(v.reason, again);
+    if (v.unrecorded) throw new Stop(v.reason, recordReview());
     // A failed run is a verdict: stop now. A missing run may not be listed yet in the first minutes after a push: keep polling, then stop.
     if (v.requested === false && (v.failed || env.now() - gateStart >= LIMITS.listed)) {
       throw new Stop(v.reason, `ask the owner to re-request Copilot from the PR's Reviewers control (the API adds nobody), then ${again}`);

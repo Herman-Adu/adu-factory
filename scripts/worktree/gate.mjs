@@ -1,4 +1,4 @@
-// Merge gate: has Copilot reviewed the head sha about to merge? Pure, no I/O.
+// Merge gate: was the head sha about to merge reviewed, by Copilot or (local mode) on record? Pure, no I/O.
 // GitHub cannot enforce this (the ruleset's copilot_code_review rule only
 // triggers reviews), so finish-work calls `worktree.mjs gate <pr> <sha>` and
 // merges only on exit 0. Fails closed: anything missing or ambiguous is a refusal.
@@ -121,6 +121,25 @@ function whyFixOnlyFailed(mine, head, rangeSince) {
   return null;
 }
 
+/** Owner waiver: never silent, never floating. It names the head it was given for and an admin gave it. */
+function ownerWaiver(waive, head) {
+  if (!String(waive.reason ?? "").trim()) return { ok: false, waiverRefused: true, reason: "a review waiver needs a non-empty reason" };
+  if (waive.sha !== head) return { ok: false, waiverRefused: true, reason: `waiver was given for ${waive.sha ?? "no sha"}, but the PR head is ${head}` };
+  if (waive.admin !== true) return { ok: false, waiverRefused: true, reason: "only a repository admin can waive the review" };
+  return { ok: true, ownerWaived: true, reason: `owner waived the review of ${head}: ${waive.reason.trim()}` };
+}
+
+/**
+ * Local mode: no Copilot review is coming, so the head needs the local one on record (record.mjs) or the owner's waiver.
+ * `finish` asks this before it touches the PR, and the gate asks it again before the merge.
+ * @param {{ head: string, onRecord?: boolean, waive?: { reason?: string, sha?: string, admin?: boolean } }} input
+ */
+export function localReviewVerdict({ head, onRecord, waive }) {
+  if (onRecord === true && (!waive || waive.sha === head)) return { ok: true, localReview: true, head, reason: `a local review is on record for ${head}` };
+  if (waive) return ownerWaiver(waive, head);
+  return { ok: false, unrecorded: true, reason: `no review is on record for ${head}, nor for a commit it only merges the base into` };
+}
+
 /**
  * @param {object} input
  * @param {object[]} input.reviews        REST `pulls/<n>/reviews`.
@@ -135,17 +154,17 @@ function whyFixOnlyFailed(mine, head, rangeSince) {
  * @param {(reviewed: string) => ({ commits: {sha: string, subject: string, parents: string[], mergesOnlyBase: boolean}[], files: string[] } | null)} [input.rangeSince]
  *   Commits (newest first, first-parent) and changed files from a reviewed commit to the head; null if it is not an ancestor; may throw.
  * @param {"copilot"|"local"} [input.review] The repo's review mode (worktree.config.json). `local` waits for no Copilot review: the owner chose it once.
+ * @param {boolean} [input.onRecord]  Local mode: a review is on record for the head; anything but true is a no.
  * @param {{ reason?: string, sha?: string, admin?: boolean }} [input.waive] Owner waiver: valid only for `sha`, and only for an admin.
- * @returns {{ ok: boolean, localReview?: boolean, waived?: boolean, ownerWaived?: boolean, waiverRefused?: boolean, fixOnly?: boolean, reviewed?: string, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
+ * @returns {{ ok: boolean, localReview?: boolean, waived?: boolean, ownerWaived?: boolean, waiverRefused?: boolean, unrecorded?: boolean, fixOnly?: boolean, reviewed?: string, moved?: boolean, requested?: boolean, failed?: boolean, reason: string }} `requested` is absent when unknown; `failed` means Copilot's run for the head ended badly; `moved` means the head is not the one cleared.
  */
-export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr, rangeSince, waive, review = "copilot" }) {
+export function copilotReviewVerdict({ reviews, head, expectedHead, headParents = [], mergesOnlyBase = false, timeline, runs, pushes, pr, rangeSince, waive, onRecord, review = "copilot" }) {
   if (!head) return { ok: false, reason: "no head sha to check" };
   if (expectedHead && expectedHead !== head) {
     return { ok: false, moved: true, reason: `head moved: cleared ${expectedHead}, PR is now at ${head}` };
   }
-  // Local mode: the owner switched Copilot review off for the repo, so there is no review to wait for.
-  // Still pinned to the head checked above, and the caller records it on the PR.
-  if (review === "local") return { ok: true, localReview: true, head, reason: `review is local for this repo; no Copilot review awaited for ${head}` };
+  // Pinned to the head checked above; the caller records the pass on the PR.
+  if (review === "local") return localReviewVerdict({ head, onRecord, waive });
   const mine = standing(reviews);
   if (mine.some((r) => r.commit_id === head)) return { ok: true, reason: `Copilot reviewed ${head}` };
 
@@ -163,13 +182,7 @@ export function copilotReviewVerdict({ reviews, head, expectedHead, headParents 
     if (fixOnly) return fixOnly;
   }
 
-  // Owner waiver: never silent, never floating. It names the head it was given for and an admin gave it.
-  if (waive) {
-    if (!String(waive.reason ?? "").trim()) return { ok: false, waiverRefused: true, reason: "a review waiver needs a non-empty reason" };
-    if (waive.sha !== head) return { ok: false, waiverRefused: true, reason: `waiver was given for ${waive.sha ?? "no sha"}, but the PR head is ${head}` };
-    if (waive.admin !== true) return { ok: false, waiverRefused: true, reason: "only a repository admin can waive the Copilot review" };
-    return { ok: true, ownerWaived: true, reason: `owner waived the Copilot review of ${head}: ${waive.reason.trim()}` };
-  }
+  if (waive) return ownerWaiver(waive, head);
 
   const why = rangeSince ? whyFixOnlyFailed(mine, head, rangeSince) : null;
   const more = why ? `; ${why}` : "";
