@@ -379,14 +379,19 @@ describe("the factory's allow rules", () => {
     assert.doesNotMatch(f.message, /job\.ts|worktree\.mjs/);
   });
   it("fails when an ask or a deny rule stops the commands all the same, and names it", () => {
-    for (const list of ["ask", "deny"]) for (const rule of ["Bash", "Bash(*)", "Bash(node *)", "Bash(node:*)", "Bash(node factory/bin/job.ts:*)", "Bash(* scripts/worktree.mjs *)"]) {
+    for (const list of ["ask", "deny"]) for (const rule of ["*", "B*", "Bash", "Bash(*)", "Bash(node *)", "Bash(node:*)", "Bash(node factory/bin/job.ts:*)", "Bash(* scripts/worktree.mjs *)", "Bash(node factory/bin/job.ts report:*)", "Bash(node factory/bin/job.ts queue *)", "Bash(node factory/bin/job.ts queue)"]) {
       const f = checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, [list]: ["Read(.env)", rule] } }) }));
       assert.equal(f.level, "fail", `${list} ${rule}`);
       assert.ok(f.message.includes(`${list}: ${rule}`), f.message);
     }
   });
-  it("is ok beside a rule for other commands, or for one subcommand the project keeps for a person", () => {
-    const deny = ["Read(.env)", "Bash(node other.ts:*)", "Bash(node)", "Bash(rm *)", "Bash(node factory/bin/job.ts reopen:*)", 3];
+  it("reads the ask and deny rules of settings.local.json too", () => {
+    const f = checkFactoryAllow(probe({ ...settings(all), ".claude/settings.local.json": JSON.stringify({ permissions: { ask: ["Bash(node *)"] } }) }));
+    assert.equal(f.level, "fail");
+    assert.match(f.message, /ask: Bash\(node \*\)/);
+  });
+  it("is ok beside a rule for other commands, or for a subcommand no run needs", () => {
+    const deny = ["Read(.env)", "Web*", "mcp__*", "Bash(node other.ts:*)", "Bash(node)", "Bash(rm *)", "Bash(*>*)", "Bash(*<*)", "Bash(* factory/bin/job.ts queue *)", "Bash(node factory/bin/job.ts reopen:*)", 3];
     assert.equal(checkFactoryAllow(probe({ ".claude/settings.json": JSON.stringify({ permissions: { allow: all, deny } }) })).level, "ok");
   });
   it("names all of them when the settings are absent, unreadable or hold no list", () => {

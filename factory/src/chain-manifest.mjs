@@ -83,7 +83,7 @@ export const STOP_HOOK_COMMAND = 'node "$CLAUDE_PROJECT_DIR/scripts/rungs-stop-h
  * The commands `/factory` runs, allowed for the whole session. The skill's own `allowed-tools` names the same
  * ones, but that grant ends with the turn that invoked it, and `/factory run` goes on in later turns (#203). Of the worktree engine
  * only `name` and `create`: among its others are commands that merge a PR, waive a review or remove a worktree. `job.ts` is allowed
- * whole, `merge` and `reject` too, since a run needs them; the spine's own guards refuse an illegal move, not this list.
+ * whole, `merge` and `reject` too: a run needs the one and talk mode the other. The spine's own guards refuse an illegal move, not this list.
  */
 export const FACTORY_ALLOW = [
   "Bash(node factory/bin/job.ts:*)",
