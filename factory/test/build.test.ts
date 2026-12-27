@@ -32,7 +32,7 @@ const ready: BuildFacts = {
 };
 
 function atBuild(): Job {
-  let j = transition(newJob(7, surface, now, "t"), "intake", config, "t", now);
+  let j = transition(newJob(7, [surface], now, "t"), "intake", config, "t", now);
   j = recordVerdict(j, "intake", "PROCEED", now, "low");
   return transition(j, "build", config, "t", now);
 }

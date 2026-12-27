@@ -11,12 +11,13 @@ import type { Clock } from "./clock.ts";
 import { postIntakeComment, type Posted } from "./intake-comment.ts";
 import { agentsJson, intakeArgs, intakePrompt, lastResult } from "./intake-launch.ts";
 import { launchStateOf, recordedIntake, recordIntake, writeAgentInput, type Decision, type IntakeResult } from "./intake-result.ts";
-import { surfaceOf, type IssueFacts } from "./intake.ts";
+import type { IssueFacts } from "./intake.ts";
 import { launchAgent } from "./launch.ts";
 import { acquireLock } from "./lock.ts";
 import type { Config, Stage, Verdict } from "./schemas.ts";
 import { transition } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
+import { surfacesForIntake } from "./surfaces.ts";
 
 export interface IntakeRunDeps extends Clock {
   /** `claude --version` stdout, or null when it cannot run. */
@@ -52,14 +53,11 @@ export function runIntake(
     const job = readJob(root, jobId(n));
     if (job.stage !== "intake") return { ok: false, reason: `the job is in ${job.stage}, not intake` };
     const launched = launchStateOf(job);
-    // The label may have been corrected since the job was created (that is what a mismatch asks
-    // for), so the comparison, risk floors and reviewer routing use the ticket's current surface.
-    const labelled = issue.labels.filter((l) => l.startsWith("surface:"));
-    const current = labelled.length === 1 ? surfaceOf(labelled) : null;
-    if (current === null || !config.surfaces.includes(current)) {
-      return { ok: false, reason: `needs exactly one valid surface:* label (one of ${config.surfaces.join(", ")}), found ${labelled.length === 0 ? "none" : labelled.join(", ")}` };
-    }
-    if (current !== job.surface) writeJob(root, { ...job, surface: current });
+    // The labels may have been corrected since the job was created (that is what a mismatch asks
+    // for), so the comparison, risk floors and reviewer routing use the ticket's current surfaces, with what its diffs added.
+    const { surfaces, problem } = surfacesForIntake(issue.labels, job, config);
+    if (problem !== null) return { ok: false, reason: problem };
+    if (surfaces.join() !== job.surfaces.join()) writeJob(root, { ...job, surfaces });
 
     const agentsFile = path.join(work, "agents.json");
     fs.writeFileSync(agentsFile, agentsJson(agent, config));

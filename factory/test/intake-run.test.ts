@@ -21,12 +21,12 @@ const issue: IssueFacts = { number: 7, state: "open", isPullRequest: false, labe
 function setup(): string {
   const root = tempDir("intake-run-test-");
   fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
-  createJob(root, transition(newJob(7, surface, now, "t"), "intake", config, "t", now));
+  createJob(root, transition(newJob(7, [surface], now, "t"), "intake", config, "t", now));
   return root;
 }
 
 const out = (so: unknown, extra: Record<string, unknown> = {}) => JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.0123, structured_output: so, ...extra });
-const answer = (over: Record<string, unknown> = {}) => ({ verdict: "PROCEED", risk: "low", surface, questions: [], reason: "", injection_suspected: false, ...over });
+const answer = (over: Record<string, unknown> = {}) => ({ verdict: "PROCEED", risk: "low", surfaces: [surface], questions: [], reason: "", injection_suspected: false, ...over });
 
 function deps(stdout: string | null, posts: string[] = [], version: string | null = "2.1.400 (Claude Code)"): IntakeRunDeps & { calls: string[][] } {
   const calls: string[][] = [];
@@ -37,12 +37,21 @@ describe("runIntake", () => {
   it("revalidates the current surface label and persists it before launching", () => {
     const other = config.surfaces[1] as string;
     const root = setup(); // the job was created with `surface`; the owner has since corrected the label
-    const r = runIntake(root, { ...issue, labels: [`surface:${other}`] }, null, config, deps(out(answer({ surface: other }))), now);
+    const r = runIntake(root, { ...issue, labels: [`surface:${other}`] }, null, config, deps(out(answer({ surfaces: [other] }))), now);
     assert.ok(r.ok && r.stage === "build");
-    assert.equal(readJob(root, "issue-7").surface, other);
+    assert.deepEqual(readJob(root, "issue-7").surfaces, [other]);
   });
-  it("a missing, duplicate or unknown surface label launches nothing", () => {
-    for (const labels of [[], [`surface:${surface}`, `surface:${config.surfaces[1]}`], ["surface:nope"]]) {
+  it("a reopened job keeps the surfaces an earlier diff added, with their floor, beside its current labels", () => {
+    const root = setup();
+    const j = readJob(root, "issue-7");
+    writeJob(root, { ...j, round: 2, budgetStart: 2, surfaces: ["schema", "security"], routes: [{ round: 1, reviewers: ["reviewer-security"], fromDiff: ["security"] }] });
+    const r = runIntake(root, { ...issue, labels: ["surface:ui"] }, null, config, deps(out(answer({ surfaces: ["ui"] }))), now);
+    assert.ok(r.ok && r.stage === "build");
+    const after = readJob(root, "issue-7");
+    assert.deepEqual([after.surfaces, after.risk], [["ui", "security"], "high"], "schema was a label, and is gone with it");
+  });
+  it("a missing or unknown surface label launches nothing", () => {
+    for (const labels of [[], ["surface:nope"], [`surface:${surface}`, "surface:nope"]]) {
       const root = setup(); const d = deps(out(answer()));
       const r = runIntake(root, { ...issue, labels }, null, config, d, now);
       assert.equal(r.ok, false);
@@ -196,6 +205,19 @@ describe("runIntake", () => {
     assert.ok(postRecordedIntake(root, 7, config, (b) => bodies.push(b), now).posted);
     assert.match(bodies[0] as string, /Real reason/);
     assert.equal(readJob(root, "issue-7").verdicts[0]?.raw, "intake-raw.json");
+  });
+  it("a comment can be posted again from a result saved when the agent named one surface", () => {
+    const root = setup();
+    const d = deps(out(answer({ verdict: "REJECT", reason: "Out of scope." })));
+    d.postComment = () => { throw new Error("boom"); };
+    assert.throws(() => runIntake(root, issue, null, config, d, now), /intake-post/);
+    const dir = path.join(root, "factory/jobs/issue-7");
+    const { surfaces: _, ...rest } = answer({ verdict: "REJECT", reason: "Out of scope." }) as Record<string, unknown>;
+    fs.writeFileSync(path.join(dir, "intake-raw.json"), out({ ...rest, surface }));
+    fs.rmSync(path.join(dir, "intake-comment-1.json"));
+    const bodies: string[] = [];
+    assert.deepEqual(postRecordedIntake(root, 7, config, (b) => bodies.push(b), now), { posted: true });
+    assert.match(bodies[0] as string, /Out of scope/);
   });
   it("post-only retry refuses a job with no recorded verdict", () => {
     const root = setup();

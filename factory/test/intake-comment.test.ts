@@ -14,9 +14,9 @@ const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.
 const now = new Date("2026-12-04T00:00:00Z");
 
 const result = (over: Partial<IntakeResult> = {}): IntakeResult => ({
-  verdict: "NEEDS-INFO", risk: "low", surface: "docs", questions: ["Which page?", "Which browser?"], reason: "", injection_suspected: false, ...over,
+  verdict: "NEEDS-INFO", risk: "low", surfaces: ["docs"], questions: ["Which page?", "Which browser?"], reason: "", injection_suspected: false, ...over,
 });
-const decision = (verdict: Decision["verdict"]): Decision => ({ verdict, risk: "low", overrides: [] });
+const decision = (verdict: Decision["verdict"]): Decision => ({ verdict, risk: "low", overrides: [], mismatch: null });
 
 describe("intakeComment template", () => {
   it("NEEDS-INFO posts the questions, numbered and quoted", () => {
@@ -41,8 +41,21 @@ describe("intakeComment template", () => {
     assert.doesNotMatch(body, /attacker prose/);
   });
   it("PROCEED posts nothing", () => assert.equal(intakeComment(decision("PROCEED"), result({ verdict: "PROCEED", questions: [] })), null));
-  it("an overridden NEEDS-INFO with no questions still explains itself", () => {
-    assert.match(intakeComment(decision("NEEDS-INFO"), result({ verdict: "PROCEED", questions: [] })) as string, /surface label/);
+  const mismatch = { read: ["ui", "security"], marked: ["ui"], missing: ["security"] };
+  it("a surface the labels lack is named with both sides and what to do, when the agent asked nothing (#116)", () => {
+    const body = intakeComment({ ...decision("NEEDS-INFO"), mismatch }, result({ verdict: "PROCEED", questions: [] })) as string;
+    assert.match(body, /^> Intake read this ticket as touching `ui`, `security`; the job is marked `ui`\. Add `surface:security`, or say why it does not apply\.$/m);
+    assert.match(body, /Reply on this issue, and intake will run again\./);
+  });
+  it("it is asked beside the agent's own questions too", () => {
+    const body = intakeComment({ ...decision("NEEDS-INFO"), mismatch }, result()) as string;
+    assert.match(body, /^> 2\. Which browser\?$/m);
+    assert.match(body, /the job is marked `ui`/);
+  });
+  it("questions that are nothing once defanged still leave a reason, and not a surface one", () => {
+    const body = intakeComment(decision("NEEDS-INFO"), result({ questions: ["@"] })) as string;
+    assert.match(body, /^> .*description/m);
+    assert.doesNotMatch(body, /label/);
   });
   it("a blank reason still posts a fixed rejection notice", () => {
     assert.match(intakeComment(decision("REJECT"), result({ verdict: "REJECT", questions: [], reason: "  " })) as string, /was rejected[\s\S]*> The ticket cannot be taken as written/);
@@ -84,11 +97,11 @@ describe("no links, no mentions, no live markdown", () => {
 describe("post after record, once", () => {
   function setup() {
     const root = tempDir("factory-");
-    createJob(root, transition(newJob(31, "docs", now, "t"), "intake", config, "t", now));
+    createJob(root, transition(newJob(31, ["docs"], now, "t"), "intake", config, "t", now));
     return root;
   }
   const run = (out: unknown) => ({ type: "result", subtype: "success", is_error: false, structured_output: out });
-  const needsInfo = () => run({ verdict: "NEEDS-INFO", risk: "low", surface: "docs", questions: ["Which page?"], reason: "", injection_suspected: false });
+  const needsInfo = () => run({ verdict: "NEEDS-INFO", risk: "low", surfaces: ["docs"], questions: ["Which page?"], reason: "", injection_suspected: false });
 
   it("the verdict is on the job before the post is made", () => {
     const root = setup();
@@ -128,7 +141,7 @@ describe("post after record, once", () => {
 
   it("PROCEED posts nothing and claims nothing", () => {
     const root = setup();
-    const r = recordIntake(root, 31, run({ verdict: "PROCEED", risk: "low", surface: "docs", questions: [], reason: "ok", injection_suspected: false }), config, now);
+    const r = recordIntake(root, 31, run({ verdict: "PROCEED", risk: "low", surfaces: ["docs"], questions: [], reason: "ok", injection_suspected: false }), config, now);
     assert.ok(r.recorded);
     const out = postIntakeComment(root, 31, r.verdictIndex, r.decision, r.result, () => assert.fail("posted"), now);
     assert.equal(out.posted, false);

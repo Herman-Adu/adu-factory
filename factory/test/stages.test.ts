@@ -5,7 +5,7 @@ import type { BuildFacts } from "../src/build.ts";
 import { ConfigSchema, JobSchema, type GateResult, type Job } from "../src/schemas.ts";
 import { IllegalMove, isTerminal, recordGate, recordVerdict, refusal, reopen, transition, verdictOf } from "../src/stages.ts";
 import { newJob } from "../src/store.ts";
-import { route } from "../src/route.ts";
+import { chooseReviewers, reviewersOf, route } from "../src/route.ts";
 import fs from "node:fs";
 
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
@@ -27,17 +27,17 @@ const gate = (job: Job, over: Partial<GateResult> = {}): Job =>
 
 /** queued job taken to the build stage through a stub intake. */
 function atBuild(surface = "contract"): Job {
-  let j = go(newJob(1, surface, t0, "test"), "intake");
+  let j = go(newJob(1, [surface], t0, "test"), "intake");
   j = recordVerdict(j, "intake", "PROCEED", t0, "low");
   return go(j, "build");
 }
 
 const approveAll = (job: Job): Job =>
-  route(job.surface, job.risk ?? "low", config).reviewers.reduce((j, r) => recordVerdict(j, r, "APPROVE", t0), job);
+  reviewersOf(job, config)!.reduce((j, r) => recordVerdict(j, r, "APPROVE", t0), job);
 
 describe("illegal moves are refused", () => {
   it("queued cannot jump straight to build", () => {
-    assert.throws(() => go(newJob(1, "contract", t0, "test"), "build"), IllegalMove);
+    assert.throws(() => go(newJob(1, ["contract"], t0, "test"), "build"), IllegalMove);
   });
 
   it("review needs a passing gate", () => {
@@ -59,13 +59,13 @@ describe("illegal moves are refused", () => {
   });
 
   it("a terminal job goes nowhere", () => {
-    let j = go(newJob(1, "contract", t0, "test"), "intake");
+    let j = go(newJob(1, ["contract"], t0, "test"), "intake");
     j = go(recordVerdict(j, "intake", "REJECT", t0), "rejected");
     assert.throws(() => go(j, "intake"), /terminal/);
   });
 
   it("intake cannot proceed without a verdict or a risk", () => {
-    const j = go(newJob(1, "contract", t0, "test"), "intake");
+    const j = go(newJob(1, ["contract"], t0, "test"), "intake");
     assert.throws(() => go(j, "build"), /PROCEED/);
     assert.throws(() => go(recordVerdict(j, "intake", "PROCEED", t0), "build"), /risk/);
   });
@@ -208,15 +208,70 @@ describe("rounds", () => {
 
 describe("routing", () => {
   it("adds reviewers by surface and by risk, without duplicates", () => {
-    assert.deepEqual(route("contract", "low", config).reviewers, ["reviewer-spec", "reviewer-standards"]);
-    assert.deepEqual(route("ui", "low", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux"]);
-    assert.deepEqual(route("security", "high", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-security"]);
+    assert.deepEqual(route(["contract"], "low", config).reviewers, ["reviewer-spec", "reviewer-standards"]);
+    assert.deepEqual(route(["ui"], "low", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux"]);
+    assert.deepEqual(route(["security"], "high", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-security"]);
+  });
+});
+
+describe("several surfaces", () => {
+  const mapped = ConfigSchema.parse({ ...config, surfacePaths: { security: ["src/auth/**"], schema: ["**/*.sql"], docs: ["docs/**"] } });
+  const inReview = (over: Partial<Job> = {}): Job => ({ ...newJob(1, ["ui"], t0, "test"), stage: "review", risk: "medium", ...over });
+
+  it("routes the reviewers of every surface, each once", () => {
+    assert.deepEqual(route(["ui", "security"], "medium", config).reviewers,
+      ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux", "reviewer-security"]);
+    assert.deepEqual(route(["ui", "security"], "high", config).reviewers.filter((r) => r === "reviewer-security").length, 1);
+  });
+
+  it("the changed files add a surface with its reviewer and its floor, and the round's reviewers go on record", () => {
+    const j = chooseReviewers(inReview(), ["src/page.ts", "src/auth/login.ts"], mapped).job;
+    assert.deepEqual([j.surfaces, j.risk], [["ui", "security"], "high"]);
+    assert.deepEqual(j.routes, [{ round: 1, reviewers: ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux", "reviewer-security"], fromDiff: ["security"] }]);
+  });
+
+  it("the diff never removes: a surface it added stays in the next round, when the path is no longer touched", () => {
+    const one = chooseReviewers(inReview(), ["src/auth/login.ts"], mapped).job;
+    const two = chooseReviewers({ ...one, round: 2 }, ["src/page.ts"], mapped).job;
+    assert.deepEqual(two.surfaces, ["ui", "security"]);
+    assert.ok(reviewersOf(two, mapped)!.includes("reviewer-security"));
+    assert.deepEqual(two.routes.map((r) => [r.round, r.fromDiff]), [[1, ["security"]], [2, []]]);
+  });
+
+  it("a second run in a round keeps one record for it, with everything the diff added", () => {
+    const one = chooseReviewers(inReview(), ["src/auth/login.ts"], mapped).job;
+    const again = chooseReviewers(one, ["src/auth/login.ts", "db/1.sql"], mapped).job;
+    assert.deepEqual(again.routes.map((r) => [r.round, r.fromDiff]), [[1, ["security", "schema"]]]);
+    assert.ok(reviewersOf(again, mapped)!.includes("reviewer-schema"));
+  });
+
+  it("a diff that adds nothing leaves the surfaces and the risk alone, with a map or without one", () => {
+    for (const [files, c] of [[["docs/a.md"], config], [["src/page.ts"], mapped]] as const) {
+      const j = chooseReviewers(inReview({ risk: "low" }), [...files], c).job;
+      assert.deepEqual([j.surfaces, j.risk, j.routes[0]!.fromDiff], [["ui"], "low", []]);
+      assert.deepEqual(j.routes[0]!.reviewers, route(["ui"], "low", c).reviewers);
+    }
+  });
+
+  it("the stage rules wait for the recorded reviewers, not for what routing would say now", () => {
+    let j = chooseReviewers(inReview(), ["src/auth/login.ts"], mapped).job;
+    for (const r of route(["ui"], "medium", config).reviewers) j = recordVerdict(j, r, "APPROVE", t0);
+    // `config` has no map, as if the map had gone since: the record still counts.
+    assert.match(refusal(j, "approve", config) ?? "", /waiting for reviewer-security/);
+    assert.equal(refusal(recordVerdict(j, "reviewer-security", "APPROVE", t0), "approve", config), null);
+  });
+
+  it("a round with no record has the reviewers of the job's surfaces and risk; no risk, none", () => {
+    assert.deepEqual(reviewersOf(inReview(), config), route(["ui"], "medium", config).reviewers);
+    const old = chooseReviewers(inReview(), ["src/auth/login.ts"], mapped).job;
+    assert.ok(reviewersOf({ ...old, round: 2 }, config)!.includes("reviewer-security"), "from the surfaces the diff added");
+    assert.equal(reviewersOf(inReview({ risk: null }), config), null);
   });
 });
 
 describe("reopen: the human-only way back from rejected", () => {
   const rejected = (): Job => {
-    let j = go(newJob(1, "contract", t0, "test"), "intake");
+    let j = go(newJob(1, ["contract"], t0, "test"), "intake");
     j = recordVerdict(j, "intake", "REJECT", t0);
     return go(j, "rejected");
   };
@@ -239,7 +294,7 @@ describe("reopen: the human-only way back from rejected", () => {
   });
 
   it("clears the rejected round's risk, so intake PROCEED must classify again", () => {
-    let j = go(newJob(1, "contract", t0, "test"), "intake");
+    let j = go(newJob(1, ["contract"], t0, "test"), "intake");
     j = go(recordVerdict(j, "intake", "REJECT", t0, "high"), "rejected");
     assert.equal(j.risk, "high");
     const re = reopen(j, "fp", "herman", t1);
@@ -262,7 +317,7 @@ describe("reopen: the human-only way back from rejected", () => {
   });
 
   it("refuses every other stage, naming it", () => {
-    let j = go(newJob(1, "contract", t0, "test"), "intake");
+    let j = go(newJob(1, ["contract"], t0, "test"), "intake");
     assert.throws(() => reopen(j, "x", "h", t1), /this one is intake/);
     j = recordVerdict(j, "intake", "PROCEED", t0, "low");
     assert.throws(() => reopen(go(j, "build"), "x", "h", t1), /this one is build/);

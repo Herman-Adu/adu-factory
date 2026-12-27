@@ -1,6 +1,6 @@
 // bin/job: the only door to job.json.
 //
-//   node factory/bin/job.ts init <issue> <surface>       job in `queued`, no GitHub needed
+//   node factory/bin/job.ts init <issue> <surface>[,<surface>...]   job in `queued`, no GitHub needed
 //   node factory/bin/job.ts intake <issue>               checks the ticket + frontier, creates the job
 //   node factory/bin/job.ts create <issue>              job in `queued` for an open, labelled issue; refuses when no slot is free
 //   node factory/bin/job.ts queue                        one line per issue: action issue job stage note (read-only)
@@ -23,7 +23,7 @@
 //   node factory/bin/job.ts feedback <issue> [--by who]   needs-human -> build; the text is on stdin
 //   node factory/bin/job.ts reject <issue> [--by who]      needs-info|needs-human -> rejected; the reason is on stdin, posted on the issue, the PR closed, the queue and waiting labels removed; the issue stays open
 //   node factory/bin/job.ts answer <issue> [--by who]      needs-info: the answer is on stdin, posted on the issue; the queue then resumes the job
-//   node factory/bin/job.ts new-issue --surface <name>     a new feature: stdin is the title line, then the body; opens the issue labelled for the queue, prints its number
+//   node factory/bin/job.ts new-issue --surface <name>[,<name>...]   a new feature: stdin is the title line, then the body; opens the issue labelled for the queue, prints its number
 //   node factory/bin/job.ts summary [<issue>...]           one table: job, issue, stage, round, PR, cost, time, and a total
 //   node factory/bin/job.ts reconcile <issue>            human merged the PR: record merged, close the issue, remove the queue label, the worktree and branches (a dirty worktree and its branch are kept)
 //
@@ -52,19 +52,20 @@ import { branchDiff } from "../src/review-observe.ts";
 import { runReviews } from "../src/review-run.ts";
 import { classifyBlockers, isUnblocked } from "../src/frontier.ts";
 import * as gh from "../src/github.ts";
-import { checkIntake, surfaceOf } from "../src/intake.ts";
+import { checkIntake } from "../src/intake.ts";
 import { postIntakeComment } from "../src/intake-comment.ts";
 import { postRecordedIntake, runIntake } from "../src/intake-run.ts";
 import { recordIntake } from "../src/intake-result.ts";
 import { answerJob, feedback, newIssue, rejectJob } from "../src/human.ts";
 import { costOf, createRefusals, formatRow, hasReply, planQueue, slotRefusal, summaryTable } from "../src/queue.ts";
 import { reportLine } from "../src/report.ts";
-import { route } from "../src/route.ts";
+import { reviewersOf } from "../src/route.ts";
 import { Risk, Stage, Verdict, type Checks } from "../src/schemas.ts";
 import { loadAgents } from "../src/agents.ts";
 import { IllegalMove, recordVerdict, reopen, transition, type Facts } from "../src/stages.ts";
 import { JobExists, createJob, jobDir, jobExists, jobId, listJobs, loadChecks, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 import { stubVerdict } from "../src/stubs.ts";
+import { labelledSurfaces, parseSurfaces } from "../src/surfaces.ts";
 
 class Usage extends Error {}
 
@@ -103,9 +104,9 @@ async function main(argv: string[]): Promise<number> {
   switch (cmd) {
     case "init": {
       const n = issueArg(args[0]);
-      const surface = args[1];
-      if (!surface || !config.surfaces.includes(surface)) throw new Usage(`surface must be one of ${config.surfaces.join(", ")}`);
-      const job = newJob(n, surface, now, "init");
+      let surfaces: string[];
+      try { surfaces = parseSurfaces(args.slice(1).join(","), config); } catch (e) { throw new Usage((e as Error).message); }
+      const job = newJob(n, surfaces, now, "init");
       createJob(root, job);
       console.log(`${jobId(n)} created in queued`);
       return 0;
@@ -120,9 +121,9 @@ async function main(argv: string[]): Promise<number> {
         console.error(`#${n} cannot be queued:\n- ${problems.join("\n- ")}`);
         return 3;
       }
-      const surface = surfaceOf(issue.labels) as string;
-      createJob(root, newJob(n, surface, now, "create"));
-      console.log(`${jobId(n)} created in queued, surface ${surface}`);
+      const { surfaces } = labelledSurfaces(issue.labels, config);
+      createJob(root, newJob(n, surfaces, now, "create"));
+      console.log(`${jobId(n)} created in queued, surfaces ${surfaces.join(", ")}`);
       return 0;
     }
 
@@ -161,10 +162,10 @@ async function main(argv: string[]): Promise<number> {
         }
         return 3;
       }
-      const surface = surfaceOf(issue.labels) as string;
-      let job = transition(newJob(n, surface, now, "intake"), "intake", config, "intake", now);
+      const { surfaces } = labelledSurfaces(issue.labels, config);
+      let job = transition(newJob(n, surfaces, now, "intake"), "intake", config, "intake", now);
       createJob(root, job);
-      console.log(`${jobId(n)} created, stage ${job.stage}, surface ${surface}`);
+      console.log(`${jobId(n)} created, stage ${job.stage}, surfaces ${surfaces.join(", ")}`);
       return 0;
     }
 
@@ -278,6 +279,9 @@ async function main(argv: string[]): Promise<number> {
         console.error(`review run refused, nothing recorded: ${r.reason}`);
         return 3;
       }
+      if (r.added.surfaces.length > 0) {
+        console.log(`the diff added: ${r.added.surfaces.join(", ")}${r.added.risk === null ? "" : ` (risk ${r.added.risk.from} -> ${r.added.risk.to})`}`);
+      }
       for (const v of r.reviews) console.log(`${v.agent}: ${v.verdict}${v.costUsd === null ? "" : `, cost $${v.costUsd}`}`);
       for (const f of r.failed) console.error(`${f.agent}: not recorded: ${f.reason}`);
       console.log(`${jobId(n)} is now ${r.stage}`);
@@ -352,7 +356,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
 
     case "list":
-      for (const j of listJobs(root)) console.log(`${jobId(j.issue)}\t${j.stage}\tround ${j.round}\t${j.surface}\t${j.risk ?? "-"}\t${costOf(j).toFixed(2)}`);
+      for (const j of listJobs(root)) console.log(`${jobId(j.issue)}\t${j.stage}\tround ${j.round}\t${j.surfaces.join(",")}\t${j.risk ?? "-"}\t${costOf(j).toFixed(2)}`);
       return 0;
 
     case "verdict": {
@@ -405,8 +409,9 @@ async function main(argv: string[]): Promise<number> {
 
     case "reviewers": {
       const job = readJob(root, jobId(issueArg(args[0])));
-      if (job.risk === null) throw new IllegalMove(job.stage, job.stage, "no risk yet: run intake first");
-      console.log(route(job.surface, job.risk, config).reviewers.join("\n"));
+      const reviewers = reviewersOf(job, config);
+      if (reviewers === null) throw new IllegalMove(job.stage, job.stage, "no risk yet: run intake first");
+      console.log(reviewers.join("\n"));
       return 0;
     }
 
@@ -459,9 +464,9 @@ async function main(argv: string[]): Promise<number> {
     }
 
     case "new-issue": {
-      const surface = flag(args, "surface");
-      if (!surface || surface.startsWith("--")) throw new Usage("new-issue needs --surface <name>");
-      const spec = newIssue(fs.readFileSync(0, "utf8"), surface, config);
+      const surfaces = flag(args, "surface");
+      if (!surfaces || surfaces.startsWith("--")) throw new Usage("new-issue needs --surface <name>[,<name>...]");
+      const spec = newIssue(fs.readFileSync(0, "utf8"), surfaces, config);
       console.log(gh.createIssue(gh.repoOf(root), spec.title, spec.body, spec.labels, root));
       return 0;
     }

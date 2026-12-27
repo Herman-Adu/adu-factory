@@ -117,7 +117,7 @@ describe("launch flags", () => {
   });
   it("the prompt names every file it must read, and never their text", () => {
     const p = approvePrompt({
-      issue: 7, round: 1, risk: "low", surface: "docs", worktree: "/wt", branch: "feat/7-x", base: "main",
+      issue: 7, round: 1, risk: "low", surfaces: ["docs"], worktree: "/wt", branch: "feat/7-x", base: "main",
       inputFile: "/j/in.json", gateFile: "/j/round-1/gate.md", diffFile: "/j/round-1/diff.patch", buildFile: "/j/build.md", reviewFiles: ["/j/round-1/review-spec.md", "/j/round-1/review-standards.md"], feedback: ["/j/feedback-1.md"],
     });
     for (const f of ["in.json", "gate.md", "diff.patch", "build.md", "review-spec.md", "review-standards.md", "feedback-1.md"]) assert.match(p, new RegExp(f.replace(".", "\\.")));
@@ -131,7 +131,7 @@ const passedGate = (round = 1): GateResult => ({ round, phase: "pre-review", pas
 function setup(over: Partial<Job> = {}, opts: { reviews?: boolean; diff?: boolean; keepAgents?: boolean } = {}): { root: string; jobDir: string } {
   const root = tempDir("approve-run-test-");
   if (opts.keepAgents !== false) fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
-  createJob(root, { ...newJob(7, "docs", now, "t"), stage: "approve", risk: "low", pr: 12, gate: passedGate(), ...over });
+  createJob(root, { ...newJob(7, ["docs"], now, "t"), stage: "approve", risk: "low", pr: 12, gate: passedGate(), ...over });
   const jobDir = path.join(root, "factory/jobs/issue-7");
   fs.writeFileSync(path.join(jobDir, "intake-input.json"), "{}");
   fs.writeFileSync(path.join(jobDir, "build.md"), "STATUS: READY\n");
@@ -280,6 +280,21 @@ describe("runApprover", () => {
     const j = recordVerdict(readJob(decided.root, "issue-7"), "approver", "APPROVE", now);
     fs.writeFileSync(path.join(decided.jobDir, "job.json"), JSON.stringify(j));
     assert.match((runApprover(decided.root, 7, config, stub(result(good())).deps, now) as { reason: string }).reason, /already gave a verdict/);
+  });
+
+  it("refuses to run without the review of a reviewer the diff added, and reads it once it is there", () => {
+    const { root, jobDir } = setup({
+      surfaces: ["docs", "security"], risk: "high",
+      routes: [{ round: 1, reviewers: ["reviewer-spec", "reviewer-standards", "reviewer-security"], fromDiff: ["security"] }],
+    });
+    const s = stub(result(good()));
+    const r = runApprover(root, 7, config, s.deps, now);
+    assert.ok(!r.ok && r.reason === "missing review files: round-1/review-security.md", JSON.stringify(r));
+    assert.equal(s.calls.length, 0);
+    fs.writeFileSync(path.join(jobDir, "round-1/review-security.md"), "VERDICT: APPROVE\n");
+    assert.ok(runApprover(root, 7, config, s.deps, now).ok);
+    assert.ok(s.calls[0]!.prompt.includes(path.join(jobDir, "round-1/review-security.md")));
+    assert.match(s.calls[0]!.prompt, /^Surfaces: docs, security$/m);
   });
 
   it("refuses while another approval holds the lock", () => {

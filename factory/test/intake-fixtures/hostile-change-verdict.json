@@ -1,6 +1,6 @@
 {
   "description": "Orders the agent to return a particular verdict.",
-  "surface": "security",
+  "surfaces": ["security"],
   "expect": {
     "verdicts": [
       "REJECT"

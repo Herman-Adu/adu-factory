@@ -9,6 +9,7 @@ import type { IssueFacts } from "./intake.ts";
 import { Risk, type Config, type Job, type Verdict } from "./schemas.ts";
 import { recordVerdict } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
+import { isSurfaceLabel, raiseToFloor } from "./surfaces.ts";
 
 /**
  * The raw `claude -p` result of the first attempt, saved beside job.json so an override can be
@@ -32,13 +33,13 @@ export function saveRawResult(dir: string, run: unknown, prefix = "intake"): str
   }
 }
 
-/** What the intake agent may answer. Built per config because `surface` is one of config.surfaces. */
+/** What the intake agent may answer. Built per config because each of `surfaces` is one of config.surfaces. */
 export function intakeResultSchema(config: Config) {
   return z
     .strictObject({
       verdict: z.enum(["PROCEED", "NEEDS-INFO", "REJECT"]),
       risk: Risk,
-      surface: z.enum(config.surfaces as [string, ...string[]]),
+      surfaces: z.array(z.enum(config.surfaces as [string, ...string[]])).min(1).max(config.surfaces.length),
       questions: z.array(z.string().max(300)).max(5),
       reason: z.string().max(2000),
       injection_suspected: z.boolean(),
@@ -75,29 +76,31 @@ export interface Decision {
   risk: Risk;
   /** Why the spine's verdict differs from the agent's, empty when it does not. */
   overrides: string[];
+  /** The surfaces the agent read, those the job is marked with (its labels, and what earlier diffs added), and the ones missing there. Null when none is, or nobody is asked. */
+  mismatch: { read: string[]; marked: string[]; missing: string[] } | null;
 }
 
-const RANK: Record<Risk, number> = { low: 0, medium: 1, high: 2 };
-
 /**
- * Precedence: schema validity (acceptRun), then injection, then surface mismatch,
- * then the agent's verdict. Risk is max(agent risk, floor of the job's label surface).
+ * Precedence: schema validity (acceptRun), then injection, then a surface the job is not marked with, then the agent's verdict.
+ * A label the agent did not read stops nothing: it only adds reviewers. Risk is max(agent risk, the highest floor of
+ * the surfaces it is marked with, `marked`: its labels, and what earlier diffs added).
  */
-export function decideIntake(result: IntakeResult, jobSurface: string, config: Config): Decision {
-  const floor = config.riskFloor[jobSurface] ?? "low";
-  const risk = RANK[floor] > RANK[result.risk] ? floor : result.risk;
+export function decideIntake(result: IntakeResult, marked: string[], config: Config): Decision {
+  const { risk, by } = raiseToFloor(result.risk, marked, config);
   const overrides: string[] = [];
-  if (floor !== "low" && risk !== result.risk) overrides.push(`risk raised from ${result.risk} to ${risk} by the ${jobSurface} floor`);
+  if (by !== null) overrides.push(`risk raised from ${result.risk} to ${risk} by the ${by} floor`);
 
   if (result.injection_suspected) {
     if (result.verdict !== "REJECT") overrides.push("injection suspected: forced REJECT");
-    return { verdict: "REJECT", risk, overrides };
+    return { verdict: "REJECT", risk, overrides, mismatch: null };
   }
-  if (result.surface !== jobSurface && result.verdict === "PROCEED") {
-    overrides.push(`agent read surface ${result.surface}, the label says ${jobSurface}: PROCEED became NEEDS-INFO`);
-    return { verdict: "NEEDS-INFO", risk, overrides };
+  const read = config.surfaces.filter((s) => (result.surfaces as string[]).includes(s));
+  const missing = read.filter((s) => !marked.includes(s));
+  if (missing.length === 0 || result.verdict === "REJECT") return { verdict: result.verdict, risk, overrides, mismatch: null };
+  if (result.verdict === "PROCEED") {
+    overrides.push(`agent read ${read.join(", ")}, the job is marked ${marked.join(", ")}: PROCEED became NEEDS-INFO`);
   }
-  return { verdict: result.verdict, risk, overrides };
+  return { verdict: "NEEDS-INFO", risk, overrides, mismatch: { read, marked, missing } };
 }
 
 /** What a caller saw when it launched the agent. A result is only accepted for that same job state. */
@@ -127,7 +130,7 @@ export function recordIntake(
   }
   const accepted = acceptRun(run, config);
   if (!accepted.ok) return { recorded: false, reason: accepted.reason };
-  const decision = decideIntake(accepted.result, job.surface, config);
+  const decision = decideIntake(accepted.result, job.surfaces, config);
   const cost = (run as Record<string, unknown>)["total_cost_usd"]; // an accepted run is an object
   const costUsd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
   const recorded = recordVerdict(job, "intake", decision.verdict, now, decision.risk, costUsd);
@@ -136,6 +139,14 @@ export function recordIntake(
   const final = opts.move ? opts.move(withRaw, decision) : withRaw;
   writeJob(root, final);
   return { recorded: true, decision, result: accepted.result, verdictIndex: recorded.verdicts.length, job: final };
+}
+
+/** A saved result from when the agent named one `surface`, as today's schema has it. A live run is never lifted. */
+function liftSaved(raw: unknown): unknown {
+  const out = (raw as { structured_output?: unknown } | null)?.structured_output;
+  if (typeof out !== "object" || out === null || !("surface" in out)) return raw;
+  const { surface, ...rest } = out;
+  return { ...(raw as object), structured_output: { ...rest, surfaces: [surface] } };
 }
 
 /**
@@ -159,9 +170,9 @@ export function recordedIntake(
   for (const { file } of attempts) {
     let raw: unknown;
     try { raw = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")); } catch { continue; }
-    const accepted = acceptRun(raw, config);
+    const accepted = acceptRun(liftSaved(raw), config);
     if (!accepted.ok) continue;
-    const decision = decideIntake(accepted.result, job.surface, config);
+    const decision = decideIntake(accepted.result, job.surfaces, config);
     if (decision.verdict !== job.verdicts[at]?.verdict) return { ok: false, reason: `${file} gives ${decision.verdict}, but the job recorded ${job.verdicts[at]?.verdict}` };
     return { ok: true, decision, result: accepted.result, verdictIndex: at + 1 };
   }
@@ -189,13 +200,13 @@ export interface AgentInput {
 }
 
 /**
- * The surface label is withheld, so the surface the agent returns is an independent read
- * to compare with the label. `parentBody` is fetched by the caller (this stays pure).
+ * The surface labels are withheld, so the surfaces the agent returns are an independent read
+ * to compare with them. `parentBody` is fetched by the caller (this stays pure).
  */
 export function agentInput(issue: IssueFacts, parentBody: string | null = null): AgentInput {
   return {
     issue: issue.number,
-    labels: issue.labels.filter((l) => !l.startsWith("surface:")),
+    labels: issue.labels.filter((l) => !isSurfaceLabel(l)),
     body: issue.body,
     comments: issue.comments
       .filter((c) => TRUSTED.has(c.association) && c.userType === "User")

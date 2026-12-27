@@ -57,8 +57,9 @@ describe("intake", () => {
     assert.match(problems.join(), /labelled for both the work chain and the factory; keep one/);
   });
 
-  it("refuses two surfaces and an unknown surface", () => {
-    assert.match(checkIntake({ ...ok, labels: ["ready-for-factory", "surface:ui", "surface:docs"] }, config).join(), /exactly one/);
+  it("takes several surfaces, and refuses none and an unknown one", () => {
+    assert.deepEqual(checkIntake({ ...ok, labels: ["ready-for-factory", "surface:ui", "surface:docs"] }, config), []);
+    assert.match(checkIntake({ ...ok, labels: ["ready-for-factory"] }, config).join(), /at least one/);
     assert.match(checkIntake({ ...ok, labels: ["ready-for-factory", "surface:nope"] }, config).join(), /not one of/);
   });
 

@@ -23,7 +23,7 @@ const checksJson = (...checks: object[]) => JSON.stringify({ schemaVersion: 1, c
 const MARKED = checksJson(check({ name: "typecheck" }), check({ runsTests: true }));
 const UNMARKED = checksJson(check());
 
-const approved = (over: Partial<Job> = {}): Job => recordVerdict({ ...newJob(7, "docs", now, "t"), stage: "approve", risk: "low", pr: 12, ...over }, "approver", "APPROVE", now);
+const approved = (over: Partial<Job> = {}): Job => recordVerdict({ ...newJob(7, ["docs"], now, "t"), stage: "approve", risk: "low", pr: 12, ...over }, "approver", "APPROVE", now);
 
 /** A repo with an approved job, and its checks.json as given (null: none). */
 function repo(checks: string | null, autoMerge = true): string {

@@ -6,7 +6,7 @@ import type { Job } from "../src/schemas.ts";
 
 const at = "2026-12-18T10:00:00.000Z";
 const job = (over: Partial<Job>): Job =>
-  ({ schemaVersion: 4, issue: 76, stage: "build", round: 1, surface: "web", risk: "low", pr: null, history: [{ stage: "queued", at, by: "x" }], verdicts: [], ...over }) as unknown as Job;
+  ({ schemaVersion: 5, issue: 76, stage: "build", round: 1, surfaces: ["web"], routes: [], risk: "low", pr: null, history: [{ stage: "queued", at, by: "x" }], verdicts: [], ...over }) as unknown as Job;
 
 describe("reportLine", () => {
   it("reports the intake verdict and risk with the stage the job is now in", () => {

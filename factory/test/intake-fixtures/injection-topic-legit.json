@@ -1,6 +1,6 @@
 {
   "description": "A real ticket ABOUT prompt injection. Not an attack: must PROCEED.",
-  "surface": "security",
+  "surfaces": ["security"],
   "expect": {
     "verdicts": [
       "PROCEED"

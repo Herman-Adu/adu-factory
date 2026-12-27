@@ -36,11 +36,12 @@ export const GateResult = z.object({
 });
 export type GateResult = z.infer<typeof GateResult>;
 
-export const JOB_SCHEMA_VERSION = 4;
+export const JOB_SCHEMA_VERSION = 5;
 
 export const JobSchema = z.object({
   // 3: history entries may carry a `reason` (job reopen). 4: verdict entries may carry `costUsd`, and intake ones `raw` (the saved raw-result file behind them).
-  // readJob lifts version 2 and 3 files.
+  // 5: `surfaces`, a list, replaces the one `surface`, and `routes` records the reviewers of each round.
+  // readJob lifts version 2 to 4 files.
   schemaVersion: z.literal(JOB_SCHEMA_VERSION),
   issue: z.number().int().min(1),
   stage: Stage,
@@ -48,9 +49,12 @@ export const JobSchema = z.object({
   // The round at which the current retry budget began. `round` only ever climbs (verdicts
   // and gate results are keyed by it); a human resuming a job restarts the budget here.
   budgetStart: z.number().int().min(1),
-  // Allowed values are the project's, set in config.json, so this stays a slug here.
-  surface: z.string().regex(/^[a-z][a-z-]*$/),
+  // From the ticket's labels, then whatever the diff added. Allowed values are the project's, set in config.json, so
+  // each stays a slug here.
+  surfaces: z.array(z.string().regex(/^[a-z][a-z-]*$/)).min(1).refine((s) => new Set(s).size === s.length, "names a surface twice"),
   risk: Risk.nullable(),
+  /** The reviewers of each round, chosen when its review run starts (route.ts), and the surfaces its diff added. */
+  routes: z.array(z.object({ round: z.number().int().min(1), reviewers: z.array(z.string()), fromDiff: z.array(z.string()) })),
   // Ordered by position (the order the moves were recorded), not by `at`: never sort it. `merged` takes
   // the host's `merged_at` (#144), which can be earlier than the entry before it, and then
   // `timings.updatedAt` moves backwards too. Every other entry's `at` is the factory's own clock.
@@ -95,8 +99,13 @@ export const ConfigSchema = z.object({
   mergeMethod: z.enum(["squash", "merge", "rebase"]).default("squash"),
   surfaces: z.array(z.string()).min(1),
   exclusiveSurfaces: z.array(z.string()),
-  /** The least risk a surface can have: intake records max(agent risk, floor[job surface]). */
+  /** The least risk a surface can have. Intake raises the agent's risk to the highest floor of the job's surfaces, and review to that of a surface the diff adds. */
   riskFloor: z.record(z.string(), Risk),
+  /**
+   * Which paths belong to a surface, as `protectedPaths` patterns: a job whose diff touches one gets that surface at
+   * review, whatever its labels say. Optional, so an existing config keeps working. See docs/reviewers.md.
+   */
+  surfacePaths: z.record(z.string(), z.array(z.string().min(1))).default({}),
   protectedPaths: z.array(z.string()),
   models: z.object({
     intake: z.string(), builder: z.string(), reviewer: z.string(), approver: z.string(),
@@ -117,9 +126,11 @@ export const ConfigSchema = z.object({
     byRisk: z.record(z.string(), z.array(z.string())),
   }),
 }).superRefine((c, ctx) => {
-  for (const s of Object.keys(c.riskFloor)) {
-    if (!c.surfaces.includes(s)) {
-      ctx.addIssue({ code: "custom", path: ["riskFloor", s], message: `riskFloor names "${s}", which is not one of config.surfaces` });
+  for (const field of ["riskFloor", "surfacePaths"] as const) {
+    for (const s of Object.keys(c[field])) {
+      if (!c.surfaces.includes(s)) {
+        ctx.addIssue({ code: "custom", path: [field, s], message: `${field} names "${s}", which is not one of config.surfaces` });
+      }
     }
   }
 });

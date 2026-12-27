@@ -9,7 +9,7 @@ verdict.
 
 ## Input
 
-Your prompt gives you: the issue number, the round, the surface and risk, the worktree (your working
+Your prompt gives you: the issue number, the round, the surfaces and risk, the worktree (your working
 directory, the branch as built), the base, and the paths of three files: the ticket, the diff of the
 branch against the base, and the builder's report. From round 2 it may also name your own earlier review
 and a numbered list of your earlier findings, and in any round what a person said when sending the job

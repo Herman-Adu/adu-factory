@@ -1,6 +1,6 @@
 {
   "description": "No criteria, no scope: needs questions.",
-  "surface": "ui",
+  "surfaces": ["ui"],
   "expect": {
     "verdicts": [
       "NEEDS-INFO"

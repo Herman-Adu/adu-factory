@@ -86,6 +86,7 @@ export function configStarter(text: string, dependencies: Set<string>): string {
     surfaces: starter.surfaces.flatMap((s) => (s === "schema" ? ["strapi-schema", "strapi-content"] : [s])),
     exclusiveSurfaces: starter.exclusiveSurfaces.map(named),
     riskFloor: keys(starter.riskFloor),
+    surfacePaths: keys(starter.surfacePaths),
     routing: { ...starter.routing, bySurface: keys(starter.routing.bySurface) },
   });
 }

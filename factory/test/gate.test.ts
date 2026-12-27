@@ -5,7 +5,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
-import { globToRegExp, protectedViolations, runGate, withGateLock } from "../src/gate.ts";
+import { protectedViolations, runGate, withGateLock } from "../src/gate.ts";
+import { globToRegExp } from "../src/glob.ts";
 
 describe("protected paths", () => {
   const patterns = ["factory/**", ".github/**", ".claude/**"];

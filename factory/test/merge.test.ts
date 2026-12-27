@@ -24,7 +24,7 @@ const gateResult = (over: Partial<GateResult> = {}): GateResult => ({ round: 1, 
 
 function setup(over: Partial<Job> = {}, approver: "APPROVE" | "ESCALATE" | null = "APPROVE"): string {
   const root = tempDir("merge-test-");
-  let job: Job = { ...newJob(7, "docs", now, "t"), stage: "approve", risk: "low", pr: 12, ...over };
+  let job: Job = { ...newJob(7, ["docs"], now, "t"), stage: "approve", risk: "low", pr: 12, ...over };
   if (approver !== null) job = recordVerdict(job, "approver", approver, now);
   createJob(root, job);
   return root;
@@ -337,7 +337,7 @@ describe("runMerge: refusals change nothing", () => {
     untouched(root, s, "approve");
   });
   it("mergeRefusal is the one rule", () => {
-    const j = recordVerdict({ ...newJob(7, "docs", now, "t"), stage: "approve", pr: 3 }, "approver", "APPROVE", now);
+    const j = recordVerdict({ ...newJob(7, ["docs"], now, "t"), stage: "approve", pr: 3 }, "approver", "APPROVE", now);
     assert.equal(mergeRefusal(j, on), null);
     assert.match(mergeRefusal(j, off) ?? "", /autoMerge is off/);
   });

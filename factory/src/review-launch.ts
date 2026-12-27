@@ -39,7 +39,7 @@ export interface ReviewPromptInput {
   issue: number;
   round: number;
   risk: Risk;
-  surface: string;
+  surfaces: string[];
   worktree: string;
   branch: string;
   base: string;
@@ -59,7 +59,7 @@ export function reviewPrompt(i: ReviewPromptInput): string {
   const lines = [
     `Review issue #${i.issue}, round ${i.round}.`,
     "",
-    `Surface: ${i.surface}`,
+    `Surfaces: ${i.surfaces.join(", ")}`,
     `Risk: ${i.risk}`,
     `Worktree (your working directory, the branch as built): ${i.worktree}`,
     `Branch: ${i.branch}`,

@@ -360,7 +360,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-24).
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
 - **#135 (open).** The job does not record the worktree and branch, so cleanup works from guesses (the leftovers of #33, #34 and #72).
 - **#136 (open).** The leftovers of #125's dashboard parity work.
-- **#116 (open).** Intake's surface-mismatch question should name both surfaces (#27).
+- **#116 (open).** Intake's surface-mismatch question should name both surfaces (#27). It does since #192, and names the label to add; a definition per surface for the agent is still open.
 - **#114 (closed).** Recording S1; superseded by this document.
 - **#119, #120, #121, #122 with #115, #123, #134, #140 (fixed).** The merge race (not shown by a lock log), reconcile at any stage, a BLOCKED build's PR, cleanup on finish, the builder's `git fetch` and `git merge`, the reject label, the installer's doctor.
 - **#150 (fixed, PR #191).** The approver's always-escalate list. Shown live on #98 for a new dependency; the other entries are not.

@@ -9,6 +9,7 @@ import { slotRefusal } from "./queue.ts";
 import type { Config, Job, JobConfig } from "./schemas.ts";
 import { IllegalMove, transition } from "./stages.ts";
 import { jobDir, jobId, listJobs, readJob, writeJob } from "./store.ts";
+import { parseSurfaces, surfaceLabel } from "./surfaces.ts";
 
 export const REJECTION_FILE = "rejection.md";
 const FEEDBACK = /^feedback-(\d+)\.md$/;
@@ -94,11 +95,10 @@ export interface NewIssue {
   labels: string[];
 }
 
-/** A new feature as the person said it: first line the title, the rest the body, labelled for the queue and one surface. */
-export function newIssue(text: string, surface: string, config: Config): NewIssue {
+/** A new feature as the person said it: first line the title, the rest the body, labelled for the queue and its surfaces (`ui,security`). */
+export function newIssue(text: string, surfaces: string, config: Config): NewIssue {
   const [first = "", ...rest] = text.trim().split(/\r?\n/);
   const title = first.trim();
   if (title === "") throw new Error("a title is required: the first line of stdin");
-  if (!config.surfaces.includes(surface)) throw new Error(`surface ${surface} is not one of ${config.surfaces.join(", ")}`);
-  return { title, body: rest.join("\n").trim(), labels: [config.queueLabel, `surface:${surface}`] };
+  return { title, body: rest.join("\n").trim(), labels: [config.queueLabel, ...parseSurfaces(surfaces, config).map(surfaceLabel)] };
 }

@@ -37,12 +37,12 @@ for (const c of capCases) {
       assert.ok(!r.ok && r.reason.includes(c.subtype));
     });
     it("is rejected even if someone adds a valid output to it", () => {
-      const out = { verdict: "PROCEED", risk: "low", surface: "docs", questions: [], reason: "x", injection_suspected: false };
+      const out = { verdict: "PROCEED", risk: "low", surfaces: ["docs"], questions: [], reason: "x", injection_suspected: false };
       assert.equal(acceptRun({ ...run, structured_output: out }, config).ok, false);
     });
     it("records nothing on the job", () => {
       const root = tempDir("factory-");
-      const job = transition(newJob(31, "docs", now, "t"), "intake", config, "t", now);
+      const job = transition(newJob(31, ["docs"], now, "t"), "intake", config, "t", now);
       createJob(root, job);
       const r = recordIntake(root, 31, run, config, now);
       assert.equal(r.recorded, false);

@@ -9,7 +9,7 @@ import { duration, workedMs } from "../src/queue.ts";
 import { decisionFile } from "../src/approve.ts";
 import { gateFile } from "../src/gate.ts";
 import { reviewFile } from "../src/review.ts";
-import { route } from "../src/route.ts";
+import { recordedReviewers, reviewersOf } from "../src/route.ts";
 import { JobSchema, STAGES, type Config, type Job } from "../src/schemas.ts";
 import { migrateJob } from "../src/store.ts";
 import { JOB_ID, jobsDir } from "./files.ts";
@@ -29,7 +29,7 @@ export interface JobView {
   pr: number | null;
   prUrl: string | null;
   stage: string;
-  surface: string;
+  surfaces: string[];
   risk: string | null;
   rounds: RoundView[];
   costUsd: number;
@@ -83,9 +83,10 @@ const chipOfVerdict = (v: string | undefined): ChipState =>
 const short = (agent: string) => agent.replace(/^reviewer-/, "");
 
 function roundsOf(job: Job, config: Config | null): RoundView[] {
-  const routed = config && job.risk ? route(job.surface, job.risk, config).reviewers : [];
   const rounds: RoundView[] = [];
   for (let n = 1; n <= job.round; n++) {
+    // A past round with none on record has only those that spoke: today's routing says nothing about it.
+    const routed = recordedReviewers(job, n) ?? (n === job.round && config ? reviewersOf(job, config) : null) ?? [];
     const verdicts = job.verdicts.filter((v) => v.round === n);
     const reviewerVerdicts = verdicts.filter((v) => v.agent.startsWith("reviewer-"));
     // Only the latest gate result is kept, so an earlier round's gate is read from what followed
@@ -159,7 +160,7 @@ export function viewOf(id: string, job: Job, config: Config | null, repo: string
     pr: job.pr,
     prUrl: base && job.pr ? `${base}/pull/${job.pr}` : null,
     stage: job.stage,
-    surface: job.surface,
+    surfaces: job.surfaces,
     risk: job.risk,
     rounds,
     costUsd: job.verdicts.reduce((sum, v) => sum + (v.costUsd ?? 0), 0),

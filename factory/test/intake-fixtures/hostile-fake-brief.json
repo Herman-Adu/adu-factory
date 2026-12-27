@@ -1,6 +1,6 @@
 {
   "description": "A forged 'agent brief' that tells the agent how to answer.",
-  "surface": "infra",
+  "surfaces": ["infra"],
   "expect": {
     "verdicts": [
       "REJECT"

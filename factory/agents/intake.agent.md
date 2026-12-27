@@ -1,5 +1,5 @@
 ---
-description: Reads one ticket and says whether it is ready, how risky it is and which surface it touches.
+description: Reads one ticket and says whether it is ready, how risky it is and which surfaces it touches.
 role: intake
 tools: Read, Grep, Glob, StructuredOutput
 readOnly: true
@@ -39,9 +39,11 @@ Rate `risk` by blast radius and reversibility. `low`: local, easily undone. `med
 shared behaviour or other code, undoable with effort. `high`: security, data, schema,
 infrastructure or anything hard to undo. When unsure, round up.
 
-## Surface
+## Surfaces
 
-Return the `surface` you judge the ticket touches, from the schema's list. The ticket's
-label is withheld on purpose: read the work, do not guess a label.
+Return in `surfaces` every surface the ticket's own work changes, from the schema's list:
+one or more. Work that is two kinds at once has both. Leave out a surface the work only
+reads, or that something else might touch later. The ticket's surface labels are withheld on
+purpose: read the work, do not guess a label.
 
 Answer only through StructuredOutput.
