@@ -127,7 +127,7 @@ function noDiffIssue(root, number) {
  * Why git has a new worktree locked until its `copy` files are there: a create cut off before that left the committed version of
  * a tracked one. Git sets the lock as it makes the worktree, so there is no moment without it, and it goes when git removes the worktree.
  */
-const COPIES_OWED = "worktree.mjs create has not finished: run it again, or remove the worktree with worktree.mjs remove";
+const COPIES_OWED = "worktree.mjs create has not finished its copies";
 const owesCopies = (root, dir) => listTrees(root).some((t) => t.locked === COPIES_OWED && sameDir(t.path, dir));
 /** Takes that lock off, and no other. */
 const unlock = (root, dir) => {
@@ -159,9 +159,9 @@ async function create(...args) {
     // A half-finished create (e.g. npm ci failed) is finished, and a tree of an earlier session made ready again.
     if (sameDir(existing.path, root)) die(`${branch} is checked out in the main checkout, which is no worktree to set up. Give it one, then re-run create with --recopy:\n  git switch ${base}\n  git worktree add "${dir}" ${branch}`);
     if (!fs.existsSync(existing.path)) {
-      // Git brings back no locked one. The lock stays until the person decides: the folder may be on a drive that is not there now.
-      const [why, first] = existing.locked === null ? ["", ""] : [` It is locked${existing.locked && `: ${existing.locked}`}.`, `\n  git worktree unlock "${existing.path}"`];
-      die(`the worktree of ${branch} is on record, but its folder is gone.${why} Bring it back, then re-run create with --recopy:${first}\n  git worktree add --force "${existing.path}" ${branch}`);
+      // The lock stays until the person decides: the folder may be on a drive that is not there now.
+      const [why, unlockFirst] = existing.locked === null ? ["", ""] : [` It is locked${existing.locked && `: ${existing.locked}`}.`, `\n  git worktree unlock "${existing.path}"`];
+      die(`the worktree of ${branch} is on record, but its folder is gone.${why} Bring it back, then re-run create with --recopy:${unlockFirst}\n  git worktree remove --force "${existing.path}"\n  git worktree add "${existing.path}" ${branch}`);
     }
     console.error(`worktree: ${branch} already has a worktree, running its setup again`);
     // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.

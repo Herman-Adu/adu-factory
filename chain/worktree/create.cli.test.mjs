@@ -203,13 +203,14 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     configure({ copy: ["tracked.txt"] });
     fs.writeFileSync(inRepo("tracked.txt"), "local");
     expect(create().status).toBe(0);
-    fs.rmSync(tree, { recursive: true, force: true });
+    fs.rmSync(path.dirname(tree), { recursive: true, force: true }); // with the folder it is in, git can end up with two records of it
     const res = create();
     expect(res.status).toBe(1);
     expect(res.stdout).toBe("");
 
     follow(res.stderr);
     expect(read(inTree("tracked.txt"))).toBe("local");
+    expect(fs.readdirSync(inRepo(".git/worktrees"))).toEqual(["feat-7-x"]);
   });
 
   it("says the same when the first create had not finished", () => {
@@ -221,6 +222,7 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     fs.writeFileSync(inRepo("tracked.txt"), "local");
     const res = create();
     expect(res.status).toBe(1);
+    expect(res.stderr).not.toMatch(/run it again|worktree\.mjs remove/); // neither works without the folder
 
     follow(res.stderr);
     expect(read(inTree("tracked.txt"))).toBe("local");
