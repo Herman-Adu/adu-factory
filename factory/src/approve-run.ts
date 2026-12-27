@@ -20,7 +20,7 @@ import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
 import { launchAgent } from "./launch.ts";
 import { acquireLock } from "./lock.ts";
 import { DIFF_FILE, reviewDir, reviewFile } from "./review.ts";
-import { route } from "./route.ts";
+import { reviewersOf } from "./route.ts";
 import type { Job, JobConfig, Stage, Verdict } from "./schemas.ts";
 import { recordVerdict, transition, verdictOf } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
@@ -72,7 +72,7 @@ export function runApprover(root: string, issue: number, config: JobConfig, deps
     if (!fs.existsSync(inputFile)) return { ok: false, reason: `${inputFile} is missing: the ticket the approver reads is written by the intake run` };
 
     // Every routed lens must have a review on disk: the approver reads all of them, never a subset.
-    const reviewFiles = route(launched.surface, risk, config).reviewers.map((r) => path.join(jobDir, reviewFile(launched.round, r)));
+    const reviewFiles = (reviewersOf(launched, config) ?? []).map((r) => path.join(jobDir, reviewFile(launched.round, r)));
     const absent = reviewFiles.filter((f) => !fs.existsSync(f));
     if (absent.length > 0) return { ok: false, reason: `missing review files: ${absent.map((f) => path.relative(jobDir, f).replaceAll("\\", "/")).join(", ")}` };
 
@@ -91,7 +91,7 @@ export function runApprover(root: string, issue: number, config: JobConfig, deps
     const agentsFile = path.join(work, "agents.json");
     fs.writeFileSync(agentsFile, agentsJson(agent, config, risk));
     const prompt = approvePrompt({
-      issue, round: launched.round, risk, surface: launched.surface, worktree: wt.path, branch: wt.branch, base: wt.base,
+      issue, round: launched.round, risk, surfaces: launched.surfaces, worktree: wt.path, branch: wt.branch, base: wt.base,
       inputFile, gateFile, diffFile, buildFile: fs.existsSync(buildFile) ? buildFile : null, reviewFiles, feedback: personFeedback(jobDir),
     });
 

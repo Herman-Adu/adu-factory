@@ -28,7 +28,7 @@ function sandbox(concurrency = config.concurrency) {
   return root;
 }
 const at = (root: string, issue: number, stage: Job["stage"], over: Partial<Job> = {}) => {
-  createJob(root, { ...newJob(issue, "contract", now, "test"), stage, ...over });
+  createJob(root, { ...newJob(issue, ["contract"], now, "test"), stage, ...over });
 };
 const cli = (root: string, args: string[], input = "") =>
   spawnSync(process.execPath, [bin, ...args], { env: { ...process.env, FACTORY_ROOT: root }, encoding: "utf8", input });
@@ -169,7 +169,7 @@ describe("reject", () => {
 
 describe("a job coming back to work needs a free slot", () => {
   const full = (n: number) => {
-    const jobs = Array.from({ length: n }, (_, i) => ({ ...newJob(i + 1, "contract", now, "t"), stage: "gate" as const }));
+    const jobs = Array.from({ length: n }, (_, i) => ({ ...newJob(i + 1, ["contract"], now, "t"), stage: "gate" as const }));
     return jobs;
   };
   const one = { ...config, concurrency: 1 };
@@ -206,7 +206,7 @@ describe("a job coming back to work needs a free slot", () => {
 
 describe("summary", () => {
   const job = (issue: number, over: Partial<Job>, cost?: number): Job => ({
-    ...newJob(issue, "contract", new Date("2026-12-14T10:00:00Z"), "t"),
+    ...newJob(issue, ["contract"], new Date("2026-12-14T10:00:00Z"), "t"),
     ...over,
     verdicts: cost === undefined ? [] : [{ agent: "builder", round: 1, verdict: "PROCEED", at: now.toISOString(), costUsd: cost }],
   });
@@ -254,7 +254,7 @@ describe("answerJob", () => {
   it("the posted answer is what the queue counts as a person's reply", () => {
     const root = sandbox();
     const at0 = new Date(Date.now() - 60_000);
-    createJob(root, { ...newJob(7, "contract", at0, "test"), stage: "needs-info", history: [{ stage: "needs-info", at: at0.toISOString(), by: "intake" }] });
+    createJob(root, { ...newJob(7, ["contract"], at0, "test"), stage: "needs-info", history: [{ stage: "needs-info", at: at0.toISOString(), by: "intake" }] });
     const posted: string[] = [];
     const job = answerJob(root, 7, "use the staging key", "herman", { postComment: (b) => posted.push(b) });
     const comment = { author: "herman", association: "OWNER", userType: "User", body: posted[0] as string, createdAt: new Date().toISOString() };
@@ -276,6 +276,12 @@ describe("newIssue", () => {
     assert.equal(n.title, "Add a dark mode");
     assert.equal(n.body, "Users want it.");
     assert.deepEqual(n.labels, ["ready-for-factory", "surface:ui"]);
+  });
+
+  it("labels it for every surface named", () => {
+    assert.deepEqual(newIssue("A sign-in page", "ui,security", config).labels, ["ready-for-factory", "surface:ui", "surface:security"]);
+    assert.throws(() => newIssue("A sign-in page", "ui,nope", config), /surface:nope/);
+    assert.throws(() => newIssue("A sign-in page", " , ", config), /surface/);
   });
 
   it("refuses an empty request and a surface the repo does not have", () => {

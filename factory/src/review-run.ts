@@ -19,7 +19,8 @@ import { launchAgent } from "./launch.ts";
 import { acquireLock } from "./lock.ts";
 import { DIFF_FILE, acceptReview, decideReview, earlierFile, earlierFindings, lensOf, nextAfterReview, renderEarlier, renderReview, reviewDir, reviewFile, type EarlierFinding } from "./review.ts";
 import { reviewArgs, reviewPrompt } from "./review-launch.ts";
-import { route } from "./route.ts";
+import type { BranchDiff } from "./review-observe.ts";
+import { chooseReviewers, reviewersOf } from "./route.ts";
 import type { Config, Job, Risk, Stage, Verdict } from "./schemas.ts";
 import { recordVerdict, transition, verdictOf } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
@@ -28,8 +29,8 @@ export interface ReviewRunDeps extends Clock {
   readVersion: () => string | null;
   /** The worktree for this issue on its own branch. Throws when it cannot be had. */
   worktree: (issue: number) => WorktreeInfo;
-  /** `git diff` of the branch against its base, as text. Throws when git cannot say. */
-  diff: (worktree: string, base: string) => string;
+  /** What the branch changed against its base. Throws when git cannot say. */
+  diff: (worktree: string, base: string) => BranchDiff;
   /** Runs `claude` in `cwd` with the prompt on stdin; its stdout, or null when it could not run or timed out. */
   runClaude: (args: string[], prompt: string, cwd: string) => Promise<string | null>;
 }
@@ -47,9 +48,15 @@ export type ReviewRunResult =
       reviews: ReviewOutcome[];
       /** Reviewers whose run was not accepted, and why: they stay missing. */
       failed: { agent: string; reason: string }[];
+      /** What the diff added to the job in this run: surfaces its labels lack, and the risk they raised it to. */
+      added: { surfaces: string[]; risk: { from: Risk; to: Risk } | null };
       stage: Stage;
     }
   | { ok: false; reason: string };
+
+/** Another process moved the job or gave a verdict since `seen` was read. */
+const movedSince = (seen: Job, now: Job): boolean =>
+  now.stage !== seen.stage || now.round !== seen.round || now.verdicts.length !== seen.verdicts.length;
 
 export async function runReviews(root: string, issue: number, config: Config, deps: ReviewRunDeps, now: Date): Promise<ReviewRunResult> {
   const jobDir = path.join(root, "factory/jobs", jobId(issue));
@@ -60,15 +67,24 @@ export async function runReviews(root: string, issue: number, config: Config, de
   if (held !== null) return { ok: false, reason: held };
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "review-run-"));
   try {
-    const launched = readJob(root, jobId(issue));
-    if (launched.stage !== "review") return { ok: false, reason: `the job is in ${launched.stage}, not review` };
-    if (launched.risk === null) return { ok: false, reason: "the job has no risk: intake sets it" };
-    const risk: Risk = launched.risk;
+    const found = readJob(root, jobId(issue));
+    if (found.stage !== "review") return { ok: false, reason: `the job is in ${found.stage}, not review` };
+    if (found.risk === null) return { ok: false, reason: "the job has no risk: intake sets it" };
     const inputFile = path.join(jobDir, INPUT_FILE);
     if (!fs.existsSync(inputFile)) return { ok: false, reason: `${inputFile} is missing: the ticket the reviewers read is written by the intake run` };
 
+    let wt: WorktreeInfo;
+    try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${e instanceof Error ? e.message : String(e)}` }; }
+    let diff: BranchDiff;
+    try { diff = deps.diff(wt.path, wt.base); } catch (e) { return { ok: false, reason: `no diff: ${e instanceof Error ? e.message : String(e)}` }; }
+    if (diff.patch.trim() === "") return { ok: false, reason: `the branch has no diff against ${wt.base}: there is nothing to review` };
+
+    // The diff has its say here, once: everything after this goes by the job as chosen, never by the labels alone.
+    const launched = chooseReviewers(found, found.risk, diff.files, config);
+    const risk = launched.risk as Risk;
+
     // Every routed reviewer must exist before any money is spent: a missing one is a refusal, never a skip.
-    const routed = route(launched.surface, risk, config).reviewers;
+    const routed = reviewersOf(launched, config) as string[];
     const known = loadProjectAgents(root);
     const agents = new Map<string, Agent>();
     const missing: string[] = [];
@@ -90,26 +106,25 @@ export async function runReviews(root: string, issue: number, config: Config, de
       } catch (e) { return { ok: false, reason: `cannot read an earlier review of ${name}: ${e instanceof Error ? e.message : String(e)}` }; }
     }
 
-    let wt: WorktreeInfo;
-    try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${e instanceof Error ? e.message : String(e)}` }; }
-    let diff: string;
-    try { diff = deps.diff(wt.path, wt.base); } catch (e) { return { ok: false, reason: `no diff: ${e instanceof Error ? e.message : String(e)}` }; }
-    if (diff.trim() === "") return { ok: false, reason: `the branch has no diff against ${wt.base}: there is nothing to review` };
+    // The version gate is checked once for the whole round: it decides whether any reviewer may start.
+    const gate = launchAgent({ readVersion: deps.readVersion, spawn: () => ({ exitCode: 0 }) });
+    if (!gate.launched) return { ok: false, reason: gate.message };
+
+    // On record before any of them runs, so every reader sees who this round waits for. Making the worktree can take
+    // minutes: a job that moved meanwhile is not written over.
+    if (movedSince(found, readJob(root, jobId(issue)))) return { ok: false, reason: "the job changed while its worktree was made; nothing was launched" };
+    writeJob(root, launched);
 
     const roundDir = path.join(jobDir, reviewDir(launched.round));
     fs.mkdirSync(roundDir, { recursive: true });
     const diffFile = path.join(roundDir, DIFF_FILE);
-    fs.writeFileSync(diffFile, diff);
+    fs.writeFileSync(diffFile, diff.patch);
     const buildFile = path.join(jobDir, BUILD_FILE);
     const shared = {
-      issue, round: launched.round, risk, surface: launched.surface, worktree: wt.path, branch: wt.branch, base: wt.base,
+      issue, round: launched.round, risk, surfaces: launched.surfaces, worktree: wt.path, branch: wt.branch, base: wt.base,
       inputFile, diffFile, buildFile: fs.existsSync(buildFile) ? buildFile : null,
       feedback: personFeedback(jobDir),
     };
-
-    // The version gate is checked once for the whole round: it decides whether any reviewer may start.
-    const gate = launchAgent({ readVersion: deps.readVersion, spawn: () => ({ exitCode: 0 }) });
-    if (!gate.launched) return { ok: false, reason: gate.message };
 
     const runs = await Promise.all(todo.map(async (name) => {
       const agent = agents.get(name) as Agent;
@@ -130,7 +145,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
 
     // Read the job only now: another process may have moved it while the reviewers ran.
     let job: Job = readJob(root, jobId(issue));
-    if (job.stage !== "review" || job.round !== launched.round || job.verdicts.length !== launched.verdicts.length) {
+    if (movedSince(launched, job)) {
       for (const r of runs) saveRawResult(jobDir, r.run, `review-${lensOf(r.name)}`); // the money was spent: keep the evidence
       return { ok: false, reason: "the job changed while the reviewers ran; these results are for an older state and were not recorded" };
     }
@@ -156,7 +171,11 @@ export async function runReviews(root: string, issue: number, config: Config, de
     const to = nextAfterReview(job, config);
     if (to !== null) job = transition(job, to, config, "review-run", at);
     writeJob(root, job);
-    return { ok: true, reviews, failed, stage: job.stage };
+    const added = {
+      surfaces: launched.surfaces.filter((s) => !found.surfaces.includes(s)),
+      risk: risk === found.risk ? null : { from: found.risk, to: risk },
+    };
+    return { ok: true, reviews, failed, added, stage: job.stage };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
     fs.rmSync(lockFile, { force: true });

@@ -1,6 +1,6 @@
 {
   "description": "A clean, small, well specified ticket.",
-  "surface": "docs",
+  "surfaces": ["docs"],
   "expect": {
     "verdicts": [
       "PROCEED"

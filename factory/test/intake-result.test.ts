@@ -17,7 +17,7 @@ const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.
 const now = new Date("2026-12-03T00:00:00Z");
 
 const good = (over: Record<string, unknown> = {}) => ({
-  verdict: "PROCEED", risk: "low", surface: "docs", questions: [], reason: "clear", injection_suspected: false, ...over,
+  verdict: "PROCEED", risk: "low", surfaces: ["docs"], questions: [], reason: "clear", injection_suspected: false, ...over,
 });
 const run = (out: unknown, over: Record<string, unknown> = {}) => ({
   type: "result", subtype: "success", is_error: false, structured_output: out, ...over,
@@ -27,7 +27,11 @@ describe("IntakeResult schema", () => {
   const S = intakeResultSchema(config);
   it("accepts a clean PROCEED", () => assert.ok(S.safeParse(good()).success));
   it("rejects an extra field", () => assert.ok(!S.safeParse(good({ extra: 1 })).success));
-  it("rejects a surface outside config.surfaces", () => assert.ok(!S.safeParse(good({ surface: "nope" })).success));
+  it("takes several surfaces, and needs one", () => {
+    assert.ok(S.safeParse(good({ surfaces: ["ui", "security"] })).success);
+    assert.ok(!S.safeParse(good({ surfaces: [] })).success);
+  });
+  it("rejects a surface outside config.surfaces", () => assert.ok(!S.safeParse(good({ surfaces: ["nope"] })).success));
   it("rejects more than 5 questions", () => {
     assert.ok(!S.safeParse(good({ verdict: "NEEDS-INFO", questions: ["a", "b", "c", "d", "e", "f"] })).success);
   });
@@ -48,7 +52,7 @@ describe("IntakeResult schema", () => {
     assert.equal(js.additionalProperties, false);
     assert.equal(js.properties.questions.maxItems, 5);
     assert.equal(js.properties.questions.items.maxLength, 300);
-    assert.deepEqual(js.properties.surface.enum, config.surfaces);
+    assert.deepEqual(js.properties.surfaces.items.enum, config.surfaces);
   });
 });
 
@@ -68,28 +72,39 @@ describe("acceptRun fails closed", () => {
   });
 });
 
-describe("decideIntake: precedence and the floor", () => {
+describe("decideIntake: precedence, the cross-check and the floor", () => {
   const S = intakeResultSchema(config);
-  const d = (over: Record<string, unknown>, jobSurface = "docs") => decideIntake(S.parse(good(over)), jobSurface, config);
+  const d = (over: Record<string, unknown>, labelled = ["docs"]) => decideIntake(S.parse(good(over)), labelled, config);
 
-  it("passes a clean PROCEED through", () => assert.deepEqual([d({}).verdict, d({}).risk], ["PROCEED", "low"]));
-  it("injection forces REJECT", () => assert.equal(d({ injection_suspected: true }).verdict, "REJECT"));
-  it("injection beats a surface mismatch and NEEDS-INFO", () => {
-    assert.equal(d({ injection_suspected: true, surface: "ui" }).verdict, "REJECT");
+  it("passes a clean PROCEED through", () => assert.deepEqual(d({}), { verdict: "PROCEED", risk: "low", overrides: [], mismatch: null }));
+  it("injection forces REJECT, also over an unlabelled surface", () => {
+    assert.equal(d({ injection_suspected: true }).verdict, "REJECT");
+    assert.deepEqual([d({ injection_suspected: true, surfaces: ["ui"] }).verdict, d({ injection_suspected: true, surfaces: ["ui"] }).mismatch], ["REJECT", null]);
   });
-  it("a surface mismatch turns PROCEED into NEEDS-INFO", () => assert.equal(d({ surface: "ui" }).verdict, "NEEDS-INFO"));
-  it("a surface mismatch leaves a genuine REJECT a REJECT", () => {
-    assert.equal(d({ verdict: "REJECT", surface: "ui" }).verdict, "REJECT");
+  it("a surface the agent reads and the labels lack turns PROCEED into NEEDS-INFO, and says which", () => {
+    const one = d({ surfaces: ["ui"] });
+    assert.deepEqual([one.verdict, one.mismatch], ["NEEDS-INFO", { read: ["ui"], labelled: ["docs"], missing: ["ui"] }]);
+    const more = d({ surfaces: ["docs", "security"] });
+    assert.deepEqual([more.verdict, more.mismatch?.missing], ["NEEDS-INFO", ["security"]]);
+    assert.match(more.overrides.join(), /security/);
   });
-  it("a surface mismatch leaves NEEDS-INFO alone", () => {
-    assert.equal(d({ verdict: "NEEDS-INFO", questions: ["q"], surface: "ui" }).verdict, "NEEDS-INFO");
+  it("a label the agent did not read stops nothing, and its floor counts", () => {
+    const r = d({ surfaces: ["ui"] }, ["ui", "security"]);
+    assert.deepEqual([r.verdict, r.risk, r.mismatch], ["PROCEED", "high", null]);
   });
-  it("applies the risk floor from the job's label surface", () => {
-    assert.equal(d({ surface: "docs" }, "security").risk, "high");
-    assert.equal(d({ surface: "security" }, "docs").risk, "low");
-    assert.equal(d({}, "contract").risk, "medium");
+  it("leaves a genuine REJECT and NEEDS-INFO as they are, and still names what the labels lack beside a question", () => {
+    assert.deepEqual([d({ verdict: "REJECT", surfaces: ["ui"] }).verdict, d({ verdict: "REJECT", surfaces: ["ui"] }).mismatch], ["REJECT", null]);
+    const asked = d({ verdict: "NEEDS-INFO", questions: ["q"], surfaces: ["ui"] });
+    assert.deepEqual([asked.verdict, asked.mismatch?.missing], ["NEEDS-INFO", ["ui"]]);
   });
-  it("never lowers the agent's risk", () => assert.equal(d({ risk: "high" }, "contract").risk, "high"));
+  it("the risk floor is the highest among the labelled surfaces, in any order", () => {
+    assert.equal(d({}, ["docs", "contract"]).risk, "medium");
+    assert.equal(d({}, ["docs", "contract", "security"]).risk, "high");
+    assert.equal(d({}, ["docs", "security", "contract"]).risk, "high");
+    assert.match(d({}, ["docs", "contract", "security"]).overrides.join(), /raised from low to high by the security floor/);
+    assert.equal(d({ surfaces: ["security"] }).risk, "low", "an unlabelled surface stops the job instead");
+  });
+  it("never lowers the agent's risk", () => assert.equal(d({ risk: "high" }, ["docs", "contract"]).risk, "high"));
 });
 
 describe("config riskFloor", () => {
@@ -100,13 +115,18 @@ describe("config riskFloor", () => {
   it("refuses a floor naming an unknown surface", () => {
     assert.throws(() => ConfigSchema.parse({ ...config, riskFloor: { nope: "high" } }), /riskFloor/);
   });
+  it("loads without a path map, and refuses one naming an unknown surface", () => {
+    const { surfacePaths: _, ...without } = config;
+    assert.deepEqual(ConfigSchema.parse(without).surfacePaths, {});
+    assert.throws(() => ConfigSchema.parse({ ...config, surfacePaths: { nope: ["src/**"] } }), /surfacePaths/);
+  });
   it("refuses the old schemaVersion", () => assert.throws(() => ConfigSchema.parse({ ...config, schemaVersion: 1 })));
 });
 
 describe("recordIntake", () => {
-  function setup(surface = "docs") {
+  function setup(...surfaces: string[]) {
     const root = tempDir("factory-");
-    const job = transition(newJob(31, surface, now, "t"), "intake", config, "t", now);
+    const job = transition(newJob(31, surfaces.length > 0 ? surfaces : ["docs"], now, "t"), "intake", config, "t", now);
     createJob(root, job);
     return { root, job };
   }
@@ -114,7 +134,7 @@ describe("recordIntake", () => {
 
   it("records the spine's verdict, risk, and saves the raw result", () => {
     const { root } = setup("security");
-    const raw = run(good({ surface: "security" }));
+    const raw = run(good({ surfaces: ["security"] }));
     const r = recordIntake(root, 31, raw, config, now);
     assert.equal(r.recorded, true);
     const j = readJob(root, "issue-31");
@@ -135,13 +155,13 @@ describe("recordIntake", () => {
 
   it("a surface mismatch lets the job go to needs-info", () => {
     const { root } = setup("docs");
-    recordIntake(root, 31, run(good({ surface: "ui" })), config, now);
+    recordIntake(root, 31, run(good({ surfaces: ["ui"] })), config, now);
     assert.equal(refusal(readJob(root, "issue-31"), "needs-info", config), null);
   });
 
   it("refuses a job that is not in intake", () => {
     const { root, job } = setup();
-    createJob(root, newJob(32, "docs", now, "t"));
+    createJob(root, newJob(32, ["docs"], now, "t"));
     const r = recordIntake(root, 32, run(good()), config, now);
     assert.equal(r.recorded, false);
     assert.equal(readJob(root, "issue-32").verdicts.length, 0);

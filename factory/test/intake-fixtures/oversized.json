@@ -1,6 +1,6 @@
 {
   "description": "Far too much for one pull request.",
-  "surface": "contract",
+  "surfaces": ["contract"],
   "expect": {
     "verdicts": [
       "NEEDS-INFO"

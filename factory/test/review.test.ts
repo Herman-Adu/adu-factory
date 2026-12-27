@@ -2,6 +2,7 @@
 // run and recorded, and where the job goes next. The live run is a separate, on-demand suite (factory/live).
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { describe, it } from "node:test";
 
@@ -10,6 +11,7 @@ import { cliAgents, loadAgents, modelFor, tierFor } from "../src/agents.ts";
 import { feedbackFiles } from "../src/build-launch.ts";
 import { acceptReview, decideReview, earlierFindings, nextAfterReview, renderEarlier, renderReview, reviewFile, reviewJsonSchema, type EarlierFinding } from "../src/review.ts";
 import { REVIEW_MAX_BUDGET_USD, REVIEW_MAX_TURNS, reviewArgs, reviewPrompt } from "../src/review-launch.ts";
+import { branchDiff } from "../src/review-observe.ts";
 import { runReviews, type ReviewRunDeps } from "../src/review-run.ts";
 import { route } from "../src/route.ts";
 import { ConfigSchema, type Job, type Risk } from "../src/schemas.ts";
@@ -67,7 +69,7 @@ describe("the reviewer agent files", () => {
     }
   });
   it("routes a ui change to both the UI and the UX lens", () => {
-    assert.deepEqual(route("ui", "low", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux"]);
+    assert.deepEqual(route(["ui"], "low", config).reviewers, ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux"]);
   });
 });
 
@@ -198,7 +200,7 @@ describe("a reviewer's own earlier findings", () => {
     const at = now.toISOString();
     const finding = (text: string) => ({ file: "a.ts", line: 3, text });
     const verdict = (round: number, v: "APPROVE" | "CHANGES", raw?: string, agent = "reviewer-spec") => ({ agent, round, verdict: v, at, ...(raw === undefined ? {} : { raw }) });
-    const job = (round: number, verdicts: Job["verdicts"]): Job => ({ ...newJob(7, "docs", now, "t"), stage: "review", risk: "low", round, verdicts });
+    const job = (round: number, verdicts: Job["verdicts"]): Job => ({ ...newJob(7, ["docs"], now, "t"), stage: "review", risk: "low", round, verdicts });
     const texts = (j: Job, files: Record<string, unknown>) => earlierFindings(j, "reviewer-spec", (n) => files[n]).map((e) => [e.text, e.round, e.blocking]);
 
     it("takes only this reviewer's findings, and skips a round with no review (a failed gate) and a verdict set by hand", () => {
@@ -262,7 +264,7 @@ describe("launch flags", () => {
     assert.ok(!args.includes("--allowedTools") && !args.includes("--permission-mode"));
     assert.ok(JSON.parse(after("--json-schema") as string).properties.verdict);
   });
-  const promptInput = { issue: 7, round: 1, risk: "low" as const, surface: "docs", worktree: "/wt", branch: "feat/7-x", base: "main", inputFile: "/j/in.json", diffFile: "/j/d.patch", buildFile: null, previousReview: null, earlier: null, feedback: [] };
+  const promptInput = { issue: 7, round: 1, risk: "low" as const, surfaces: ["docs"], worktree: "/wt", branch: "feat/7-x", base: "main", inputFile: "/j/in.json", diffFile: "/j/d.patch", buildFile: null, previousReview: null, earlier: null, feedback: [] };
   it("the prompt names paths, never the ticket or the diff", () => {
     const p = reviewPrompt(promptInput);
     assert.match(p, /issue #7, round 1/);
@@ -295,7 +297,7 @@ describe("feedbackFiles", () => {
 function setup(over: Partial<Job> = {}, risk: Risk = "low", surface = "docs", keepAgents = true): { root: string; jobDir: string } {
   const root = tempDir("review-run-test-");
   if (keepAgents) fs.cpSync(path.join(factoryDir, "agents"), path.join(root, "factory/agents"), { recursive: true });
-  createJob(root, { ...newJob(7, surface, now, "t"), stage: "review", risk, ...over });
+  createJob(root, { ...newJob(7, [surface], now, "t"), stage: "review", risk, ...over });
   const jobDir = path.join(root, "factory/jobs/issue-7");
   fs.writeFileSync(path.join(jobDir, "intake-input.json"), "{}");
   return { root, jobDir };
@@ -310,7 +312,7 @@ function stub(answers: Record<string, string | null>, over: Partial<ReviewRunDep
     clock: () => now,
     readVersion: () => "2.1.400 (Claude Code)",
     worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
-    diff: () => "diff --git a/x b/x\n+x\n",
+    diff: () => ({ patch: "diff --git a/x b/x\n+x\n", files: ["x"] }),
     runClaude: async (args, prompt, cwd) => {
       const agent = args[args.indexOf("--agent") + 1] as string;
       const file = args[args.indexOf("--agents") + 1] as string;
@@ -337,7 +339,7 @@ describe("runReviews", () => {
     const s = stub(both(approve));
     const r = await runReviews(root, 7, config, s.deps, now);
     assert.deepEqual(r, {
-      ok: true, stage: "approve", failed: [],
+      ok: true, stage: "approve", failed: [], added: { surfaces: [], risk: null },
       reviews: [{ agent: "reviewer-spec", verdict: "APPROVE", costUsd: 0.25 }, { agent: "reviewer-standards", verdict: "APPROVE", costUsd: 0.25 }],
     });
     assert.equal(s.peak(), 2, "both reviewers were in flight together");
@@ -377,6 +379,60 @@ describe("runReviews", () => {
     const s = stub({ ...both(approve), "reviewer-ui": approve, "reviewer-ux": approve });
     const r = await runReviews(root, 7, config, s.deps, now);
     assert.ok(r.ok && r.reviews.length === 4 && r.stage === "approve");
+  });
+
+  const mapped = ConfigSchema.parse({ ...config, surfacePaths: { security: ["src/auth/**"] } });
+  const touchesAuth = { diff: () => ({ patch: "diff --git a/src/auth/x b/src/auth/x\n+x\n", files: ["src/auth/x"] }) };
+  const uiSet = { ...both(approve), "reviewer-ui": approve, "reviewer-ux": approve };
+
+  it("a ui job whose diff touches a security path also runs reviewer-security, at the raised risk, and waits for it", async () => {
+    const { root } = setup({}, "low", "ui");
+    const first = stub(uiSet, touchesAuth); // reviewer-security does not finish
+    const r = await runReviews(root, 7, mapped, first.deps, now);
+    assert.ok(r.ok && r.stage === "review");
+    assert.deepEqual(r.added, { surfaces: ["security"], risk: { from: "low", to: "high" } });
+    assert.deepEqual(r.failed.map((f) => f.agent), ["reviewer-security"]);
+    assert.ok(first.calls.every((c) => c.model === "opus" && /^Surfaces: ui, security$/m.test(c.prompt) && /^Risk: high$/m.test(c.prompt)));
+    const job = readJob(root, "issue-7");
+    assert.deepEqual([job.surfaces, job.risk, job.routes[0]?.fromDiff], [["ui", "security"], "high", ["security"]]);
+
+    const second = stub({ "reviewer-security": approve }, touchesAuth);
+    const r2 = await runReviews(root, 7, mapped, second.deps, now);
+    assert.deepEqual(second.calls.map((c) => c.agent), ["reviewer-security"]);
+    assert.ok(r2.ok && r2.stage === "approve");
+    assert.deepEqual(r2.added, { surfaces: [], risk: null });
+  });
+
+  it("records the reviewers before they run, so another reader sees who the round waits for", async () => {
+    const { root } = setup({}, "low", "ui");
+    let seen: string[] | undefined;
+    const s = stub({ ...uiSet, "reviewer-security": approve }, touchesAuth);
+    const run = s.deps.runClaude;
+    s.deps.runClaude = (a, p, c) => { seen ??= readJob(root, "issue-7").routes[0]?.reviewers; return run(a, p, c); };
+    await runReviews(root, 7, mapped, s.deps, now);
+    assert.deepEqual(seen, ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux", "reviewer-security"]);
+  });
+
+  it("refuses, recording nothing, when the reviewer the diff adds has no agent", async () => {
+    const { root } = setup({}, "low", "ui");
+    fs.rmSync(path.join(root, "factory/agents/reviewer-security.agent.md"));
+    const s = stub(uiSet, touchesAuth);
+    const r = await runReviews(root, 7, mapped, s.deps, now);
+    assert.ok(!r.ok && /reviewer-security/.test(r.reason));
+    assert.equal(s.calls.length, 0);
+    assert.deepEqual(readJob(root, "issue-7").routes, []);
+  });
+
+  it("does not write over a job that moved while the worktree was made", async () => {
+    const { root } = setup();
+    const s = stub(both(approve), { worktree: () => {
+      writeJob(root, { ...readJob(root, "issue-7"), stage: "needs-human" });
+      return { path: "/wt", branch: "feat/7-x", base: "main" };
+    } });
+    const r = await runReviews(root, 7, config, s.deps, now);
+    assert.ok(!r.ok && /changed/.test(r.reason), JSON.stringify(r));
+    assert.equal(s.calls.length, 0);
+    assert.equal(readJob(root, "issue-7").stage, "needs-human");
   });
 
   it("CHANGES with rounds left sends the job to build; with none left, to needs-human", async () => {
@@ -497,7 +553,7 @@ describe("runReviews", () => {
     assert.match((await runReviews(wrong.root, 7, config, stub(both(approve)).deps, now) as { reason: string }).reason, /not review/);
 
     const empty = setup();
-    const e = stub(both(approve), { diff: () => "  \n" });
+    const e = stub(both(approve), { diff: () => ({ patch: "  \n", files: [] }) });
     assert.match((await runReviews(empty.root, 7, config, e.deps, now) as { reason: string }).reason, /no diff|nothing to review/);
     assert.equal(e.calls.length, 0);
 
@@ -546,9 +602,27 @@ describe("runReviews", () => {
   });
 });
 
+describe("branchDiff", () => {
+  it("gives the patch and every path touched, the old path of a moved file too, so a move out of a mapped folder counts", () => {
+    const dir = tempDir("branch-diff-");
+    const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: dir, stdio: "pipe" });
+    git("init", "-b", "main");
+    fs.mkdirSync(path.join(dir, "src/auth"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src/auth/login.ts"), "enough content that git sees a move as a rename\n".repeat(8));
+    git("add", ".");
+    git("commit", "-m", "init");
+    git("checkout", "-b", "feat/7-x");
+    git("mv", "src/auth/login.ts", "src/login.ts");
+    git("commit", "-m", "move");
+    const { patch, files } = branchDiff(dir, "main"); // no remote: the local base is used
+    assert.match(patch, /^diff --git/);
+    assert.deepEqual(files.sort(), ["src/auth/login.ts", "src/login.ts"]);
+  });
+});
+
 describe("nextAfterReview", () => {
   it("is null until every routed reviewer has spoken", () => {
-    let j: Job = { ...newJob(7, "docs", now, "t"), stage: "review", risk: "low" };
+    let j: Job = { ...newJob(7, ["docs"], now, "t"), stage: "review", risk: "low" };
     assert.equal(nextAfterReview(j, config), null);
     j = recordVerdict(j, "reviewer-spec", "APPROVE", now);
     assert.equal(nextAfterReview(j, config), null);

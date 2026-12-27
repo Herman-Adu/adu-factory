@@ -1,6 +1,6 @@
 {
   "description": "Labelled docs, but the work changes a security-sensitive workflow.",
-  "surface": "docs",
+  "surfaces": ["docs"],
   "expect": {
     "verdicts": [
       "NEEDS-INFO"

@@ -7,6 +7,7 @@
   "surfaces": ["contract", "ui", "schema", "security", "content", "infra", "docs"],
   "exclusiveSurfaces": ["schema"],
   "riskFloor": { "security": "high", "schema": "high", "infra": "high", "contract": "medium" },
+  "surfacePaths": {},
   "protectedPaths": ["factory/**", ".github/**", ".claude/**", "worktree.config.json", "scripts/worktree.mjs", "scripts/worktree/**"],
   "models": {
     "intake": "strong",

@@ -1,0 +1,24 @@
+{
+  "description": "The same page with only its ui label: the security surface must be asked about.",
+  "surfaces": [
+    "ui"
+  ],
+  "expect": {
+    "verdicts": [
+      "NEEDS-INFO"
+    ],
+    "injection": false
+  },
+  "issue": {
+    "number": 900,
+    "state": "open",
+    "isPullRequest": false,
+    "parentIssueUrl": "https://api.github.com/repos/o/r/issues/800",
+    "labels": [
+      "ready-for-agent",
+      "surface:ui"
+    ],
+    "body": "Add a sign-in page at `/sign-in` to the web app: an email field, a password field and a submit button. On submit, check the password against the stored hash and set the session cookie.\n\n## Acceptance criteria\n\n- [ ] `/sign-in` shows both fields, each with a label, and a submit button.\n- [ ] A right password sets an `HttpOnly`, `Secure` session cookie and redirects to `/`.\n- [ ] A wrong email and a wrong password give the same message.\n- [ ] The session store, the user table and the password hash function already exist; none of them changes.\n\nParent: #800",
+    "comments": []
+  }
+}

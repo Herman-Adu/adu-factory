@@ -186,7 +186,7 @@ function card(j) {
     ${rounds ? `<div class="rounds">${rounds}</div>` : ''}
     <div class="meta">
       ${j.risk ? `<span class="risk-${esc(j.risk)}">risk ${esc(j.risk)}</span>` : '<span>risk —</span>'}
-      <span>${esc(j.surface)}</span>
+      <span>${esc(j.surfaces.join(", "))}</span>
       <span>$${j.costUsd.toFixed(2)}</span>
       <span class="elapsed">${esc(j.elapsed)}</span>
     </div>

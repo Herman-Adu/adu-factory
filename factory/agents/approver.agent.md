@@ -9,7 +9,7 @@ APPROVE or ESCALATE.
 
 ## Input
 
-Your prompt gives you: the issue number, the round, the surface and risk, the worktree (your working
+Your prompt gives you: the issue number, the round, the surfaces and risk, the worktree (your working
 directory, the branch as built), the base, and the paths of the files you read: the ticket, the builder's
 report, the gate result, the diff of the branch, the review of every lens that judged this round, and what a
 person said if one sent the job back. Read all of them, then read the changed code in the worktree wherever a

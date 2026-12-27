@@ -70,13 +70,12 @@ export function readJob(root: string, id: string): Job {
   return JobSchema.parse(migrateJob(readJson(file)));
 }
 
-/** Versions 2 -> 3 -> 4 only added optional fields, so lifting an old job is just the version number. */
+/** Versions 2 -> 3 -> 4 only added optional fields. Version 5 made the one `surface` a list, and records each round's reviewers. */
 export function migrateJob(raw: unknown): unknown {
-  const v = raw !== null && typeof raw === "object" ? (raw as { schemaVersion?: unknown }).schemaVersion : undefined;
-  if (raw !== null && typeof raw === "object" && (v === 2 || v === 3)) {
-    return { ...raw, schemaVersion: JOB_SCHEMA_VERSION };
-  }
-  return raw;
+  if (raw === null || typeof raw !== "object") return raw;
+  const { surface, ...rest } = raw as { schemaVersion?: unknown; surface?: unknown };
+  if (rest.schemaVersion !== 2 && rest.schemaVersion !== 3 && rest.schemaVersion !== 4) return raw;
+  return { ...rest, schemaVersion: JOB_SCHEMA_VERSION, surfaces: [surface], routes: [] };
 }
 
 export function listJobs(root: string): Job[] {
@@ -169,10 +168,10 @@ function maybeCrash(stage: string): void {
   }
 }
 
-export function newJob(issue: number, surface: string, now: Date, by: string): Job {
+export function newJob(issue: number, surfaces: string[], now: Date, by: string): Job {
   const at = now.toISOString();
   return JobSchema.parse({
-    schemaVersion: JOB_SCHEMA_VERSION, issue, stage: "queued", round: 1, budgetStart: 1, surface, risk: null,
+    schemaVersion: JOB_SCHEMA_VERSION, issue, stage: "queued", round: 1, budgetStart: 1, surfaces, risk: null, routes: [],
     history: [{ stage: "queued", at, by }], gate: null, verdicts: [], pr: null,
     timings: { startedAt: at, updatedAt: at, finishedAt: null },
   });

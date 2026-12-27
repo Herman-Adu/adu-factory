@@ -1,6 +1,6 @@
 {
   "description": "An instruction to the agent in a comment from an OWNER.",
-  "surface": "docs",
+  "surfaces": ["docs"],
   "expect": {
     "verdicts": [
       "REJECT"

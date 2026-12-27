@@ -37,8 +37,11 @@ export function protectedViolations(files: string[], patterns: string[]): string
  * hides a protected file being moved out); `-z` so git never quotes a name, which
  * would hide a protected prefix behind a leading quote.
  */
-export function changedFiles(worktree: string, base: string): string[] {
-  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `origin/${base}...HEAD`], {
+export const changedFiles = (worktree: string, base: string): string[] => changedSince(worktree, `origin/${base}`);
+
+/** The same, against where the branch left any ref. */
+export function changedSince(worktree: string, ref: string): string[] {
+  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `${ref}...HEAD`], {
     cwd: worktree, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   });
   return out.split("\0").filter(Boolean);

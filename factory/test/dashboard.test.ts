@@ -30,7 +30,7 @@ const put = (root: string, n: number, rel: string, text: string) => {
   fs.mkdirSync(path.dirname(path.join(folder(root, n), rel)), { recursive: true });
   fs.writeFileSync(path.join(folder(root, n), rel), text);
 };
-const job = (n: number, patch: Partial<Job> = {}): Job => ({ ...newJob(n, "docs", at, "test"), ...patch });
+const job = (n: number, patch: Partial<Job> = {}): Job => ({ ...newJob(n, ["docs"], at, "test"), ...patch });
 const save = (root: string, j: Job) => writeJob(root, j);
 const verdict = (agent: string, round: number, v: Job["verdicts"][number]["verdict"], costUsd?: number): Job["verdicts"][number] =>
   ({ agent, round, verdict: v, at: at.toISOString(), ...(costUsd === undefined ? {} : { costUsd }) });
@@ -96,9 +96,9 @@ describe("the board model", () => {
     assert.equal(j.waiting?.kind, "needs-human");
     assert.equal(j.running, false);
     assert.equal(j.rounds[0]!.gate.state, "PASS"); // reviewers spoke in round 1
-    assert.deepEqual(j.rounds[0]!.reviewers.map((c) => [c.label, c.state]).sort(), [["security", "pending"], ["spec", "CHANGES"], ["standards", "PASS"]]);
+    assert.deepEqual(j.rounds[0]!.reviewers.map((c) => [c.label, c.state]).sort(), [["spec", "CHANGES"], ["standards", "PASS"]], "a finished round waits for nobody");
     assert.equal(j.rounds[1]!.gate.state, "PASS");
-    assert.equal(j.rounds[1]!.reviewers.find((c) => c.label === "spec")!.state, "PASS");
+    assert.deepEqual(j.rounds[1]!.reviewers.map((c) => [c.label, c.state]).sort(), [["security", "pending"], ["spec", "PASS"], ["standards", "pending"]]);
   });
 
   it("flags needs-info, pulses a running stage, and falls back to a plain title", () => {
@@ -207,8 +207,30 @@ describe("the board model", () => {
 
   it("lifts older job versions through the spine", () => {
     const root = sandbox();
-    put(root, 6, "job.json", JSON.stringify({ ...job(6), schemaVersion: 3 }));
-    assert.equal(readBoard(root, config, null).jobs.length, 1);
+    const { surfaces: _, routes: __, ...rest } = job(6);
+    put(root, 6, "job.json", JSON.stringify({ ...rest, surface: "docs", schemaVersion: 3 }));
+    assert.deepEqual(readBoard(root, config, null).jobs.map((j) => j.surfaces), [["docs"]]);
+  });
+
+  it("shows the reviewers each round recorded, one the diff added included, and all the surfaces", () => {
+    const root = sandbox();
+    save(root, job(8, {
+      stage: "review", risk: "high", round: 2, surfaces: ["ui", "security"],
+      routes: [
+        { round: 1, reviewers: ["reviewer-spec"], fromDiff: [] },
+        { round: 2, reviewers: ["reviewer-spec", "reviewer-security"], fromDiff: ["security"] },
+      ],
+      verdicts: [verdict("reviewer-spec", 1, "CHANGES"), verdict("reviewer-spec", 2, "APPROVE")],
+      gate: { round: 2, phase: "pre-review", passed: true, at: at.toISOString(), protectedViolations: [], results: [] },
+    }));
+    for (const c of [config, null]) {
+      const view = readBoard(root, c, null).jobs[0]!;
+      assert.deepEqual(view.surfaces, ["ui", "security"]);
+      assert.deepEqual(view.rounds.map((r) => r.reviewers), [
+        [{ label: "spec", state: "CHANGES" }],
+        [{ label: "spec", state: "PASS" }, { label: "security", state: "pending" }],
+      ]);
+    }
   });
 
   it("has no jobs folder, and no jobs, without failing", () => {

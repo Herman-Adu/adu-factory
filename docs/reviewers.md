@@ -9,14 +9,42 @@ node factory/bin/job.ts review-run <issue>
 Six agents, one file each in `factory/agents/`, all role `reviewer`, all read-only
 (`Read, Grep, Glob, StructuredOutput`): `reviewer-spec`, `reviewer-standards`, `reviewer-ui`,
 `reviewer-ux`, `reviewer-security`, `reviewer-schema`. `config.json` `routing` says which run for a job:
-the `always` pair, plus those for its surface, plus those for its risk. `job reviewers <n>` prints the set.
+the `always` pair, plus those for each of its surfaces, plus those for its risk, each once.
+`job reviewers <n>` prints the set.
+
+## Surfaces, and what the diff adds
+
+A job has one or more surfaces. They start as the ticket's `surface:*` labels: the reviewers of all of them
+run, the risk floor is the highest among them (`riskFloor`), and one of `exclusiveSurfaces` makes the job
+exclusive. At review the changed files have a say too. `surfacePaths` in `factory/config.json` maps a surface to
+path patterns, written like `protectedPaths` (`**` crosses folders, `*` does not):
+
+```
+"surfacePaths": {
+  "security": ["src/auth/**", "**/middleware.ts"],
+  "schema": ["**/migrations/**"]
+}
+```
+
+- A changed file that matches adds the surface, and so its reviewers. A moved or deleted file counts by its old path too.
+- If the added surface has a higher floor, the job's risk rises to it, before the reviewers and their models are picked.
+  Otherwise a wrong label would still get round the floor.
+- The diff never takes a reviewer away. An added surface stays on the job in later rounds, even when the next
+  build no longer touches that path.
+- `review-run` prints what was added. It ships empty (`{}`), and a config without it behaves the same: the labels alone decide.
+
+The reviewers of a round are recorded in `job.json` (`routes`: the round, its reviewers and the surfaces its diff
+added) before any of them runs. The stage rules, the approver, `job reviewers` and the dashboard read that record, so
+they cannot disagree: the approver refuses to run while one of those reviews is missing. A round with no record (not
+reviewed yet, driven by hand, or reviewed by an older version) is routed from the job's surfaces and risk.
 
 ## What a run does
 
 1. Takes `review.lock` (one run per job; a lock left by a dead process is taken over).
-2. Refuses before spawning anything if a routed reviewer has no agent file (the refusal names it), if the
+2. Makes the worktree, reads the branch's diff against the base, and picks the round's reviewers (above).
+   Refuses before spawning or recording anything if a routed reviewer has no agent file (the refusal names it), if the
    job is not in `review`, if the branch has no diff, if an earlier review cannot be read, or if `claude` is missing or too old.
-3. Makes the worktree, writes the branch's diff against the base to `round-<n>/diff.patch`, and launches
+3. Records the reviewers on the job, writes the diff to `round-<n>/diff.patch`, and launches
    every routed reviewer that has no verdict yet this round **at once**, then waits for all of them.
 4. Per reviewer: saves the raw result (`review-<lens>-raw.json`), accepts it or not, records the verdict
    with its `costUsd` and `raw`, and writes `round-<n>/review-<lens>.md`.
@@ -31,8 +59,7 @@ both as data. A reviewer does not re-run the tests (the gate did).
 A run that hit a cap, errored, or returned output that does not parse records nothing for that reviewer.
 The job stays in `review`, the command exits 3 naming it, and running it again asks only the reviewers
 still missing. A reviewer that reports `injection_suspected` is recorded as `ESCALATE`, whatever it said.
-The verdict set is the job's existing `APPROVE`, `CHANGES`, `REJECT`, `ESCALATE`, so `job.json` did not
-change. A CHANGES with no finding, new or still open from an earlier round, is not accepted: the builder would have
+The verdict set is the job's existing `APPROVE`, `CHANGES`, `REJECT`, `ESCALATE`. A CHANGES with no finding, new or still open from an earlier round, is not accepted: the builder would have
 nothing to act on.
 
 `review-<lens>.md` starts with `VERDICT: <verdict>`, then `## Summary` (three to five bullets) and
@@ -89,7 +116,7 @@ v2 picks a reviewer's model from the job's risk. Ours does the same through `con
 ```
 
 `byName` wins over `byRisk`, which wins over `models.reviewer`. A job's risk is set by intake and floored
-by the surface (`riskFloor`), so a security, schema or infra job is never reviewed on the cheap tier. The
+by its surfaces (`riskFloor`), so a security, schema or infra job is never reviewed on the cheap tier. The
 tier names resolve through `tiers`/`DEFAULT_TIERS`; `agent check` proves every tier resolves at every risk.
 There is no tier above `strong` today, so "the strongest for security" is `strong`; `byName` pins it there even if `byRisk` is later loosened. The tiers are a quality decision (a low-risk change is local and easily undone, so a lighter model is
 enough to judge it); they are **not** justified by measured cost, which is below.
@@ -119,12 +146,15 @@ Matched: one reviewer per lens, read-only; each reads the diff and the criteria;
 four words; a short summary and findings with file and line; reviewers run in parallel and the job waits
 for all; REJECT and ESCALATE go to a person; a lens for UX and one for UI; model chosen by risk; ticket
 text is data; from round 2 a reviewer re-reads its own last review. Ours adds: every earlier finding must
-be answered and an open one blocks (above), the spine checks the answer against a schema and records cost
+be answered and an open one blocks (above), the changed files can add reviewers the labels did not ask for (above), the spine checks the answer against a schema and records cost
 per reviewer, a reviewer that fails stays missing rather than being skipped, and a missing reviewer agent
 is a refusal before any spend.
 
 ## Known limits
 
+- The path map is only as good as its patterns, and no live run has added a reviewer from a diff yet: it is unit-tested.
+- If the diff adds an exclusive surface while another job with that surface is running, both run on. The queue
+  starts no third one, and the gate before a merge runs on the merged base.
 - Settling earlier findings is unit-tested only: no live reviewer has given CHANGES yet (`docs/e2e-proof.md`, S3).
 - Turns per review are not recorded, the cost by tier barely is, and the caps are not set from measurements (above).
 - A reviewer reads the checked-out branch and the diff, not the running app, so a UI or UX finding is a

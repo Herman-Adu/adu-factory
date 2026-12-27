@@ -18,7 +18,7 @@ const config = { ...ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../co
 const t0 = new Date("2026-12-01T00:00:00Z");
 const all: ReadonlySet<Role> = new Set<Role>(["intake", "builder"]);
 
-const job = (issue: number, stage: Stage, over: Partial<Job> = {}): Job => ({ ...newJob(issue, "contract", t0, "test"), stage, ...over });
+const job = (issue: number, stage: Stage, over: Partial<Job> = {}): Job => ({ ...newJob(issue, ["contract"], t0, "test"), stage, ...over });
 const issue = (number: number, labels: string[] = ["surface:contract"]): QueueIssue => ({ number, title: `t${number}`, labels });
 const plan = (issues: QueueIssue[], jobs: Job[], over: Partial<Parameters<typeof planQueue>[0]> = {}) =>
   planQueue({ issues, jobs, config, roles: all, replied: () => false, prMerged: () => false, ...over });
@@ -179,8 +179,17 @@ describe("planQueue", () => {
     const rows = plan([schema(1), schema(2), issue(3)], []);
     assert.deepEqual(actions(rows), ["new:1", "hold:2", "new:3"]);
     assert.match(rows[1]!.note, /exclusive/);
-    const running = plan([schema(1), schema(2)], [job(1, "build", { surface: "schema" })]);
+    const running = plan([schema(1), schema(2)], [job(1, "build", { surfaces: ["schema"] })]);
     assert.deepEqual(actions(running), ["resume:1", "hold:2"]);
+  });
+
+  it("one exclusive surface among several makes the job exclusive, whichever side has the others", () => {
+    const both = (n: number) => issue(n, ["surface:ui", "surface:schema"]);
+    assert.deepEqual(actions(plan([both(1), issue(2, ["surface:schema"])], [])), ["new:1", "hold:2"]);
+    const rows = plan([issue(1), both(2)], [job(1, "build", { surfaces: ["ui", "schema"] })]);
+    assert.deepEqual(actions(rows), ["resume:1", "hold:2"]);
+    assert.match(rows[1]!.note, /surface schema is exclusive/);
+    assert.deepEqual(actions(plan([issue(1), issue(2, ["surface:ui"])], [job(1, "build", { surfaces: ["ui", "schema"] })])), ["resume:1", "new:2"]);
   });
 
   it("flattens a title so it cannot add a column or a line", () => {
@@ -232,6 +241,11 @@ describe("createRefusals", () => {
   it("refuses a missing or unknown surface, which the job cannot be made without", () => {
     assert.match(createRefusals(facts({ labels: ["ready-for-factory"] }), config, [], all).join(), /surface/);
     assert.match(createRefusals(facts({ labels: ["ready-for-factory", "surface:nope"] }), config, [], all).join(), /surface/);
+    assert.match(createRefusals(facts({ labels: ["ready-for-factory", "surface:ui", "surface:nope"] }), config, [], all).join(), /surface:nope is not one of/);
+  });
+
+  it("accepts a ticket with several surfaces", () => {
+    assert.deepEqual(createRefusals(facts({ labels: ["ready-for-factory", "surface:ui", "surface:security"] }), config, [], all), []);
   });
 
   it("refuses when no concurrency slot is free, and names who holds them", () => {

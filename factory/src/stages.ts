@@ -5,7 +5,7 @@
 // Only this module decides what a legal move is. Agents ask the orchestrator,
 // the orchestrator calls bin/job, bin/job calls transition().
 import { buildRefusal, type BuildFacts } from "./build.ts";
-import { route } from "./route.ts";
+import { reviewersOf } from "./route.ts";
 import type { Config, GateResult, Job, JobConfig, Risk, Stage, Verdict } from "./schemas.ts";
 
 export class IllegalMove extends Error {
@@ -108,8 +108,8 @@ export function refusal(job: Job, to: Stage, config: Config & Partial<JobConfig>
     case "review>approve":
     case "review>build":
     case "review>needs-human": {
-      if (job.risk === null) return "job has no risk";
-      const reviewers = route(job.surface, job.risk as Risk, config).reviewers;
+      const reviewers = reviewersOf(job, config);
+      if (job.risk === null || reviewers === null) return "job has no risk";
       const given = reviewers.map((r) => verdictOf(job, r));
       if (given.includes(null)) {
         return `waiting for ${reviewers.filter((_, i) => given[i] === null).join(", ")}`;

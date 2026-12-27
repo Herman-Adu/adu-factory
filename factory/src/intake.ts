@@ -2,6 +2,7 @@
 // the ticket may proceed to the intake agent.
 import { NO_DIFF_LABEL } from "../../scripts/worktree/lib.mjs";
 import type { Config } from "./schemas.ts";
+import { labelledSurfaces } from "./surfaces.ts";
 
 /** One issue comment. `association` and `userType` say whose words these are. */
 export interface IssueComment {
@@ -45,12 +46,8 @@ export function checkIntake(issue: IssueFacts, config: Config): string[] {
   const clash = labelClash(issue.labels, config);
   if (clash !== null) problems.push(clash);
 
-  const surfaces = issue.labels.filter((l) => l.startsWith("surface:")).map((l) => l.slice("surface:".length));
-  if (surfaces.length !== 1) {
-    problems.push(`needs exactly one surface:* label, found ${surfaces.length}`);
-  } else if (!config.surfaces.includes(surfaces[0] as string)) {
-    problems.push(`surface:${surfaces[0]} is not one of ${config.surfaces.join(", ")}`);
-  }
+  const { problem } = labelledSurfaces(issue.labels, config);
+  if (problem !== null) problems.push(problem);
 
   if (!/acceptance criteria/i.test(issue.body) && !/^\s*- \[[ x]\]/m.test(issue.body)) {
     problems.push("body has no acceptance criteria (a heading or a checklist)");
@@ -61,6 +58,3 @@ export function checkIntake(issue: IssueFacts, config: Config): string[] {
   }
   return problems;
 }
-
-export const surfaceOf = (labels: string[]): string | null =>
-  labels.find((l) => l.startsWith("surface:"))?.slice("surface:".length) ?? null;
