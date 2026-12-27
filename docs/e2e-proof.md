@@ -345,6 +345,21 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
   - launching from Git Bash: `claude -p "/factory run"` arrives as a Windows path and the skill does not load. Pass the line on stdin
   - the session that merged #97 reported "fake completion notices" for that job's gate, review and approval. They were real: its log has a `task_notification` for each. It ignored them and moved the job only on what `job.ts` had recorded, so nothing went wrong
 
+### #146 the UI and UX reviewers look at the page (2026-12-27): live reviews, not a fixture run
+- what ran: `runReviews` with live `claude` reviewers (2.1.358, risk low, so `sonnet`), the engine, the browser and a small page, each case in its own throwaway repo, side by side. Only `reviewer-ui` and `reviewer-ux` were routed. No GitHub, intake, builder, gate or approver, so this is not a scenario pass. Run four times, as the code review changed the code and the prompts; the figures below are the fourth run. After it only the rule on the repo's rulebook was reworded, the same in all six reviewers
+- sound page (a table of two jobs): both APPROVE, 17 and 14 turns, $0.050 and $0.047
+- the same page with a 352 px left padding on the second column: both CHANGES, because the Status column is off screen at 390 px; both name `web/style.css:7`. 14 turns each, $0.040 and $0.041
+- a library function in a repo that has a page: both APPROVE, "Not looked at", with the reason, and "Reviewed from the diff". 16 turns each, $0.042 and $0.043
+- a page that kills the server when it is opened: both CHANGES, naming `web/server.mjs:6`, "Not looked at". The UI reviewer saw the home page and then lost the server. The UX reviewer never got a page: the two share one app, and it was most likely down by then. 16 and 13 turns, $0.047 and $0.043
+- a branch whose server imports a file that is not there: no browser, both CHANGES, naming `web/server.mjs:3` and the error in `app.log`. 12 and 10 turns, $0.045 and $0.039; 85 s, of which 60 is the engine waiting for the app
+- the runs before gave the same verdicts for the cases they had. Over all runs a review with a page to look at took 9 to 20 turns and $0.030 to $0.085 (30 reviews)
+- each reviewer that viewed the page left a 1280x800 and a 390x844 screenshot. Every run left the worktree clean and its app stopped (no run reported a problem), and took 31 to 41 s when the app came up, the clashed run below aside
+- the browser alone, tried with a Haiku agent on the pinned version: a screenshot named `../escape.png` was refused ("outside allowed roots"), and so was `https://example.com` (`ERR_BLOCKED_BY_CLIENT`)
+- finding, fixed with #146: on Windows a port held on `127.0.0.1`, `::1` or `0.0.0.0` alone read as free, and the health check was then answered by the other server
+- finding, fixed with #146: in the third run the server that could not start was taken to be up, because the run beside it had been given the same port once the first had died. Both reviewers saw that the page was not the branch's and gave CHANGES. `dev start` now refuses when its command has ended and another app answers; the clash is a test (`chain/worktree/servers.stranger.cli.test.mjs`), and it came up again by itself in the fourth run: refused after 16 s with nothing spent, and a new run of the case then went through
+- finding, open: three findings gave a line's place in the diff instead of its number in the file, two of them after all reviewers had been told which
+- open: a fixture job that changes a page. It needs a page and a `devServer` in the fixture and a re-install of the template with #146 in it
+
 ## Findings
 
 One line each. Open means the issue is open at the time of writing (2026-12-24).
@@ -356,7 +371,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-24).
 - **#154 (fixed, `467e4d2`, PR #155).** `job merge` printed `, #n closed` when the close had failed. The line for a close that succeeded was read live on #97; a failing close is unit-tested only.
 - **#156 (fixed, PR #168; shown live on #97 and #98).** `runIntake` stamped the intake verdict and the stage move with the time before the agent ran. It now reads a required `clock` after the agent returns, so a comment posted while intake ran no longer counts as a reply.
 - **#157 (fixed, `2987af8`, PR #169; a refactor, unit-tested).** Merge-path cleanup from the same reviews: one `Clock` shape, one `attempt` helper, and the job read-back that the already-merged failing-close test of #154 was missing.
-- **#146 (open).** `reviewer-ui` and `reviewer-ux` read the diff only, not the running page.
+- **#146 (built; the fixture run is open).** `reviewer-ui` and `reviewer-ux` read the diff only. They now look at the running page: proved in live reviews, not yet in a fixture job.
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
 - **#135 (open).** The job does not record the worktree and branch, so cleanup works from guesses (the leftovers of #33, #34 and #72).
 - **#136 (open).** The leftovers of #125's dashboard parity work.
@@ -368,7 +383,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-24).
 - **#204 (open).** The approver's turn cap is 1.4 times the largest live run, not the documented two.
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
-- **Gap: UI and UX reviewers read the diff only** (#146).
+- **Gap: no fixture job has had a page to look at** (#146).
 - **Gap: `job summary` has no per-agent split and cannot count a job whose record a person deleted** (#91's $0.13 left the total after an `rm` of its folder; no factory code removes a record). Retire a waiting job with `job reject`, not `rm`. Not filed.
 - **Gap: no `needs-info` label is applied while a job waits** (v2 applies one). An owner decision, not filed.
 - **Observed, not a defect: `reviewer-standards` treats the template files installed in the fixture as the repo's style** (#86).

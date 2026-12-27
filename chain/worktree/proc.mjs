@@ -22,12 +22,22 @@ export async function statusOf(port, route = "/") {
   }
 }
 
-/** True when nothing is bound to the port, whatever it would answer over HTTP. */
-export function isPortFree(port) {
+/** Every address a server that answers on localhost can be bound to. */
+const LOCAL_HOSTS = ["::", "0.0.0.0", "127.0.0.1", "::1"];
+
+/** True when nothing is bound to the port, whatever it would answer over HTTP. Each address is tried by itself: Windows
+ * lets a second server bind `::` while another holds `127.0.0.1`, and a request to localhost then reaches that one. */
+export async function isPortFree(port) {
+  for (const host of LOCAL_HOSTS) if (!(await canBind(port, host))) return false;
+  return true;
+}
+
+function canBind(port, host) {
   return new Promise((resolve) => {
     const srv = net.createServer();
-    srv.once("error", () => resolve(false));
-    srv.listen(port, () => srv.close(() => resolve(true)));
+    // A machine without IPv6 has no such address, so nobody holds the port there.
+    srv.once("error", (e) => resolve(e.code === "EADDRNOTAVAIL" || e.code === "EAFNOSUPPORT"));
+    srv.listen({ port, host }, () => srv.close(() => resolve(true)));
   });
 }
 
@@ -178,7 +188,8 @@ export function processTable() {
 export function listenersOn(port) {
   try {
     if (process.platform === "win32") {
-      return parseListeners(execFileSync("netstat", ["-ano", "-p", "tcp"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }), port);
+      // Without `-p`: `-p tcp` leaves out who listens on an IPv6 address alone.
+      return parseListeners(execFileSync("netstat", ["-ano"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }), port);
     }
     const out = execFileSync("lsof", ["-t", `-iTCP:${port}`, "-sTCP:LISTEN"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     return out.split("\n").map(Number).filter((n) => n > 0);

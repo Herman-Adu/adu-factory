@@ -23,6 +23,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { PAGE_TOOLS } from "./page.ts";
 import type { Config, Risk } from "./schemas.ts";
 
 export const ROLES = ["intake", "builder", "reviewer", "approver"] as const;
@@ -31,15 +32,18 @@ export type Role = (typeof ROLES)[number];
 /**
  * The only tools a read-only agent may list. This is an allowlist on purpose: a
  * denylist of "write tools" misses anything it did not think of (PowerShell, Monitor,
- * scheduling and remote-trigger tools, Agent, every mcp__ tool, tools added later).
+ * scheduling and remote-trigger tools, Agent, every other mcp__ tool, tools added later).
  * Anything not named here is refused; widening the set is a reviewed change to the
  * template.
  *
  * `StructuredOutput` is how a schema-checked answer comes back (`--json-schema`). It
  * reads and writes nothing, and without it in the list Claude Code leaves the tool out,
  * ignores the schema, and still ends the run as `success` (observed, 2.1.332).
+ *
+ * The page tools act on the branch's own running app, in a browser limited to that app's origins (page-run.ts), and write
+ * only screenshots, into the job folder.
  */
-export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob", "StructuredOutput"] as const;
+export const READ_ONLY_TOOLS: readonly string[] = ["Read", "Grep", "Glob", "StructuredOutput", ...PAGE_TOOLS];
 
 /** Tier name to Claude Code model alias. config.json `tiers` overrides or extends it. */
 export const DEFAULT_TIERS: Record<string, string> = { strong: "opus", standard: "sonnet", fast: "haiku" };
@@ -106,7 +110,7 @@ export function parseAgent(file: string, source: string): Agent {
   const readOnly = ro === "true";
   if (readOnly) {
     // A scoped form such as Read(src/**) is judged by its tool name.
-    const bad = tools.filter((t) => !(READ_ONLY_TOOLS as readonly string[]).includes(t.split("(")[0] as string));
+    const bad = tools.filter((t) => !READ_ONLY_TOOLS.includes(t.split("(")[0] as string));
     if (bad.length > 0) {
       fail(`a readOnly agent may list only ${READ_ONLY_TOOLS.join(", ")} (not ${bad.join(", ")}); use readOnly: false for an agent that needs more`);
     }

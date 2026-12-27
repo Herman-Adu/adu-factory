@@ -47,6 +47,8 @@ import { runEngine } from "../src/engine.ts";
 import { mergeLine, reconcileJob, runMerge } from "../src/merge.ts";
 import { checksWait, sleepSync } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
+import { outputOf } from "../src/intake-launch.ts";
+import { engineApp } from "../src/page-run.ts";
 import { REVIEW_TIMEOUT_MS } from "../src/review-launch.ts";
 import { branchDiff } from "../src/review-observe.ts";
 import { runReviews } from "../src/review-run.ts";
@@ -264,13 +266,14 @@ async function main(argv: string[]): Promise<number> {
         worktree: (issue) => makeWorktree(root, issue),
         clock: () => new Date(),
         diff: branchDiff,
-        // Async, so the reviewers run side by side; a non-zero exit or a timeout fails closed.
+        app: engineApp(root),
+        // Async, so the reviewers run side by side; a failed exit or a timeout is never accepted.
         runClaude: (cargs, prompt, cwd) => new Promise((resolve) => {
           const child = spawn("claude", cargs, { cwd, stdio: ["pipe", "pipe", "ignore"], timeout: REVIEW_TIMEOUT_MS });
           const out: Buffer[] = [];
           child.stdout.on("data", (d: Buffer) => out.push(d));
           child.on("error", () => resolve(null));
-          child.on("close", (code) => resolve(code === 0 ? Buffer.concat(out).toString("utf8") : null));
+          child.on("close", (code) => resolve(outputOf(code, Buffer.concat(out).toString("utf8"))));
           child.stdin.on("error", () => { /* the child exited before reading the prompt: close reports it */ });
           child.stdin.end(prompt);
         }),
@@ -284,8 +287,9 @@ async function main(argv: string[]): Promise<number> {
       }
       for (const v of r.reviews) console.log(`${v.agent}: ${v.verdict}${v.costUsd === null ? "" : `, cost $${v.costUsd}`}`);
       for (const f of r.failed) console.error(`${f.agent}: not recorded: ${f.reason}`);
+      for (const p of r.problems) console.error(`${p}; do it by hand`);
       console.log(`${jobId(n)} is now ${r.stage}`);
-      return r.failed.length === 0 ? 0 : 3;
+      return r.failed.length > 0 ? 3 : r.problems.length === 0 ? 0 : 1;
     }
 
     case "approve-run": {

@@ -128,6 +128,8 @@ reply, a log kept per round. Differences:
   tree itself, and ties the READY to the round.
 - v2 resumes the same builder with a message each round. Ours starts a fresh run per round and hands
   it its last report, the last gate report and the last reviews as files.
+- v2's builder starts the dev server on its own port and looks at the page for criteria that show on one. Ours does not: a
+  regression, listed in `docs/v2-comparison.md`, Known gaps. The UI and UX reviewers look at it (`docs/reviewers.md`).
 - v2 has a spec-writer step before the builder. Ours has none: tickets from `/to-tickets` carry
   acceptance criteria. Revisit if intake lets thin tickets through.
 
