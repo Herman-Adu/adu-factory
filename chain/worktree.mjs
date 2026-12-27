@@ -159,8 +159,9 @@ async function create(...args) {
     // A half-finished create (e.g. npm ci failed) is finished, and a tree of an earlier session made ready again.
     if (sameDir(existing.path, root)) die(`${branch} is checked out in the main checkout, which is no worktree to set up. Give it one, then re-run create with --recopy:\n  git switch ${base}\n  git worktree add "${dir}" ${branch}`);
     if (!fs.existsSync(existing.path)) {
-      unlock(root, existing.path); // or git refuses the command below; --recopy sees to the copies
-      die(`the worktree of ${branch} is on record, but its folder is gone. Bring it back, then re-run create with --recopy:\n  git worktree add --force "${existing.path}" ${branch}`);
+      // Git brings back no locked one. The lock stays until the person decides: the folder may be on a drive that is not there now.
+      const [why, first] = existing.locked === null ? ["", ""] : [` It is locked${existing.locked && `: ${existing.locked}`}.`, `\n  git worktree unlock "${existing.path}"`];
+      die(`the worktree of ${branch} is on record, but its folder is gone.${why} Bring it back, then re-run create with --recopy:${first}\n  git worktree add --force "${existing.path}" ${branch}`);
     }
     console.error(`worktree: ${branch} already has a worktree, running its setup again`);
     // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.
