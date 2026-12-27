@@ -123,8 +123,8 @@ function noDiffIssue(root, number) {
   }
 }
 
-/** In the worktree's git dir until its `copy` files are there: a first create cut off before that left the committed version of a tracked one. */
-const COPIES_OWED = "chain-copies-owed";
+/** A file in the main git dir from before a worktree is made until its `copy` files are there: a create cut off in between left the committed version of a tracked one. */
+const copiesOwed = (root, dir) => gitPath(root, `chain-copies-owed-${path.basename(dir)}`);
 
 async function create(...args) {
   const usage = "usage: create <branch> [base] [--recopy]";
@@ -149,13 +149,17 @@ async function create(...args) {
   const existing = trees.find((t) => t.branch === branch);
   if (existing) {
     // A half-finished create (e.g. npm ci failed) is finished, and a tree of an earlier session made ready again.
-    if (sameDir(existing.path, root)) die(`${branch} is checked out in the main checkout, which is no worktree to set up; switch that to ${base} and re-run`);
-    if (!fs.existsSync(existing.path)) die(`the worktree of ${branch} is on record, but its folder is gone. Bring it back with: git worktree add --force "${existing.path}" ${branch}; then re-run`);
+    if (sameDir(existing.path, root)) die(`${branch} is checked out in the main checkout, which is no worktree to set up. Give it one, then re-run create with --recopy:\n  git switch ${base}\n  git worktree add "${dir}" ${branch}`);
+    if (!fs.existsSync(existing.path)) die(`the worktree of ${branch} is on record, but its folder is gone. Bring it back, then re-run create with --recopy:\n  git worktree add --force "${existing.path}" ${branch}`);
     console.error(`worktree: ${branch} already has a worktree, running its setup again`);
     // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.
-    const held = readServers(existing.path).length > 0 ? await devStop(path.resolve(existing.path), serversOf(cfg)) : [];
-    if (held.length > 0) die(`no setup was run: ${held.map((s) => `:${portLabel(s)}`).join(", ")} is still held, by what may be this worktree's own server. End it if it is; if it is another app, just re-run`);
-    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || fs.existsSync(gitPath(existing.path, COPIES_OWED)) });
+    if (readServers(existing.path).length > 0) {
+      const held = await devStop(path.resolve(existing.path), serversOf(cfg));
+      // Most likely another app, which must not block the setup. The record stays, for whoever asks next whether the server is gone.
+      writeServers(existing.path, held);
+      if (held.length > 0) console.error("worktree: running the setup all the same; its record is kept, in case that is this worktree's server");
+    }
+    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || fs.existsSync(copiesOwed(root, existing.path)) });
   }
   const nest = nestingProblem(dir, trees);
   if (nest) die(`refusing to nest: ${nest}`);
@@ -164,8 +168,8 @@ async function create(...args) {
   // A first fetch of a big repo is slow, and one killed half-way starts from nothing the next time.
   git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
+  fs.writeFileSync(copiesOwed(root, dir), "");
   git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
-  fs.writeFileSync(gitPath(dir, COPIES_OWED), "");
   console.error(`worktree: created ${dir} from origin/${base}`);
   setup(cfg, root, dir, { overwrite: true });
 }
@@ -183,7 +187,7 @@ function setup(cfg, root, dir, { overwrite }) {
       console.error(`worktree: kept ${rel}, which is there already; delete it and re-run create to copy the main checkout's`);
     }
   }
-  fs.rmSync(gitPath(dir, COPIES_OWED), { force: true });
+  fs.rmSync(copiesOwed(root, dir), { force: true });
   for (const [cmd, ...args] of cfg.postSetup ?? []) {
     console.error(`worktree: ${[cmd, ...args].join(" ")}`);
     try {
@@ -209,7 +213,7 @@ async function dev(action, dirArg, ...flags) {
   await (action === "stop" ? devStop : devStart)(path.resolve(dirArg), servers, port);
 }
 
-/** Returns the services whose port something still holds that cannot be told to be ours; one that is ours and does not stop ends in exit 1. */
+/** Returns the servers, as recorded, whose port something still holds that cannot be told to be ours; one that is ours and does not stop ends in exit 1. */
 async function devStop(dir, servers, port) {
   const mine = readServers(dir);
   // A stop goes to the ports the servers were started on, which need not be the configured ones.

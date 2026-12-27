@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { fakeGh } from "../../chain/fake-gh.mjs";
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import { createWorktree } from "../src/engine.ts";
 
@@ -23,6 +24,8 @@ describe("createWorktree", { timeout: 120_000 }, () => {
     git("worktree", "add", "-q", "-b", "feat/7-x", wt);
     fs.writeFileSync(path.join(root, "local.env"), "main");
     fs.writeFileSync(path.join(wt, "local.env"), "the builder's");
+
+    process.env["NODE_OPTIONS"] = fakeGh(dir, `return JSON.stringify({ number: 7, labels: [] });`).join(" "); // no network
 
     assert.equal(path.resolve(createWorktree(root, "feat/7-x")), wt);
     assert.equal(fs.readFileSync(path.join(wt, "local.env"), "utf8"), "main");

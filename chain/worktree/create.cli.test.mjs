@@ -25,6 +25,15 @@ const read = (file) => fs.readFileSync(file, "utf8");
 const lastLine = (res) => res.stdout.trim().split(/\r?\n/).at(-1);
 const configure = (config) => fs.writeFileSync(inRepo("worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] }, ...config }));
 
+/** Runs the git commands a refusal gives, as written, and then `create` with the flag it names. */
+function follow(stderr) {
+  const steps = [...stderr.matchAll(/^ {2}git (.*)$/gm)].map((m) => [...m[1].matchAll(/"([^"]*)"|(\S+)/g)].map((w) => w[1] ?? w[2]));
+  expect(steps.length > 0).toBe(true);
+  for (const step of steps) git(repo, ...step);
+  expect(stderr).toMatch(/re-run create with --recopy/);
+  expect(create("--recopy").status).toBe(0);
+}
+
 beforeEach(() => {
   base = fs.realpathSync.native(tempDir("create-cli-"));
   repo = path.join(base, "repo");
@@ -113,28 +122,47 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(read(inTree("tracked.txt"))).toBe("mine");
   });
 
-  it("refuses a branch that is checked out in the main checkout, and runs no setup there", () => {
-    configure({ postSetup: [["node", "-e", "process.exit(9)"]] });
+  it("does the same when git failed after it had made the worktree", () => {
+    configure({ copy: ["tracked.txt"] });
+    fs.writeFileSync(inRepo("tracked.txt"), "local");
+    const hook = inRepo(".git/hooks/post-checkout");
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    expect(create().status).toBe(1);
+    expect(read(inTree("tracked.txt"))).toBe("committed");
+
+    expect(create().status).toBe(0);
+    expect(read(inTree("tracked.txt"))).toBe("local");
+  });
+
+  it("refuses a branch that is checked out in the main checkout, runs no setup there, and says what does work", () => {
+    configure({ copy: ["local.env"], postSetup: [["node", "-e", "process.exit(9)"]] });
+    fs.writeFileSync(inRepo("local.env"), "main");
     git(repo, "checkout", "-q", "-b", "feat/7-x");
     const res = create();
     expect(res.status).toBe(1);
     expect(res.stderr).toMatch(/feat\/7-x is checked out in the main checkout/);
     expect(res.stderr).not.toContain("setup step failed");
+
+    configure({ copy: ["local.env"] });
+    follow(res.stderr);
+    expect(read(inTree("local.env"))).toBe("main");
   });
 
-  it("says how to bring back a worktree whose folder is gone, and that works", () => {
-    configure({});
+  it("says how to bring back a worktree whose folder is gone, with the copies a new one gets", () => {
+    configure({ copy: ["tracked.txt"] });
+    fs.writeFileSync(inRepo("tracked.txt"), "local");
     expect(create().status).toBe(0);
     fs.rmSync(tree, { recursive: true, force: true });
     const res = create();
     expect(res.status).toBe(1);
     expect(res.stdout).toBe("");
-    expect(res.stderr).toContain("git worktree add --force");
-    git(repo, "worktree", "add", "--force", tree, "feat/7-x");
-    expect(create().status).toBe(0);
+
+    follow(res.stderr);
+    expect(read(inTree("tracked.txt"))).toBe("local");
   });
 
-  it("does not run the setup while something it cannot tell apart from the worktree's server holds its port", async () => {
+  it("leaves a stranger on the recorded port running, says so, sets up, and keeps the record for a later stop", async () => {
     const [port] = await freePorts(1);
     configure({ postSetup: [["node", "-e", "require('fs').writeFileSync('ran.txt','')"]] });
     expect(create().status).toBe(0);
@@ -146,10 +174,15 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
       await once(holder.stdout, "data");
       const gone = spawnSync(process.execPath, ["-e", ""]).pid;
       fs.writeFileSync(inTree(".dev-server.json"), JSON.stringify({ servers: [{ name: null, port, pid: gone, startedAt: Date.now() }] }));
-      const res = create();
-      expect(res.status).toBe(1);
-      expect(res.stderr).toMatch(new RegExp(`:${port}.*may be this worktree's own server`));
-      expect(fs.existsSync(inTree("ran.txt"))).toBe(false);
+      for (let i = 0; i < 2; i += 1) {
+        const res = create();
+        expect(res.status).toBe(0);
+        expect(res.stderr).toMatch(new RegExp(`:${port} still held by pid ${holder.pid}`));
+        expect(res.stderr).toContain("its record is kept");
+        expect(fs.existsSync(inTree("ran.txt"))).toBe(true);
+        expect(JSON.parse(read(inTree(".dev-server.json"))).servers.map((s) => s.port)).toEqual([port]);
+      }
+      expect(holder.exitCode).toBe(null);
     } finally {
       holder.kill();
     }
