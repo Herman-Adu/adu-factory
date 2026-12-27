@@ -263,7 +263,7 @@ export async function finish(issue, env, { waiver } = {}) {
   return teardown(env, { issue, branch, tree, pr, mergeSha, cleared: sha });
 }
 
-/** Steps 7 and 8: remove the worktree and branch, sync the base, report. */
+/** Steps 7 and 8: remove the worktree and branch, sync the base and its dependencies, report. */
 async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
   const { log, base } = env;
   const again = `node scripts/worktree.mjs finish ${issue}`;
@@ -284,12 +284,18 @@ async function teardown(env, { issue, branch, tree, pr, mergeSha, cleared }) {
   }
   step("teardown", tree ? `removed ${tree.path}, deleted ${branch}` : `deleted ${branch}`);
 
+  let from;
   try {
-    env.sync();
+    from = env.sync();
   } catch (e) {
-    throw new Stop(`merged and torn down, but ${base} did not sync (${failure(e)})`, `git pull --ff-only on ${base}`);
+    throw new Stop(`merged and torn down, but ${base} did not sync (${failure(e)})`, `git pull --ff-only on ${base}, and install the dependencies if that changes the lockfile`);
   }
   step("sync", `${base} fast-forwarded${env.remoteBranchGone(branch) ? "" : `; remote ${branch} is still present`}`);
+
+  // The PR is landed whatever the install does, so a failure is a warning, never a refusal.
+  const installed = env.install(from);
+  if (installed?.problem) log(`warn  ${"install".padEnd(9)} ${installed.lockfile} changed, but the dependencies of ${env.root} are not up to date: ${installed.problem}. The PR is merged; run there: ${installed.command}`);
+  else if (installed) step("install", `${installed.lockfile} changed: ran ${installed.command}`);
 
   const sha = mergeSha ?? pr.merge_commit_sha;
   if (sha) {

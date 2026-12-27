@@ -57,15 +57,16 @@ describe("which package manager a repo uses", () => {
 
 describe("the commands of each", () => {
   it.each([
-    { name: "npm", files: {}, install: "npm ci", setup: "npm ci --prefer-offline" },
-    { name: "pnpm", files: { "pnpm-lock.yaml": "" }, install: "pnpm install --frozen-lockfile", setup: "pnpm install --frozen-lockfile --prefer-offline" },
-    { name: "yarn 1 by lockfile", files: { "yarn.lock": YARN_1 }, install: "yarn install --frozen-lockfile", setup: "yarn install --frozen-lockfile --prefer-offline" },
-    { name: "yarn 1 by field", files: field("yarn@1.22.22"), install: "yarn install --frozen-lockfile", setup: "yarn install --frozen-lockfile --prefer-offline" },
-    { name: "yarn 4 by lockfile", files: { "yarn.lock": YARN_4 }, install: "yarn install --immutable", setup: "yarn install --immutable" },
-    { name: "yarn 4 by field, whatever the lockfile", files: { ...field("yarn@4.5.0"), "yarn.lock": YARN_1 }, install: "yarn install --immutable", setup: "yarn install --immutable" },
-  ])("$name installs from the lockfile", ({ files, install, setup }) => {
+    { name: "npm", files: {}, install: "npm ci", setup: "npm ci --prefer-offline", refresh: "npm ci" },
+    { name: "pnpm", files: { "pnpm-lock.yaml": "" }, install: "pnpm install --frozen-lockfile", setup: "pnpm install --frozen-lockfile --prefer-offline", refresh: "pnpm install --frozen-lockfile --config.confirmModulesPurge=false" },
+    { name: "yarn 1 by lockfile", files: { "yarn.lock": YARN_1 }, install: "yarn install --frozen-lockfile", setup: "yarn install --frozen-lockfile --prefer-offline", refresh: "yarn install --frozen-lockfile" },
+    { name: "yarn 1 by field", files: field("yarn@1.22.22"), install: "yarn install --frozen-lockfile", setup: "yarn install --frozen-lockfile --prefer-offline", refresh: "yarn install --frozen-lockfile" },
+    { name: "yarn 4 by lockfile", files: { "yarn.lock": YARN_4 }, install: "yarn install --immutable", setup: "yarn install --immutable", refresh: "yarn install --immutable" },
+    { name: "yarn 4 by field, whatever the lockfile", files: { ...field("yarn@4.5.0"), "yarn.lock": YARN_1 }, install: "yarn install --immutable", setup: "yarn install --immutable", refresh: "yarn install --immutable" },
+  ])("$name installs from the lockfile", ({ files, install, setup, refresh }) => {
     expect(of(files).install.join(" ")).toBe(install);
     expect(of(files).setup.join(" ")).toBe(setup);
+    expect(of(files).refresh.join(" ")).toBe(refresh);
   });
 
   // docs.npmjs.com/cli/commands/npm-run: `--` keeps npm from parsing the flags itself.

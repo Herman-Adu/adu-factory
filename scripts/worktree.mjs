@@ -40,6 +40,7 @@ import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { unlinkOutward } from "./worktree/links.mjs";
 import { gitWithoutHooks } from "./worktree/git.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
+import { installAfterPull } from "./worktree/dependencies.mjs";
 import { holdsCommit, recordedGates, recordGate, reviewedCommit, snapshot, throughBaseMerges } from "./worktree/record.mjs";
 import { renderNoDiffRungs, renderRungs } from "./worktree/rungs.mjs";
 import { finish, LIMITS, Stop } from "./worktree/finish.mjs";
@@ -851,7 +852,16 @@ function finishEnv(root, cfg) {
       const warnings = lines.filter((l) => l.startsWith(WARNING)).map((l) => l.slice(WARNING.length));
       return { ok: r.status === 0, reason: kept ?? lines.at(-1) ?? `exit ${r.status}`, warnings };
     },
-    sync: () => out("git", ["pull", "--ff-only"]),
+    sync: () => {
+      const from = out("git", ["rev-parse", "HEAD"]);
+      out("git", ["pull", "--ff-only"]);
+      return from;
+    },
+    install: (from) => {
+      const r = installAfterPull(root, from);
+      if (r?.output) console.error(r.output);
+      return r;
+    },
     next: (finished) => reportNext(tickets, { finished }),
     remoteBranchGone: (branch) => out("git", ["ls-remote", "--heads", "origin", branch]) === "",
     deployStatus: (sha) => {
