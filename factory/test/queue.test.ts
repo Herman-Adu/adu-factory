@@ -192,6 +192,14 @@ describe("planQueue", () => {
     assert.deepEqual(actions(plan([issue(1), issue(2, ["surface:ui"])], [job(1, "build", { surfaces: ["ui", "schema"] })])), ["resume:1", "new:2"]);
   });
 
+  it("holds an answered job by the labels it has now, not those it was created with", () => {
+    const answered = job(2, "needs-info", { surfaces: ["ui"] });
+    const rows = plan([issue(1), issue(2, ["surface:ui", "surface:schema"])], [job(1, "build", { surfaces: ["schema"] }), answered], { replied: () => true });
+    assert.deepEqual(actions(rows), ["resume:1", "hold:2"]);
+    const dropped = plan([issue(1), issue(2, ["surface:ui"])], [job(1, "build", { surfaces: ["schema"] }), { ...answered, surfaces: ["schema"] }], { replied: () => true });
+    assert.deepEqual(actions(dropped), ["resume:1", "resume:2"]);
+  });
+
   it("flattens a title so it cannot add a column or a line", () => {
     const line = formatRow({ action: "new", issue: 1, job: "-", stage: "-", note: "a\tb\nc" });
     assert.equal(line, "new\t1\t-\t-\ta b c");

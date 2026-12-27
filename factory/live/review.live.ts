@@ -11,8 +11,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { lensOf } from "../src/review.ts";
-import { reviewersOf } from "../src/route.ts";
-import { jobId, loadConfig, mainRoot, readJob } from "../src/store.ts";
+import { recordedReviewers } from "../src/route.ts";
+import { jobId, mainRoot, readJob } from "../src/store.ts";
 
 const n = Number(process.env["REVIEW_LIVE_ISSUE"]);
 assert.ok(Number.isInteger(n) && n > 0, "set REVIEW_LIVE_ISSUE to an issue number whose job is in review");
@@ -28,8 +28,8 @@ process.stderr.write(run.stderr);
 
 const after = readJob(root, jobId(n));
 // The run may have moved the job to its next round, so the record of the round it reviewed is read.
-const routed = reviewersOf({ ...after, round: before.round }, loadConfig(root));
-assert.ok(routed !== null && after.routes.some((r) => r.round === before.round), "the run recorded no reviewers for its round");
+const routed = recordedReviewers(after, before.round);
+assert.ok(routed !== null, "the run recorded no reviewers for its round");
 const dir = path.join(root, "factory/jobs", jobId(n));
 for (const name of routed) {
   const mine = after.verdicts.filter((v) => v.agent === name && v.round === before.round).at(-1);

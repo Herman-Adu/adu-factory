@@ -99,7 +99,7 @@ export const ConfigSchema = z.object({
   mergeMethod: z.enum(["squash", "merge", "rebase"]).default("squash"),
   surfaces: z.array(z.string()).min(1),
   exclusiveSurfaces: z.array(z.string()),
-  /** The least risk a surface can have: intake records max(agent risk, the highest floor of the job's surfaces). */
+  /** The least risk a surface can have. Intake raises the agent's risk to the highest floor of the job's surfaces, and review to that of a surface the diff adds. */
   riskFloor: z.record(z.string(), Risk),
   /**
    * Which paths belong to a surface, as `protectedPaths` patterns: a job whose diff touches one gets that surface at

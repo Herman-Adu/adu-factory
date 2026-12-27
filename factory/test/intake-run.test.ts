@@ -41,6 +41,15 @@ describe("runIntake", () => {
     assert.ok(r.ok && r.stage === "build");
     assert.deepEqual(readJob(root, "issue-7").surfaces, [other]);
   });
+  it("a reopened job keeps the surfaces an earlier diff added, with their floor, beside its current labels", () => {
+    const root = setup();
+    const j = readJob(root, "issue-7");
+    writeJob(root, { ...j, round: 2, budgetStart: 2, surfaces: ["schema", "security"], routes: [{ round: 1, reviewers: ["reviewer-security"], fromDiff: ["security"] }] });
+    const r = runIntake(root, { ...issue, labels: ["surface:ui"] }, null, config, deps(out(answer({ surfaces: ["ui"] }))), now);
+    assert.ok(r.ok && r.stage === "build");
+    const after = readJob(root, "issue-7");
+    assert.deepEqual([after.surfaces, after.risk], [["ui", "security"], "high"], "schema was a label, and is gone with it");
+  });
   it("a missing or unknown surface label launches nothing", () => {
     for (const labels of [[], ["surface:nope"], [`surface:${surface}`, "surface:nope"]]) {
       const root = setup(); const d = deps(out(answer()));

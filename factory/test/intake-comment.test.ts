@@ -44,13 +44,13 @@ describe("intakeComment template", () => {
   const mismatch = { read: ["ui", "security"], labelled: ["ui"], missing: ["security"] };
   it("a surface the labels lack is named with both sides and what to do, when the agent asked nothing (#116)", () => {
     const body = intakeComment({ ...decision("NEEDS-INFO"), mismatch }, result({ verdict: "PROCEED", questions: [] })) as string;
-    assert.match(body, /^> Intake read this ticket as touching `ui`, `security`; its labels say `ui`\. Add `surface:security`, or say why it does not apply\.$/m);
+    assert.match(body, /^> Intake read this ticket as touching `ui`, `security`; it is marked `ui`\. Add `surface:security`, or say why it does not apply\.$/m);
     assert.match(body, /Reply on this issue, and intake will run again\./);
   });
   it("it is asked beside the agent's own questions too", () => {
     const body = intakeComment({ ...decision("NEEDS-INFO"), mismatch }, result()) as string;
     assert.match(body, /^> 2\. Which browser\?$/m);
-    assert.match(body, /its labels say `ui`/);
+    assert.match(body, /it is marked `ui`/);
   });
   it("questions that are nothing once defanged still leave a reason, and not a surface one", () => {
     const body = intakeComment(decision("NEEDS-INFO"), result({ questions: ["@"] })) as string;

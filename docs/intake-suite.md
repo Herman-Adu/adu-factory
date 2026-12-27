@@ -102,4 +102,5 @@ Readings:
   were not kept). The agent has names for the surfaces and no definitions: item 2 of #116.
 - **Cap changed:** `INTAKE_MAX_TURNS` is now 18, twice the largest run. Runs that finished reported up to 9 turns, and
   a cap of 8 ends a run at 9 (`docs/probes/caps.md`), so a slightly longer one would have been refused.
+  No run above was stopped by the cap of 8, so the higher one changes none of these results.
   `--max-budget-usd 0.50` stays: the largest run cost $0.13.

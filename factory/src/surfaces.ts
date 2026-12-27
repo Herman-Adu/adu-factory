@@ -1,27 +1,41 @@
 // The rules over a job's surfaces, which are the project's own (config.json). A job has one or more: their
 // reviewers add up (route.ts), the highest floor counts, and one exclusive surface makes the job exclusive.
-import { globToRegExp } from "./gate.ts";
-import type { Config, Risk } from "./schemas.ts";
+import { globToRegExp } from "./glob.ts";
+import type { Config, Job, Risk } from "./schemas.ts";
 
 const LABEL = "surface:";
 
 export const isSurfaceLabel = (label: string): boolean => label.startsWith(LABEL);
 export const surfaceLabel = (surface: string): string => `${LABEL}${surface}`;
 
+/** The named surfaces in config order, each once, and the names config does not have. */
+function sortNames(names: string[], config: Config): { surfaces: string[]; unknown: string[] } {
+  return { surfaces: config.surfaces.filter((s) => names.includes(s)), unknown: names.filter((s) => !config.surfaces.includes(s)) };
+}
+
 /** The surfaces a ticket's `surface:*` labels name, in config order, and why the labels cannot be used, or null. */
 export function labelledSurfaces(labels: string[], config: Config): { surfaces: string[]; problem: string | null } {
-  const named = labels.filter(isSurfaceLabel).map((l) => l.slice(LABEL.length));
-  const unknown = named.filter((s) => !config.surfaces.includes(s));
-  const surfaces = config.surfaces.filter((s) => named.includes(s));
+  const { surfaces, unknown } = sortNames(labels.filter(isSurfaceLabel).map((l) => l.slice(LABEL.length)), config);
   const known = config.surfaces.join(", ");
   if (unknown.length > 0) return { surfaces, problem: `${unknown.map(surfaceLabel).join(", ")} is not one of ${known}` };
   return { surfaces, problem: surfaces.length === 0 ? `needs at least one surface:* label (one of ${known}), found none` : null };
 }
 
+/**
+ * The surfaces a job goes into intake with: what the ticket's labels say now, since a person may have corrected them,
+ * and whatever its diffs added in earlier rounds, which only a person starting the job over can take away.
+ */
+export function surfacesForIntake(labels: string[], job: Job, config: Config): { surfaces: string[]; problem: string | null } {
+  const { surfaces, problem } = labelledSurfaces(labels, config);
+  return { surfaces: sortNames([...surfaces, ...job.routes.flatMap((r) => r.fromDiff)], config).surfaces, problem };
+}
+
 /** The surfaces a person typed, as `ui,security`. Throws on an unknown one, or none. */
 export function parseSurfaces(text: string, config: Config): string[] {
-  const { surfaces, problem } = labelledSurfaces(text.split(",").map((s) => s.trim()).filter(Boolean).map(surfaceLabel), config);
-  if (problem !== null) throw new Error(problem);
+  const { surfaces, unknown } = sortNames(text.split(",").map((s) => s.trim()).filter(Boolean), config);
+  const known = config.surfaces.join(", ");
+  if (unknown.length > 0) throw new Error(`surface ${unknown.join(", ")} is not one of ${known}`);
+  if (surfaces.length === 0) throw new Error(`needs a surface, one of ${known}`);
   return surfaces;
 }
 

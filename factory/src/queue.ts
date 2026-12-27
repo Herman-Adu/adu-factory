@@ -11,7 +11,7 @@ import { labelClash, type IssueComment, type IssueFacts } from "./intake.ts";
 import type { Job, JobConfig, Stage } from "./schemas.ts";
 import { autoMergeOff, isApproved, isTerminal, PARKED } from "./stages.ts";
 import { jobId } from "./store.ts";
-import { exclusiveAmong, labelledSurfaces } from "./surfaces.ts";
+import { exclusiveAmong, labelledSurfaces, surfacesForIntake } from "./surfaces.ts";
 
 export type Action = "resume" | "new" | "hold" | "wait" | "skip";
 export interface Row {
@@ -158,7 +158,7 @@ export function planQueue(input: QueueInput): Row[] {
       }
       candidates.push({ row: row("new", issue.number, null, issue.title), surfaces: labelledSurfaces(issue.labels, config).surfaces });
     } else if (job.stage === "needs-info") {
-      if (input.replied(job)) candidates.push({ row: row("resume", issue.number, job, "author replied"), surfaces: job.surfaces });
+      if (input.replied(job)) candidates.push({ row: row("resume", issue.number, job, "author replied"), surfaces: surfacesForIntake(issue.labels, job, config).surfaces });
       else other.push(row("wait", issue.number, job, "waiting for the author"));
     } else if (job.stage === "needs-human") {
       if (job.pr !== null && input.prMerged(job)) reconcile.push(row("resume", issue.number, job, `PR #${job.pr} is merged: reconcile`));

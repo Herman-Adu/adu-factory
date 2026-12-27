@@ -280,7 +280,7 @@ describe("newIssue", () => {
 
   it("labels it for every surface named", () => {
     assert.deepEqual(newIssue("A sign-in page", "ui,security", config).labels, ["ready-for-factory", "surface:ui", "surface:security"]);
-    assert.throws(() => newIssue("A sign-in page", "ui,nope", config), /surface:nope/);
+    assert.throws(() => newIssue("A sign-in page", "ui,nope", config), /surface nope is not one of/);
     assert.throws(() => newIssue("A sign-in page", " , ", config), /surface/);
   });
 

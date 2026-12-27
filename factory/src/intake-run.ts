@@ -17,7 +17,7 @@ import { acquireLock } from "./lock.ts";
 import type { Config, Stage, Verdict } from "./schemas.ts";
 import { transition } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
-import { labelledSurfaces } from "./surfaces.ts";
+import { surfacesForIntake } from "./surfaces.ts";
 
 export interface IntakeRunDeps extends Clock {
   /** `claude --version` stdout, or null when it cannot run. */
@@ -54,8 +54,8 @@ export function runIntake(
     if (job.stage !== "intake") return { ok: false, reason: `the job is in ${job.stage}, not intake` };
     const launched = launchStateOf(job);
     // The labels may have been corrected since the job was created (that is what a mismatch asks
-    // for), so the comparison, risk floors and reviewer routing use the ticket's current surfaces.
-    const { surfaces, problem } = labelledSurfaces(issue.labels, config);
+    // for), so the comparison, risk floors and reviewer routing use the ticket's current surfaces, with what its diffs added.
+    const { surfaces, problem } = surfacesForIntake(issue.labels, job, config);
     if (problem !== null) return { ok: false, reason: problem };
     if (surfaces.join() !== job.surfaces.join()) writeJob(root, { ...job, surfaces });
 

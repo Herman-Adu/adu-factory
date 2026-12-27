@@ -225,36 +225,36 @@ describe("several surfaces", () => {
   });
 
   it("the changed files add a surface with its reviewer and its floor, and the round's reviewers go on record", () => {
-    const j = chooseReviewers(inReview(), "medium", ["src/page.ts", "src/auth/login.ts"], mapped);
+    const j = chooseReviewers(inReview(), ["src/page.ts", "src/auth/login.ts"], mapped).job;
     assert.deepEqual([j.surfaces, j.risk], [["ui", "security"], "high"]);
     assert.deepEqual(j.routes, [{ round: 1, reviewers: ["reviewer-spec", "reviewer-standards", "reviewer-ui", "reviewer-ux", "reviewer-security"], fromDiff: ["security"] }]);
   });
 
   it("the diff never removes: a surface it added stays in the next round, when the path is no longer touched", () => {
-    const one = chooseReviewers(inReview(), "medium", ["src/auth/login.ts"], mapped);
-    const two = chooseReviewers({ ...one, round: 2 }, "high", ["src/page.ts"], mapped);
+    const one = chooseReviewers(inReview(), ["src/auth/login.ts"], mapped).job;
+    const two = chooseReviewers({ ...one, round: 2 }, ["src/page.ts"], mapped).job;
     assert.deepEqual(two.surfaces, ["ui", "security"]);
     assert.ok(reviewersOf(two, mapped)!.includes("reviewer-security"));
     assert.deepEqual(two.routes.map((r) => [r.round, r.fromDiff]), [[1, ["security"]], [2, []]]);
   });
 
   it("a second run in a round keeps one record for it, with everything the diff added", () => {
-    const one = chooseReviewers(inReview(), "medium", ["src/auth/login.ts"], mapped);
-    const again = chooseReviewers(one, "high", ["src/auth/login.ts", "db/1.sql"], mapped);
+    const one = chooseReviewers(inReview(), ["src/auth/login.ts"], mapped).job;
+    const again = chooseReviewers(one, ["src/auth/login.ts", "db/1.sql"], mapped).job;
     assert.deepEqual(again.routes.map((r) => [r.round, r.fromDiff]), [[1, ["security", "schema"]]]);
     assert.ok(reviewersOf(again, mapped)!.includes("reviewer-schema"));
   });
 
   it("a diff that adds nothing leaves the surfaces and the risk alone, with a map or without one", () => {
     for (const [files, c] of [[["docs/a.md"], config], [["src/page.ts"], mapped]] as const) {
-      const j = chooseReviewers(inReview({ risk: "low" }), "low", [...files], c);
+      const j = chooseReviewers(inReview({ risk: "low" }), [...files], c).job;
       assert.deepEqual([j.surfaces, j.risk, j.routes[0]!.fromDiff], [["ui"], "low", []]);
       assert.deepEqual(j.routes[0]!.reviewers, route(["ui"], "low", c).reviewers);
     }
   });
 
   it("the stage rules wait for the recorded reviewers, not for what routing would say now", () => {
-    let j = chooseReviewers(inReview(), "medium", ["src/auth/login.ts"], mapped);
+    let j = chooseReviewers(inReview(), ["src/auth/login.ts"], mapped).job;
     for (const r of route(["ui"], "medium", config).reviewers) j = recordVerdict(j, r, "APPROVE", t0);
     // `config` has no map, as if the map had gone since: the record still counts.
     assert.match(refusal(j, "approve", config) ?? "", /waiting for reviewer-security/);
@@ -263,7 +263,7 @@ describe("several surfaces", () => {
 
   it("a round with no record has the reviewers of the job's surfaces and risk; no risk, none", () => {
     assert.deepEqual(reviewersOf(inReview(), config), route(["ui"], "medium", config).reviewers);
-    const old = chooseReviewers(inReview(), "medium", ["src/auth/login.ts"], mapped);
+    const old = chooseReviewers(inReview(), ["src/auth/login.ts"], mapped).job;
     assert.ok(reviewersOf({ ...old, round: 2 }, config)!.includes("reviewer-security"), "from the surfaces the diff added");
     assert.equal(reviewersOf(inReview({ risk: null }), config), null);
   });

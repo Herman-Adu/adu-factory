@@ -464,9 +464,9 @@ async function main(argv: string[]): Promise<number> {
     }
 
     case "new-issue": {
-      const surface = flag(args, "surface");
-      if (!surface || surface.startsWith("--")) throw new Usage("new-issue needs --surface <name>[,<name>...]");
-      const spec = newIssue(fs.readFileSync(0, "utf8"), surface, config);
+      const surfaces = flag(args, "surface");
+      if (!surfaces || surfaces.startsWith("--")) throw new Usage("new-issue needs --surface <name>[,<name>...]");
+      const spec = newIssue(fs.readFileSync(0, "utf8"), surfaces, config);
       console.log(gh.createIssue(gh.repoOf(root), spec.title, spec.body, spec.labels, root));
       return 0;
     }

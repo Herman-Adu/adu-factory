@@ -28,10 +28,10 @@ export function defang(text: string): string {
     .replace(/^(\d+)\./, "$1\\."); // last, so its backslash is not escaped again: a leading `1.` would start a list
 }
 
-/** Asks about the surfaces the labels lack. Every name comes from config.surfaces, never from the model's prose. */
+/** Asks about the surfaces the ticket is not marked with. Every name comes from config.surfaces, never from the model's prose. */
 function surfaceQuestion({ read, labelled, missing }: NonNullable<Decision["mismatch"]>): string {
   const list = (names: string[]) => names.map((n) => `\`${n}\``).join(", ");
-  return `> Intake read this ticket as touching ${list(read)}; its labels say ${list(labelled)}. Add ${list(missing.map(surfaceLabel))}, or say why it does not apply.`;
+  return `> Intake read this ticket as touching ${list(read)}; it is marked ${list(labelled)}. Add ${list(missing.map(surfaceLabel))}, or say why it does not apply.`;
 }
 
 /**

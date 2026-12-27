@@ -20,7 +20,7 @@ import { acquireLock } from "./lock.ts";
 import { DIFF_FILE, acceptReview, decideReview, earlierFile, earlierFindings, lensOf, nextAfterReview, renderEarlier, renderReview, reviewDir, reviewFile, type EarlierFinding } from "./review.ts";
 import { reviewArgs, reviewPrompt } from "./review-launch.ts";
 import type { BranchDiff } from "./review-observe.ts";
-import { chooseReviewers, reviewersOf } from "./route.ts";
+import { chooseReviewers } from "./route.ts";
 import type { Config, Job, Risk, Stage, Verdict } from "./schemas.ts";
 import { recordVerdict, transition, verdictOf } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
@@ -80,11 +80,9 @@ export async function runReviews(root: string, issue: number, config: Config, de
     if (diff.patch.trim() === "") return { ok: false, reason: `the branch has no diff against ${wt.base}: there is nothing to review` };
 
     // The diff has its say here, once: everything after this goes by the job as chosen, never by the labels alone.
-    const launched = chooseReviewers(found, found.risk, diff.files, config);
-    const risk = launched.risk as Risk;
+    const { job: launched, risk, reviewers: routed } = chooseReviewers(found, diff.files, config);
 
     // Every routed reviewer must exist before any money is spent: a missing one is a refusal, never a skip.
-    const routed = reviewersOf(launched, config) as string[];
     const known = loadProjectAgents(root);
     const agents = new Map<string, Agent>();
     const missing: string[] = [];

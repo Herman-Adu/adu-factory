@@ -133,6 +133,20 @@ describe("job init", () => {
   });
 });
 
+describe("job init", () => {
+  it("takes several surfaces, and names what is wrong without talking of labels", () => {
+    const root = sandbox();
+    assert.equal(run(root, ["init", "7", "ui,security"]).status, 0);
+    assert.deepEqual(readJob(root, "issue-7").surfaces, ["ui", "security"]);
+    for (const args of [["init", "8"], ["init", "8", "nope"]]) {
+      const r = run(root, args);
+      assert.equal(r.status, 2);
+      assert.match(r.stderr, /surface.*one of contract, ui/);
+      assert.doesNotMatch(r.stderr, /label/);
+    }
+  });
+});
+
 describe("job schema lift", () => {
   const at = now.toISOString();
   /** A job file as version 4 wrote it: one `surface`, no `routes`. */

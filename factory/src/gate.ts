@@ -5,26 +5,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { globToRegExp } from "./glob.ts";
 import { guardRecords } from "./guard.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
 import type { Checks, GateResult } from "./schemas.ts";
-
-/** `dir/**` matches anything under dir; `*` stays within one path segment. */
-export function globToRegExp(glob: string): RegExp {
-  let out = "";
-  for (let i = 0; i < glob.length; i += 1) {
-    const c = glob[i] as string;
-    if (c === "*" && glob[i + 1] === "*") {
-      out += ".*";
-      i += 1;
-      if (glob[i + 1] === "/") i += 1;
-    } else if (c === "*") out += "[^/]*";
-    else out += c.replace(/[.+^${}()|[\]\\?]/g, "\\$&");
-  }
-  // `s`: with -z, git returns names intact, and a name may contain a newline,
-  // which `.` would not match.
-  return new RegExp(`^${out}$`, "s");
-}
 
 export function protectedViolations(files: string[], patterns: string[]): string[] {
   const res = patterns.map(globToRegExp);

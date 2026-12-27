@@ -72,7 +72,9 @@ export function runApprover(root: string, issue: number, config: JobConfig, deps
     if (!fs.existsSync(inputFile)) return { ok: false, reason: `${inputFile} is missing: the ticket the approver reads is written by the intake run` };
 
     // Every routed lens must have a review on disk: the approver reads all of them, never a subset.
-    const reviewFiles = (reviewersOf(launched, config) ?? []).map((r) => path.join(jobDir, reviewFile(launched.round, r)));
+    const reviewers = reviewersOf(launched, config);
+    if (reviewers === null) return { ok: false, reason: "no reviewers are known for this round" };
+    const reviewFiles = reviewers.map((r) => path.join(jobDir, reviewFile(launched.round, r)));
     const absent = reviewFiles.filter((f) => !fs.existsSync(f));
     if (absent.length > 0) return { ok: false, reason: `missing review files: ${absent.map((f) => path.relative(jobDir, f).replaceAll("\\", "/")).join(", ")}` };
 
