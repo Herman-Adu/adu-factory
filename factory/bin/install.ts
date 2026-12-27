@@ -32,7 +32,7 @@ import { z } from "zod";
 import { ADDENDA_DIR, addendaDrift, assertAddenda, hashAddenda, readAddenda } from "../src/addenda.ts";
 import { assertRegularPath, hashText, installAgents, loadAgents } from "../src/agents.ts";
 import { applyChain, linkProblem, planChain, symlinkIn, templateHistory, type ChainPlan } from "../src/chain.ts";
-import { CHAIN_SCRIPTS, exitCodeOf, formatFindings, reason } from "../src/doctor.ts";
+import { CHAIN_SCRIPTS, exitCodeOf, formatFindings, reason, wantedLabels } from "../src/doctor.ts";
 import { diagnose, ghGet, realProbe } from "../src/doctor-run.ts";
 import { acceptedPath, filesUnder, leftBehind, ownedFiles, planOwned, realHistories, unusableAccepts } from "../src/install-plan.ts";
 import { ciProblems, dryRunReport, leftoversReport, stoppedProblems } from "../src/install-report.ts";
@@ -268,7 +268,7 @@ if (dryRun) {
   if (chainConfig === null && chain.config === "kept") {
     console.log(`\nproposed in place of the ${CONFIG} the new scripts cannot read; bring over the settings that still apply:\n${worktreeConfigStarter(fs.readFileSync(path.join(template, "chain/templates", CONFIG), "utf8"), pm, scripts).trimEnd()}`);
   }
-  console.log("\nThe install also lists factory/jobs/ in .gitignore and creates the queue and waiting labels on GitHub, where missing.");
+  console.log("\nThe install also lists factory/jobs/ in .gitignore and creates the queue, waiting and no-diff labels on GitHub, where missing.");
 }
 if (problems.length > 0) fail(`${dryRun ? "the install would stop" : "stopped, nothing was changed"}:\n${problems.map((b) => `- ${b}`).join("\n")}${dryRun ? "" : "\nSee everything it would do: add --dry-run"}`);
 if (dryRun) process.exit(0);
@@ -348,13 +348,13 @@ try {
 // Setup: the only writes after the copy, each safe to repeat. A second install adds nothing here.
 {
   const config = loadConfig(target);
-  const setup = setupTarget(target, [config.queueLabel, ...config.waitingLabels], remote === null ? null : {
+  const setup = setupTarget(target, wantedLabels(config), remote === null ? null : {
     labels: () => (ghGet(target, `repos/${remote}/labels?per_page=100`) as Array<Record<string, unknown>>).map((l) => String(l["name"])),
     create: (name) => { execFileSync("gh", ["api", "-X", "POST", `repos/${remote}/labels`, "-f", `name=${name}`], { cwd: target, stdio: ["ignore", "pipe", "pipe"] }); },
   });
   console.log(setup.gitignoreAdded.length > 0 ? `install: added ${setup.gitignoreAdded.join(", ")} to .gitignore` : "install: .gitignore already lists factory/jobs/");
   if (setup.labelsCreated === null) console.warn(`install: warning: labels were not set up (${setup.labelsError}); the doctor below says what is missing`);
-  else console.log(setup.labelsCreated.length > 0 ? `install: created the label(s) ${setup.labelsCreated.join(", ")}` : "install: the queue and waiting labels already exist");
+  else console.log(setup.labelsCreated.length > 0 ? `install: created the label(s) ${setup.labelsCreated.join(", ")}` : "install: the queue, waiting and no-diff labels already exist");
 }
 
 console.log(leftoversReport(leftovers, takenScripts));

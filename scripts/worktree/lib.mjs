@@ -81,6 +81,12 @@ export function branchFromIssue({ number, title, labels = [] }) {
   return `${type}/${number}-${slug || "work"}`;
 }
 
+/** On a ticket whose result is a decision or an answer, not a change to the repo: no worktree, no PR, its own rungs. */
+export const NO_DIFF_LABEL = "no-diff";
+
+/** Whether an issue, as the REST API gives it, carries that label. */
+export const isNoDiff = (issue) => (issue.labels ?? []).some((l) => l.name === NO_DIFF_LABEL);
+
 /** Matches the branch of an issue, whatever its type. */
 export const issueBranch = (issue) => new RegExp(`^[a-z]+/${issue}-`);
 

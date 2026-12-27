@@ -3,7 +3,7 @@
 //
 //   node scripts/worktree.mjs root
 //   node scripts/worktree.mjs name <issue-number>        prints the branch for an issue
-//   node scripts/worktree.mjs create <branch> [base]     last stdout line = absolute path
+//   node scripts/worktree.mjs create <branch> [base]     last stdout line = absolute path; exit 3 if the ticket is labelled `no-diff`
 //   node scripts/worktree.mjs dev start|stop <worktree> [--port N]
 //   node scripts/worktree.mjs env start|stop|status <worktree>   the repo's own app environment; status prints JSON
 //   node scripts/worktree.mjs remove <branch>            stops its dev servers and environment and removes its worktree; the branch stays
@@ -40,11 +40,11 @@ import { unlinkOutward } from "./worktree/links.mjs";
 import { gitWithoutHooks } from "./worktree/git.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { holdsCommit, recordedGates, recordGate, snapshot, throughBaseMerges } from "./worktree/record.mjs";
-import { renderRungs } from "./worktree/rungs.mjs";
+import { renderNoDiffRungs, renderRungs } from "./worktree/rungs.mjs";
 import { finish, LIMITS, Stop } from "./worktree/finish.mjs";
 import { checkReinstall } from "./worktree/reinstall.mjs";
 import { claim, reportNext } from "./worktree/next.mjs";
-import { branchFromIssue, branchPr, failure, finishedPr, isInside, issueBranch, isValidBranch, nestingProblem, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
+import { branchFromIssue, branchPr, failure, finishedPr, isInside, isNoDiff, issueBranch, isValidBranch, nestingProblem, NO_DIFF_LABEL, parseWorktrees, worktreeDir } from "./worktree/lib.mjs";
 
 // A stalled git or gh must not outlive the wait that asked for it: every subprocess is capped at
 // the time left in the current wait (finish's `waitFor` sets the deadline), and at two minutes
@@ -107,6 +107,17 @@ function name(issue) {
   console.log(branchFromIssue({ number: i.number, title: i.title, labels: i.labels }));
 }
 
+/** The issue when it is labelled `no-diff`, else null. Unreadable counts as unlabelled, and says so: nearly every ticket is. */
+function noDiffIssue(root, number) {
+  try {
+    const issue = ghApi(root).get(`repos/{owner}/{repo}/issues/${number}`);
+    return isNoDiff(issue) ? issue : null;
+  } catch (e) {
+    console.error(`worktree: could not read whether #${number} is labelled \`${NO_DIFF_LABEL}\` (${failure(e)}); going on as if it is not`);
+    return null;
+  }
+}
+
 function create(branch, baseArg) {
   if (!branch) die("usage: create <branch> [base]", 2);
   if (!isValidBranch(branch)) die(`"${branch}" does not match <type>/<issue>-<slug>`, 2);
@@ -114,6 +125,8 @@ function create(branch, baseArg) {
   const cfg = loadConfig(root);
   const base = baseArg ?? cfg.base ?? "main";
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(base)) die(`"${base}" is not a usable base branch name`, 2);
+  const number = /\/(\d+)-/.exec(branch)[1];
+  if (noDiffIssue(root, number)) die(`#${number} is labelled \`${NO_DIFF_LABEL}\`: its result goes on the issue, so it gets no worktree. If it does change the repo, take the label off and re-run`, 3);
   const dir = worktreeDir(root, branch);
 
   const trees = listTrees(root);
@@ -613,10 +626,31 @@ function reviewThreads(root, pr) {
   return nodes;
 }
 
+/** The branches of an issue that this clone knows, here or as last fetched from origin, that have commits origin/<base> lacks or a worktree. */
+function workOf(issue, root, base) {
+  const ofIssue = issueBranch(issue);
+  const trees = new Map(listTrees(root).map((t) => [t.branch, path.resolve(t.path)]));
+  const refs = git(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"], root).split("\n");
+  const names = new Set(refs.map((r) => r.replace(/^refs\/(heads|remotes\/origin)\//, "")).filter((n) => ofIssue.test(n)));
+  const ahead = (name) => {
+    const tips = [`refs/heads/${name}`, `refs/remotes/origin/${name}`].filter((r) => refs.includes(r));
+    try {
+      return Number(git(["rev-list", "--count", ...tips, "--not", `refs/remotes/origin/${base}`], root));
+    } catch {
+      return null; // reported as uncounted
+    }
+  };
+  return [...names].map((name) => ({ name, ahead: ahead(name), worktree: trees.get(name) ?? null })).filter((b) => b.ahead !== 0 || b.worktree);
+}
+
 /** The rung block for an issue from live git/GitHub state. The only place the block is built. */
 function rungsText(issue) {
   const root = canonicalRoot();
   const { base, review } = loadConfig(root);
+  const noDiff = noDiffIssue(root, issue);
+  if (noDiff) {
+    return renderNoDiffRungs({ issue, root, base, claimedBy: (noDiff.assignees ?? []).map((a) => a.login), closed: noDiff.state === "closed", branches: workOf(issue, root, base) });
+  }
   const ofIssue = issueBranch(issue);
   const tree = listTrees(root).find((w) => w.branch && ofIssue.test(w.branch));
   const state = { issue, review, worktree: tree ? path.resolve(tree.path) : null, root, commitsAhead: 0, gates: { verify: false, review: false }, pr: null, threads: null, prReviewed: false, merged: false, tornDown: false };
