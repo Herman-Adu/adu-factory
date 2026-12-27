@@ -21,7 +21,7 @@ import { launchAgent } from "./launch.ts";
 import { acquireLock } from "./lock.ts";
 import { DIFF_FILE, reviewDir, reviewFile } from "./review.ts";
 import { route } from "./route.ts";
-import type { Config, Job, Stage, Verdict } from "./schemas.ts";
+import type { Job, JobConfig, Stage, Verdict } from "./schemas.ts";
 import { recordVerdict, transition, verdictOf } from "./stages.ts";
 import { jobId, readJob, writeJob } from "./store.ts";
 
@@ -48,7 +48,7 @@ export type ApproveRunResult =
     }
   | { ok: false; reason: string };
 
-export function runApprover(root: string, issue: number, config: Config, deps: ApproveRunDeps, now: Date): ApproveRunResult {
+export function runApprover(root: string, issue: number, config: JobConfig, deps: ApproveRunDeps, now: Date): ApproveRunResult {
   const agent = loadProjectAgents(root).find((a) => a.name === "approver" && a.role === "approver");
   if (!agent) return { ok: false, reason: "no approver agent in factory/agents" };
   const jobDir = path.join(root, "factory/jobs", jobId(issue));

@@ -1,6 +1,6 @@
 // The starters install proposes from what the repo has: its package manager, its package.json scripts and its frameworks.
 // They are written only where absent, and the dry run prints them, for a person to confirm. A repo that tells nothing
-// gets the template's own files byte for byte.
+// gets the template's own files, with no check marked as the tests.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -61,13 +61,14 @@ export function worktreeConfigStarter(text: string, pm: PackageManager, scripts:
   return json({ ...starter, postSetup: [pm.setup], verify: { ...starter.verify, steps } });
 }
 
-/** `factory/checks.json`: each check that runs a package.json script. */
+/** `factory/checks.json`: each check that runs a package.json script. Only a repo with a test script gets one marked as the tests. */
 export function checksStarter(text: string, pm: PackageManager, scripts: Scripts = {}): string {
   const starter = JSON.parse(text) as Checks;
   const own = checksIn(scripts);
-  const same = own.length === 0 || own.map((c) => c.name).join() === starter.checks.map((c) => c.name).join();
-  if (pm.name === "npm" && same) return text;
   const command = (name: string) => runScript(pm, name).join(" ");
+  if (own.length === 0) return json({ ...starter, checks: starter.checks.map(({ runsTests: _, ...c }) => (pm.name === "npm" ? c : { ...c, command: command(c.name) })) });
+  const same = own.map((c) => c.name).join() === starter.checks.map((c) => c.name).join();
+  if (pm.name === "npm" && same) return text;
   return json({ ...starter, checks: same ? starter.checks.map((c) => ({ ...c, command: command(c.name) })) : own.map(({ name, ...rest }) => ({ name, command: command(name), ...rest })) });
 }
 

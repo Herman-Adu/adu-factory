@@ -69,7 +69,7 @@ The doctor compares the names with what GitHub requires, and warns when admins m
 { "name": "test", "command": "npm test", "timeoutSeconds": 300, "runsTests": true }
 ```
 
-- The mark is a person's statement that this check runs real tests. Nothing can prove that the tests are good, so read what the check runs before you mark it. Install proposes the mark on a script named `test`, for you to confirm.
+- The mark is a person's statement that this check runs real tests. Nothing can prove that the tests are good, so read what the check runs before you mark it. Install proposes the mark in a repo that has a `test` script, for you to confirm.
 - Without a marked check a job still runs to a ready PR, and a person merges it: `job merge` refuses before anything is moved, the queue lists the job as `wait` with the reason, and the doctor fails. A `checks.json` without the mark is valid.
 - In a repo with no tests, leave `autoMerge` off and make the first ticket a test setup. When its PR is merged, mark that check, then turn `autoMerge` on.
 

@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import { loadJobConfig } from "../src/auto-merge.ts";
-import { mergeRefusal, runMerge, type MergeDeps } from "../src/merge.ts";
+import { mergeRefusal, reconcileJob, runMerge, type MergeDeps } from "../src/merge.ts";
 import { planQueue } from "../src/queue.ts";
 import { ChecksSchema, type Job } from "../src/schemas.ts";
 import { recordVerdict } from "../src/stages.ts";
@@ -54,6 +54,22 @@ describe("autoMerge on, with no check marked as the tests", () => {
     assert.equal(r.status, 3, r.stderr);
     assert.match(r.stderr, /marked as the tests/);
     assert.equal(jobText(root), before);
+  });
+
+  it("a job left in merging is refused with a way out that the stage rules allow", () => {
+    const root = repo(UNMARKED);
+    fs.writeFileSync(path.join(root, "factory/jobs/issue-7/job.json"), JSON.stringify(approved({ stage: "merging" })));
+    const r = runMerge(root, 7, loadJobConfig(root), untouched, now);
+    assert.match(r.ok ? "" : r.reason, /: run `job advance 7 needs-human`, then a person merges PR #12, then `job reconcile 7`$/);
+    assert.equal(run(root, "advance", "7", "needs-human").status, 0);
+    const deps = { prMergedAt: () => now.toISOString(), closeIssue: () => {}, removeLabel: () => {}, cleanup: () => [] };
+    assert.deepEqual(reconcileJob(root, 7, loadJobConfig(root), deps, now), { closed: true, problems: [] });
+  });
+
+  it("the checks that are judged are the ones handed in, so a merge gates on what was judged", () => {
+    const root = repo(UNMARKED);
+    assert.equal(loadJobConfig(root, ChecksSchema.parse(JSON.parse(MARKED))).autoMerge, true);
+    assert.equal(loadJobConfig(root, null).autoMerge, false);
   });
 
   it("a mark set to false is none", () => {

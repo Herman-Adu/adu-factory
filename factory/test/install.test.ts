@@ -58,8 +58,11 @@ describe("an installed repo", () => {
     for (const rel of ["worktree.config.json", "factory/checks.json"]) assert.match(installHere().out, new RegExp(`kept ${rel}`));
   });
 
-  it("an npm repo gets the template's own files", () => {
-    assert.equal(fs.readFileSync(at("factory/checks.json"), "utf8"), fs.readFileSync(path.join(template, "factory/checks.json"), "utf8"));
+  it("an npm repo with no scripts gets the template's own checks, none marked as the tests", () => {
+    const read = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
+    const own = read(path.join(template, "factory/checks.json"));
+    for (const c of own.checks) delete c.runsTests;
+    assert.deepEqual(read(at("factory/checks.json")), own);
     assert.match(first, /runs `npm ci` then `npm run verify`/);
   });
 

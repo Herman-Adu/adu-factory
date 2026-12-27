@@ -6,7 +6,7 @@
 // the orchestrator calls bin/job, bin/job calls transition().
 import { buildRefusal, type BuildFacts } from "./build.ts";
 import { route } from "./route.ts";
-import type { Config, GateResult, Job, Risk, Stage, Verdict } from "./schemas.ts";
+import type { Config, GateResult, Job, JobConfig, Risk, Stage, Verdict } from "./schemas.ts";
 
 export class IllegalMove extends Error {
   constructor(from: Stage, to: Stage, why: string) {
@@ -60,8 +60,11 @@ export interface Facts {
   reason?: string;
 }
 
+/** Why the factory does not merge, for a config whose `autoMerge` is off: it was set so, or no check is marked as the tests. */
+export const autoMergeOff = (config: Config & Partial<JobConfig>): string => config.autoMergeProblem ?? "autoMerge is off";
+
 /** Returns why the move is refused, or null when it is legal. */
-export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}): string | null {
+export function refusal(job: Job, to: Stage, config: Config & Partial<JobConfig>, facts: Facts = {}): string | null {
   const from = job.stage;
   if (!EDGES[from].includes(to)) {
     return `no such edge (allowed from ${from}: ${EDGES[from].join(", ") || "none, it is terminal"})`;
@@ -99,7 +102,7 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
     case "gate>merging":
       // The return leg of merging>gate: it must not be a way round the approvals.
       if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
-      if (!config.autoMerge) return `${config.autoMergeProblem ?? "autoMerge is off"}: a human merges the PR`;
+      if (!config.autoMerge) return `${autoMergeOff(config)}: a human merges the PR`;
       return gatePassed(job.gate, job, "pre-merge") ? null : "merging requires a passing pre-merge gate";
 
     case "review>approve":
@@ -130,7 +133,7 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
 
     case "approve>merging":
       if (verdictOf(job, "approver") !== "APPROVE") return "merge requires the approver's APPROVE";
-      if (!config.autoMerge) return `${config.autoMergeProblem ?? "autoMerge is off"}: a human merges the PR`;
+      if (!config.autoMerge) return `${autoMergeOff(config)}: a human merges the PR`;
       return null;
     case "approve>merged":
       // autoMerge is off: a person merged the PR the approver approved. The host is the only witness.
@@ -157,7 +160,7 @@ export function refusal(job: Job, to: Stage, config: Config, facts: Facts = {}):
   return `no rule for ${from} -> ${to}`;
 }
 
-export function transition(job: Job, to: Stage, config: Config, by: string, now: Date, facts: Facts = {}): Job {
+export function transition(job: Job, to: Stage, config: Config & Partial<JobConfig>, by: string, now: Date, facts: Facts = {}): Job {
   const why = refusal(job, to, config, facts);
   if (why !== null) throw new IllegalMove(job.stage, to, why);
 

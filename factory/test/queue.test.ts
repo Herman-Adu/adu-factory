@@ -14,7 +14,7 @@ import { ConfigSchema, STAGES, type Job, type Stage } from "../src/schemas.ts";
 import { isTerminal, PARKED, recordVerdict } from "../src/stages.ts";
 import { newJob } from "../src/store.ts";
 
-const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8")));
+const config = { ...ConfigSchema.parse(JSON.parse(fs.readFileSync(new URL("../config.json", import.meta.url), "utf8"))), autoMergeProblem: null };
 const t0 = new Date("2026-12-01T00:00:00Z");
 const all: ReadonlySet<Role> = new Set<Role>(["intake", "builder"]);
 
@@ -92,6 +92,11 @@ describe("planQueue", () => {
     it("a merging job is resumed, not reported as missing a command", () => {
       assert.deepEqual(actions(plan([issue(1)], [job(1, "merging", { pr: 9 })], { config: on, roles })), ["resume:1"]);
     });
+    it("a merging job that `job merge` may no longer finish waits for a person, and holds no slot", () => {
+      const rows = plan([issue(1), issue(2), issue(3)], [job(1, "merging", { pr: 9 })], { config: off, roles });
+      assert.deepEqual(actions(rows), ["new:2", "new:3", "wait:1"]);
+      assert.match(rows[2]!.note, /run job advance 1 needs-human, then merge PR #9 \(autoMerge is off\)/);
+    });
     it("an approve job without a verdict still needs the approver agent", () => {
       const rows = plan([issue(1)], [job(1, "approve", { pr: 9 })], { config: off });
       assert.match(rows[0]!.note, /no approver agent/);
@@ -105,7 +110,7 @@ describe("planQueue", () => {
   it("every stage gets an action: running stages resume at their own stage, the rest wait or are skipped", () => {
     const everyRole: ReadonlySet<Role> = new Set<Role>(["intake", "builder", "reviewer", "approver"]);
     for (const stage of STAGES) {
-      const rows = plan([issue(1)], [job(1, stage, { pr: 9 })], { roles: everyRole });
+      const rows = plan([issue(1)], [job(1, stage, { pr: 9 })], { roles: everyRole, config: { ...config, autoMerge: true } });
       assert.equal(rows.length, 1, stage);
       const r = rows[0]!;
       if (isTerminal(stage)) assert.equal(r.action, "skip", stage);

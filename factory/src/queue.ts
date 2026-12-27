@@ -8,8 +8,8 @@
 import type { Role } from "./agents.ts";
 import { HEADER } from "./intake-comment.ts";
 import { labelClash, surfaceOf, type IssueComment, type IssueFacts } from "./intake.ts";
-import type { Config, Job, Stage } from "./schemas.ts";
-import { isApproved, isTerminal, PARKED } from "./stages.ts";
+import type { Config, Job, JobConfig, Stage } from "./schemas.ts";
+import { autoMergeOff, isApproved, isTerminal, PARKED } from "./stages.ts";
 import { jobId } from "./store.ts";
 
 export type Action = "resume" | "new" | "hold" | "wait" | "skip";
@@ -26,9 +26,11 @@ export interface Row {
 const STAGE_ROLE: Partial<Record<Stage, Role>> = { queued: "intake", intake: "intake", build: "builder", review: "reviewer", approve: "approver" };
 
 /** Why a job cannot run right now with what this repo has, or null when it can. */
-export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: Config): string | null {
+export function blockedReason(job: Job, roles: ReadonlySet<Role>, config: Config & Partial<JobConfig>): string | null {
   if (isTerminal(job.stage) || PARKED.includes(job.stage)) return null;
-  if (awaitsPersonToMerge(job, config)) return `merge PR #${job.pr}, then run job reconcile ${job.issue}${config.autoMergeProblem === undefined ? "" : ` (${config.autoMergeProblem})`}`;
+  if (awaitsPersonToMerge(job, config)) return `merge PR #${job.pr}, then run job reconcile ${job.issue} (${autoMergeOff(config)})`;
+  // Left in merging by a crash, and `job merge` may no longer finish it: it must not hold a slot for a refusal.
+  if (job.stage === "merging" && !config.autoMerge) return `run job advance ${job.issue} needs-human, then merge PR #${job.pr} (${autoMergeOff(config)})`;
   const role = STAGE_ROLE[job.stage];
   // An approved job has no approver left to run: with autoMerge on, `job merge` is its next step.
   if (role !== undefined && !roles.has(role) && !(job.stage === "approve" && isApproved(job))) {
@@ -130,7 +132,7 @@ export interface QueueInput {
   /** Open issues carrying the queue label; pull requests already left out. */
   issues: QueueIssue[];
   jobs: Job[];
-  config: Config;
+  config: JobConfig;
   roles: ReadonlySet<Role>;
   /** Has the author answered this needs-info job's question? Only asked of needs-info jobs. */
   replied: (job: Job) => boolean;

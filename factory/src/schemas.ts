@@ -1,5 +1,5 @@
 // The factory's files are a contract: versioned Zod schemas, from day one.
-// Anything added later goes in under a schemaVersion bump.
+// Anything added later goes in under a schemaVersion bump, except an optional field that existing files load without.
 import { z } from "zod";
 
 export const STAGES = [
@@ -123,9 +123,12 @@ export const ConfigSchema = z.object({
     }
   }
 });
-export type Config = z.infer<typeof ConfigSchema> & {
-  /** Never in the file: why `loadJobConfig` (auto-merge.ts) turned a declared `autoMerge` off. */
-  autoMergeProblem?: string;
+export type Config = z.infer<typeof ConfigSchema>;
+
+/** The config a job is run with, from `loadJobConfig` (auto-merge.ts): what decides a merge takes this, never the file's own `Config`. */
+export type JobConfig = Config & {
+  /** Why a declared `autoMerge` was turned off, or null. */
+  autoMergeProblem: string | null;
 };
 
 /** One starter in the lock: where it stands against the template (the rule is in src/chain.ts). */

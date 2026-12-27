@@ -39,7 +39,7 @@ import { BUILD_TIMEOUT_MS, type WorktreeInfo } from "../src/build-launch.ts";
 import { runBuild } from "../src/build-run.ts";
 import { APPROVE_TIMEOUT_MS } from "../src/approve-launch.ts";
 import { runApprover } from "../src/approve-run.ts";
-import { loadJobConfig } from "../src/auto-merge.ts";
+import { loadJobConfig, readChecks } from "../src/auto-merge.ts";
 import { runGate } from "../src/gate.ts";
 import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
@@ -60,7 +60,7 @@ import { answerJob, feedback, newIssue, rejectJob } from "../src/human.ts";
 import { costOf, createRefusals, formatRow, hasReply, planQueue, slotRefusal, summaryTable } from "../src/queue.ts";
 import { reportLine } from "../src/report.ts";
 import { route } from "../src/route.ts";
-import { Risk, Stage, Verdict } from "../src/schemas.ts";
+import { Risk, Stage, Verdict, type Checks } from "../src/schemas.ts";
 import { loadAgents } from "../src/agents.ts";
 import { IllegalMove, recordVerdict, reopen, transition, type Facts } from "../src/stages.ts";
 import { JobExists, createJob, jobDir, jobExists, jobId, listJobs, loadChecks, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
@@ -314,11 +314,13 @@ async function main(argv: string[]): Promise<number> {
       const n = issueArg(args[0]);
       const repo = gh.repoOf(root);
       const chain = loadWorktreeConfig(root);
-      const r = runMerge(root, n, config, {
+      const checks = readChecks(root);
+      const r = runMerge(root, n, loadJobConfig(root, checks), {
         worktree: (issue) => makeWorktree(root, issue),
         sync: syncBranch,
-        // The checks come from the main checkout, never from the branch they judge.
-        gate: (wt, round) => runGate({ checks: loadChecks(root), worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: chain.base, round, phase: "pre-merge" }),
+        // The checks come from the main checkout, never from the branch they judge. They are the ones the mark was read
+        // from, so never null here: without them the merge was refused.
+        gate: (wt, round) => runGate({ checks: checks as Checks, worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: chain.base, round, phase: "pre-merge" }),
         push: pushBranch,
         prMergedAt: (pr) => gh.prMergedAt(repo, pr, root),
         clock: () => new Date(),

@@ -43,10 +43,12 @@ finish by hand. A run that hit a cap, errored or returned output that does not p
 
 `autoMerge: true` with no check marked as the tests (`"runsTests": true` in `factory/checks.json`; README, "The check
 that runs the tests") is treated as off everywhere below and in the table above, and the refusal, the queue's note and
-the doctor name that reason (`factory/src/auto-merge.ts`). v2 has no such rule: a repo without tests merges on `APPROVE`.
+the doctor name that reason (`factory/src/auto-merge.ts`). A PR approved while the factory could still merge is a draft:
+if the mark or `autoMerge` is taken away before `job merge` ran, press "Ready for review" on GitHub before merging. v2 has no such rule: a repo without tests merges on `APPROVE`.
 
 An `APPROVE` has to have a legal move. It is this: the job **waits in `approve`**, the PR is ready, and
-`job queue` reports it as `wait`, `merge PR #n, then run job reconcile <issue>`. It holds no concurrency
+`job queue` reports it as `wait`, `merge PR #n, then run job reconcile <issue>`, with the reason. A job a crash left in
+`merging` is a `wait` too: `job advance <issue> needs-human`, then merge and reconcile. It holds no concurrency
 slot. When a person merges the PR, the queue reports it as `resume`, `PR #n is merged: reconcile`, and
 `job reconcile <issue>` moves it `approve -> merged` (the host must say merged; the approver's `APPROVE`
 must be on the job) and closes the issue. `approve -> merged` is the one edge added for this.

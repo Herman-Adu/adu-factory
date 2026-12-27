@@ -50,7 +50,8 @@ Evidence, all measured on `strong` (`docs/build-agent.md`, `docs/intake-suite.md
 2. **`autoMerge`.** `factory/config.json` in the fixture ships `false`. S1, S3, S4, S8 and S10 need `true`
    (the scenario table sets it for exactly these five). Set it in a PR (a person's change, not a job
    edit): `factory-fixture#47` does this. Set it back to `false` once, before S2 (see **Run order**). Note
-   the sha in force.
+   the sha in force. From #208 on, `true` also needs the test check in `factory/checks.json` marked
+   `"runsTests": true`; without it an approved job waits for a person.
 3. **Open Claude Code in the fixture's main checkout** and run each scenario from there.
 4. **The fixture support change is merged.** `factory-fixture#45` is done (`factory-fixture#39` was closed as superseded;
    `factory-fixture#46` merged as `factory-fixture@442b3c6`). It carries `src/badge.ts` (the UI file for S8), `src/frozen.ts` and its
@@ -85,7 +86,7 @@ S1 ran with `ready-for-agent` as the queue label, before it was renamed to `read
       removed by the owner, before the run, never during it) so it takes no concurrency slot.
 - [ ] Only the scenario's own tickets carry `ready-for-factory`, and none carries `ready-for-agent` as well (the factory refuses both).
 - [ ] `autoMerge` (and, for S10, `maxRounds: 2`) in the fixture's `factory/config.json` matches the scenario's
-      Config column.
+      Config column, and for `true` the test check in `factory/checks.json` is marked `"runsTests": true`.
 
 ## Known ticket risks
 
