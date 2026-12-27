@@ -446,13 +446,16 @@ describe("what install copies is self-contained", () => {
 
 describe("the template's own copy of the chain", () => {
   it("drift check names a stale generated doc, and sync would remove it", () => {
-    const stale = path.join(template, "docs/agents/retired.md");
+    // In a copy: other test files read this repo's docs/ at the same time.
+    const copy = tempDir("chain-sync-");
+    for (const rel of ["chain", "factory/src", "scripts", ".claude/skills", ".claude/settings.json", "docs/agents"]) fs.cpSync(path.join(template, rel), path.join(copy, rel), { recursive: true });
+    const sync = (...args: string[]) => execFileSync("node", ["chain/sync.mjs", ...args], { cwd: copy, encoding: "utf8", stdio: "pipe" });
+    sync("--check");
+    const stale = path.join(copy, "docs/agents/retired.md");
     fs.writeFileSync(stale, "old\n");
-    try {
-      assert.throws(() => execFileSync("node", ["chain/sync.mjs", "--check"], { cwd: template, encoding: "utf8", stdio: "pipe" }), /stale: docs\/agents\/retired\.md/);
-    } finally {
-      fs.rmSync(stale, { force: true });
-    }
+    assert.throws(() => sync("--check"), /stale: docs\/agents\/retired\.md/);
+    sync();
+    assert.ok(!fs.existsSync(stale));
   });
 
   it("has not drifted from chain/ (CI runs the same check)", () => {
