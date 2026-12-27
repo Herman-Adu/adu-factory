@@ -19,7 +19,7 @@ chain/
   verify.mjs                the generic verify runner: runs the steps worktree.config.json lists
   skills/                   the four station skills (start-work, make-pr, resolve-review-suggestions, finish-work), repo-neutral
   test-kit.mjs              maps the engine's vitest-style tests onto node:test
-  fake-gh.mjs               answers `gh` in-process for the engine's CLI tests
+  fake-gh.mjs               answers `gh` in-process for the tests that run the engine
   test-fixtures.mjs         for tests: a temp folder that is removed after them, free ports, and a line that ends a process with its test
   test-temp-check.mjs       fails a test run that leaves anything in the temp directory
   fake-bin.mjs              stand-ins for commands such as pnpm and yarn, for the same tests

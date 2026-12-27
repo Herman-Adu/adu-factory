@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { fakeGh } from "../fake-gh.mjs";
 import { EXIT_WITH_TEST, freePorts, tempDir } from "../test-fixtures.mjs";
 import { beforeEach, describe, expect, it } from "../test-kit.mjs";
+import { isAlive } from "./proc.mjs";
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "worktree.mjs");
 
@@ -135,6 +136,30 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(read(inTree("tracked.txt"))).toBe("local");
   });
 
+  it("keeps an edited file in a worktree made by hand after a create that made none, or after a removal", () => {
+    const addAndEdit = () => {
+      git(repo, "worktree", "add", "-q", tree, "feat/7-x");
+      fs.writeFileSync(inTree("local.env"), "mine");
+      expect(create().status).toBe(0);
+      expect(read(inTree("local.env"))).toBe("mine");
+    };
+    configure({ copy: ["local.env"] });
+    fs.writeFileSync(inRepo("local.env"), "main");
+    git(repo, "branch", "feat/7-x");
+    expect(create().status).toBe(1); // git makes no branch that exists
+    addAndEdit();
+
+    fs.rmSync(inTree("local.env"));
+    git(repo, "worktree", "remove", tree);
+    git(repo, "branch", "-D", "feat/7-x");
+    configure({ copy: ["blocked"] });
+    fs.mkdirSync(inRepo("blocked")); // cannot be copied, so the copies stay owed
+    expect(create().status).toBe(1);
+    expect(run("remove", "feat/7-x").status).toBe(0);
+    configure({ copy: ["local.env"] });
+    addAndEdit();
+  });
+
   it("refuses a branch that is checked out in the main checkout, runs no setup there, and says what does work", () => {
     configure({ copy: ["local.env"], postSetup: [["node", "-e", "process.exit(9)"]] });
     fs.writeFileSync(inRepo("local.env"), "main");
@@ -166,7 +191,6 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     const [port] = await freePorts(1);
     configure({ postSetup: [["node", "-e", "require('fs').writeFileSync('ran.txt','')"]] });
     expect(create().status).toBe(0);
-    fs.rmSync(inTree("ran.txt"));
     const server = path.join(base, "server.mjs");
     fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port}, () => console.log("up"));${EXIT_WITH_TEST}`);
     const holder = spawn(process.execPath, [server], { cwd: base });
@@ -175,6 +199,7 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
       const gone = spawnSync(process.execPath, ["-e", ""]).pid;
       fs.writeFileSync(inTree(".dev-server.json"), JSON.stringify({ servers: [{ name: null, port, pid: gone, startedAt: Date.now() }] }));
       for (let i = 0; i < 2; i += 1) {
+        fs.rmSync(inTree("ran.txt"));
         const res = create();
         expect(res.status).toBe(0);
         expect(res.stderr).toMatch(new RegExp(`:${port} still held by pid ${holder.pid}`));
@@ -182,7 +207,7 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
         expect(fs.existsSync(inTree("ran.txt"))).toBe(true);
         expect(JSON.parse(read(inTree(".dev-server.json"))).servers.map((s) => s.port)).toEqual([port]);
       }
-      expect(holder.exitCode).toBe(null);
+      expect(isAlive(holder.pid)).toBe(true);
     } finally {
       holder.kill();
     }

@@ -169,7 +169,13 @@ async function create(...args) {
   git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
   fs.writeFileSync(copiesOwed(root, dir), "");
-  git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
+  try {
+    git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
+  } catch (e) {
+    // Nothing is owed to a worktree that was not made: one added by hand later may hold edits.
+    if (!listTrees(root).some((t) => t.branch === branch)) fs.rmSync(copiesOwed(root, dir), { force: true });
+    throw e;
+  }
   console.error(`worktree: created ${dir} from origin/${base}`);
   setup(cfg, root, dir, { overwrite: true });
 }
@@ -253,7 +259,8 @@ async function devStop(dir, servers, port) {
         console.error(`worktree: :${portLabel(s)} ${STILL_HELD} by pid ${h.pid}, ${whose}: ${h.cmd}`);
       }
       if (r.foreign.length === 0) console.error(`worktree: :${portLabel(s)} ${STILL_HELD}, and who holds it could not be read`);
-      // Or ours may be up: with nobody listed there is no telling. A stranger on the port is not ours to wait for.
+      // Or ours may be up: with nobody listed there is no telling, so what was on record stays. A stranger on the port is not ours to wait for.
+      if (r.killed.length && r.foreign.length === 0 && mine.includes(s)) survivors.push(s);
       if (survivor || (r.killed.length && r.foreign.length === 0)) stuck = true;
       continue;
     }
@@ -526,6 +533,7 @@ ${dirty}`);
     fs.rmSync(tree.path, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   }
   git(["worktree", "prune"], root);
+  fs.rmSync(copiesOwed(root, tree.path), { force: true });
   if (fs.existsSync(tree.path)) die(`${tree.path} is still on disk; remove it by hand once nothing holds it`);
   console.error(`worktree: removed ${tree.path}`);
 }
