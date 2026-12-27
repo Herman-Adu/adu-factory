@@ -99,6 +99,15 @@ describe("the factory skill", () => {
     assert.doesNotMatch(body, /edit `?job\.json|write `?job\.json/i);
   });
 
+  // What git ignores is in no diff, so a builder's edit to a copied file must be gone before the gate and the reviews.
+  it("has every worktree of a job made with --recopy, by the skill and by the job commands", () => {
+    const made = commands.filter((c) => c.startsWith("node scripts/worktree.mjs create"));
+    assert.ok(made.length > 0);
+    for (const c of made) assert.match(c, / --recopy\b/);
+    const job = fs.readFileSync(path.join(template, "factory/bin/job.ts"), "utf8");
+    assert.deepEqual([...job.matchAll(/last\("create"[^)]*\)/g)].map((m) => m[0]), ['last("create", branch, "--recopy")']);
+  });
+
   it("reports a verdict only from a line it read: the report command, never the queue or `advance`", () => {
     assert.ok(commands.includes("node factory/bin/job.ts report <n>"), "the skill never runs `report <n>`");
     const reporting = body.slice(body.indexOf("## Reporting"), body.indexOf("## Quiet context"));

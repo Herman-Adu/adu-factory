@@ -74,11 +74,14 @@ class Usage extends Error {}
 /** The finished job's worktree and branches, removed; the problems for a person to finish. */
 const cleanupIssue = (root: string, issue: number): string[] => cleanupJob(issue, gitCleanupDeps(root));
 
-/** The branch and path for an issue, made by the chain's worktree engine, never by hand. */
+/**
+ * The branch and path for an issue, made by the chain's worktree engine, never by hand. `--recopy`: a builder's edit to a
+ * copied file, which git usually ignores, is in no diff, so it must not reach the gate or a reviewer.
+ */
 function makeWorktree(root: string, issue: number): WorktreeInfo {
   const last = (...a: string[]) => runEngine(root, ...a).stdout.split(/\r?\n/).at(-1) as string;
   const branch = last("name", String(issue));
-  return { path: last("create", branch), branch, base: loadWorktreeConfig(root).base };
+  return { path: last("create", branch, "--recopy"), branch, base: loadWorktreeConfig(root).base };
 }
 
 /** The roles this repo has an agent for, from factory/agents. */

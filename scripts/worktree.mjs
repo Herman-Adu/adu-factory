@@ -3,7 +3,9 @@
 //
 //   node scripts/worktree.mjs root
 //   node scripts/worktree.mjs name <issue-number>        prints the branch for an issue
-//   node scripts/worktree.mjs create <branch> [base]     last stdout line = absolute path; exit 3 if the ticket is labelled `no-diff`
+//   node scripts/worktree.mjs create <branch> [base] [--recopy]   last stdout line = absolute path; exit 3 if the ticket is labelled `no-diff`
+//                                                          a branch that has a worktree is set up again: its dev server is stopped, the `copy` files that are
+//                                                          there are kept (--recopy: copied over), and `postSetup` runs
 //   node scripts/worktree.mjs dev start|stop <worktree> [--port N]
 //   node scripts/worktree.mjs env start|stop|status <worktree>   the repo's own app environment; status prints JSON
 //   node scripts/worktree.mjs remove <branch>            stops its dev servers and environment and removes its worktree; the branch stays
@@ -120,8 +122,10 @@ function noDiffIssue(root, number) {
   }
 }
 
-function create(branch, baseArg) {
-  if (!branch) die("usage: create <branch> [base]", 2);
+async function create(...args) {
+  const recopy = args.includes("--recopy");
+  const [branch, baseArg, ...extra] = args.filter((a) => a !== "--recopy");
+  if (!branch || extra.length > 0) die("usage: create <branch> [base] [--recopy]", 2);
   if (!isValidBranch(branch)) die(`"${branch}" does not match <type>/<issue>-<slug>`, 2);
   const root = canonicalRoot();
   const cfg = loadConfig(root);
@@ -134,9 +138,11 @@ function create(branch, baseArg) {
   const trees = listTrees(root);
   const existing = trees.find((t) => t.branch === branch);
   if (existing) {
-    // Resume: a half-finished create (e.g. npm ci failed) is finished, not refused.
-    console.error(`worktree: ${branch} already has a worktree, resuming setup`);
-    return setup(cfg, root, existing.path);
+    // A half-finished create (e.g. npm ci failed) is finished, and a tree of an earlier session made ready again.
+    console.error(`worktree: ${branch} already has a worktree, running its setup again`);
+    // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.
+    if (readServers(existing.path).length > 0) await devStop(path.resolve(existing.path), serversOf(cfg));
+    return setup(cfg, root, existing.path, { overwrite: recopy });
   }
   const nest = nestingProblem(dir, trees);
   if (nest) die(`refusing to nest: ${nest}`);
@@ -147,15 +153,20 @@ function create(branch, baseArg) {
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
   git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
   console.error(`worktree: created ${dir} from origin/${base}`);
-  setup(cfg, root, dir);
+  setup(cfg, root, dir, { overwrite: true });
 }
 
-function setup(cfg, root, dir) {
+/** `overwrite`: whether a `copy` file replaces the one the worktree has. */
+function setup(cfg, root, dir, { overwrite }) {
   for (const rel of cfg.copy ?? []) {
     const src = path.join(root, rel);
-    if (fs.existsSync(src)) {
-      fs.copyFileSync(src, path.join(dir, rel));
+    if (!fs.existsSync(src)) continue;
+    try {
+      fs.copyFileSync(src, path.join(dir, rel), overwrite ? 0 : fs.constants.COPYFILE_EXCL);
       console.error(`worktree: copied ${rel}`);
+    } catch (e) {
+      if (overwrite || e.code !== "EEXIST") throw e;
+      console.error(`worktree: kept ${rel}, which is there already; delete it and re-run create to copy the main checkout's`);
     }
   }
   for (const [cmd, ...args] of cfg.postSetup ?? []) {
@@ -946,7 +957,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 try {
   if (cmd === "root") console.log(canonicalRoot());
   else if (cmd === "name") name(...rest);
-  else if (cmd === "create") create(...rest);
+  else if (cmd === "create") await create(...rest);
   else if (cmd === "dev") await dev(...rest);
   else if (cmd === "env") await env(...rest);
   else if (cmd === "remove") await remove(...rest);
@@ -961,7 +972,7 @@ try {
   else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> [--port N] | env start|stop|status <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] [--recopy] | dev start|stop <worktree> [--port N] | env start|stop|status <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

@@ -80,7 +80,7 @@ After intake a job in `build` goes straight on to `build-run`.
 
 ```bash
 node scripts/worktree.mjs name <n>               # prints the worktree's name
-node scripts/worktree.mjs create <name>          # last stdout line is the path
+node scripts/worktree.mjs create <name> --recopy # last stdout line is the path; the flag undoes an edit to a copied file
 node factory/bin/gate.ts <n> <that path>
 ```
 

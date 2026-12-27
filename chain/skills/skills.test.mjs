@@ -81,7 +81,13 @@ describe("the shipped station skills", () => {
     expect(step).toContain("issues/<n>/comments");
     expect(step).toContain("node scripts/worktree.mjs claim <n>");
     expect(text.indexOf("worktree.mjs claim")).toBeLessThan(text.indexOf("worktree.mjs create"));
-    expect(text).toContain("run steps 2 and 4"); // a reused worktree is claimed too
+  });
+
+  it("start-work claims and sets up a reused worktree as it does a new one", () => {
+    const text = read("start-work");
+    expect(sectionText(text, /\n## 1\. Branch name([\s\S]*?)\n## 2\./)).toMatch(/already has a worktree.*reuse it: run steps 2, 3 and 4/);
+    const step = sectionText(text, /\n## 3\. Create the worktree([\s\S]*?)\n## 4\./);
+    expect(step).toMatch(/already has a worktree.*stops its dev server.*keeps every `copy` file that is there.*runs `postSetup` again/);
   });
 
   it("start-work claims a no-diff ticket and makes no worktree for it", () => {
