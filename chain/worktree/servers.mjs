@@ -8,6 +8,8 @@ import { PORT_PLACEHOLDER } from "./config.mjs";
 import { isAlive, isPortFree, probe as probePort } from "./proc.mjs";
 
 const RECORD = ".dev-server.json";
+/** What the servers of a worktree print. */
+export const LOG_FILE = ".dev-server.log";
 /** Between one worktree's port for a service and the next one's. */
 const PORT_STEP = 10;
 const PORT_TRIES = 100;

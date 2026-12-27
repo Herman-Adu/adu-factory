@@ -3,6 +3,7 @@
 // model runs here, so every rule is unit-testable.
 import { z } from "zod";
 
+import { pageProblem, pageSchema, type Screenshot } from "./page.ts";
 import type { Config, Job, Stage, Verdict } from "./schemas.ts";
 import { refusal } from "./stages.ts";
 
@@ -33,17 +34,18 @@ const baseSchema = z.strictObject({
 });
 
 /** A review already on disk: it was accepted against its own round's list, so only the shape is checked. */
-const storedReviewSchema = baseSchema.extend({ earlier: z.array(earlierAnswerSchema).optional() });
+const storedReviewSchema = baseSchema.extend({ earlier: z.array(earlierAnswerSchema).optional(), page: pageSchema.optional() });
 type StoredReview = z.infer<typeof storedReviewSchema>;
 
 /** `earlier` has one answer per earlier finding; it is empty when there were none. */
 export type Review = StoredReview & { earlier: EarlierAnswer[] };
 
-/** What a reviewer may answer, when it was given `earlierCount` findings of its own to settle. */
-function reviewSchema(earlierCount: number): z.ZodType<StoredReview> {
-  const shape: z.ZodType<StoredReview> = earlierCount === 0
-    ? baseSchema
-    : baseSchema.extend({ earlier: z.array(earlierAnswerSchema).length(earlierCount) });
+/** What a reviewer may answer, when it was given `earlierCount` findings of its own to settle, and a running page to look at when `looks`. */
+function reviewSchema(earlierCount: number, looks: boolean): z.ZodType<StoredReview> {
+  const shape = baseSchema.extend({
+    ...(earlierCount === 0 ? {} : { earlier: z.array(earlierAnswerSchema).length(earlierCount) }),
+    ...(looks ? { page: pageSchema } : {}),
+  }) as z.ZodType<StoredReview>;
   return shape.superRefine((r, ctx) => {
     const answers = r.earlier ?? [];
     // With the length fixed, no repeat and nothing above the count means every finding is answered once.
@@ -57,16 +59,23 @@ function reviewSchema(earlierCount: number): z.ZodType<StoredReview> {
 }
 
 /** The `--json-schema` argument, generated from the schema. Claude Code's validator refuses the `$schema` stamp. */
-export function reviewJsonSchema(earlierCount: number): Record<string, unknown> {
-  const { $schema: _stamp, ...rest } = z.toJSONSchema(reviewSchema(earlierCount)) as Record<string, unknown>;
+export function reviewJsonSchema(earlierCount: number, looks = false): Record<string, unknown> {
+  const { $schema: _stamp, ...rest } = z.toJSONSchema(reviewSchema(earlierCount, looks)) as Record<string, unknown>;
   return rest;
 }
 
 export type AcceptedReview = { ok: true; review: Review } | { ok: false; reason: string };
 
-/** A review counts only from a run that finished cleanly with output that parses and settles all `earlierCount` findings. */
-export function acceptReview(run: unknown, earlierCount: number): AcceptedReview {
-  return acceptWith(reviewSchema(earlierCount), run);
+/**
+ * A review counts only from a run that finished cleanly with output that parses and settles all `earlierCount` findings.
+ * `taken` is for a reviewer that was given a running page: the screenshots its run left, which must bear out what it says it saw. A
+ * suspected injection counts without them, because stopping at once is the right answer to one.
+ */
+export function acceptReview(run: unknown, earlierCount: number, taken: Screenshot[] | null = null): AcceptedReview {
+  const accepted = acceptWith(reviewSchema(earlierCount, taken !== null), run);
+  if (!accepted.ok || taken === null || accepted.review.injection_suspected) return accepted;
+  const problem = accepted.review.page === undefined ? null : pageProblem(accepted.review.page, taken);
+  return problem === null ? accepted : { ok: false, reason: problem };
 }
 
 function acceptWith(schema: z.ZodType<StoredReview>, run: unknown): AcceptedReview {
@@ -156,12 +165,17 @@ export const reviewDir = (round: number): string => `round-${round}`;
 export const reviewFile = (round: number, agent: string): string => `${reviewDir(round)}/review-${lensOf(agent)}.md`;
 /** The list handed to the reviewer. Not named `review-`: the builder reads those, and gets the outcome instead. */
 export const earlierFile = (round: number, agent: string): string => `${reviewDir(round)}/earlier-${lensOf(agent)}.md`;
+/** The screenshots a page-viewing reviewer took, relative to the round's folder. */
+export const pageFolder = (agent: string): string => `page-${lensOf(agent)}`;
+/** What the branch's app printed while it was up for the round's review, relative to the round's folder. */
+export const APP_LOG = "app.log";
 
-/** The file a person and the next builder read. The first line is the verdict, as in build.md. */
-export function renderReview(agent: string, review: Review, verdict: Verdict, override: string | null, earlier: EarlierFinding[]): string {
+/** The file a person and the next builder read. The first line is the verdict, as in build.md. `page` is from `renderPage`, for a reviewer that looks at pages. */
+export function renderReview(agent: string, review: Review, verdict: Verdict, override: string | null, earlier: EarlierFinding[], page: string[] | null = null): string {
   const lines = [`VERDICT: ${verdict}`, "", `# ${agent}`, ""];
   if (override !== null) lines.push(`Spine override: ${override}. The reviewer said ${review.verdict}.`, "");
   lines.push("## Summary", ...review.summary.map((s) => `- ${s}`), "");
+  if (page !== null) lines.push("## Page", ...page, "");
   if (earlier.length > 0) {
     lines.push("## Earlier findings", ...settle(earlier, review).map(({ finding, status, note }) =>
       `- ${status === "open" ? `still open, ${finding.blocking || review.verdict !== "APPROVE" ? "blocking" : "note"}` : status}: ${oneLine(finding)}${note === null ? "" : ` (${note})`}`), "");

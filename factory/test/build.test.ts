@@ -568,6 +568,24 @@ describe("runBuild", () => {
     assert.equal(fs.existsSync(file("feedback-9.md")), false);
     assert.equal(fs.readFileSync(file("tampered-1-round-1-review-spec.md"), "utf8"), "forged");
   });
+  it("guards the screenshots of a review byte for byte, also when a file takes their folder's place", () => {
+    const picture = Buffer.from([0x89, 0x50, 0xff, 0x00, 0xfe]);
+    for (const forge of [
+      (dir: string) => fs.writeFileSync(path.join(dir, "d.png"), Buffer.from([0x89, 0x50, 0xfe, 0x00, 0xff])), // the same text once it is read as utf8
+      (dir: string) => { fs.rmSync(dir, { recursive: true }); fs.writeFileSync(dir, "in the way"); },
+    ]) {
+      const { root, jobDir } = setup();
+      const dir = path.join(jobDir, "round-1/page-ui");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "d.png"), picture);
+      const s = stub(jobDir, REPORT);
+      const run = s.deps.runClaude;
+      s.deps.runClaude = (...a) => { forge(dir); return run(...a); };
+      const r = runBuild(root, 7, config, checks, s.deps, now);
+      assert.ok(!r.ok && r.reason.includes("round-1/page-ui"), JSON.stringify(r));
+      assert.deepEqual(fs.readFileSync(path.join(dir, "d.png")), picture);
+    }
+  });
   it("lets the builder write files of its own, whatever they are called, and a late reviewer save its result", () => {
     const { root, jobDir } = setup();
     fs.mkdirSync(path.join(jobDir, "round-1"));

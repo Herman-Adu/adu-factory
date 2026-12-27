@@ -49,6 +49,14 @@ describe("parseAgent", () => {
     }
   });
 
+  it("a read-only agent may look at a page, and may not run script in it or hand it files", () => {
+    assert.equal(parse(agent({ tools: "Read, mcp__page__browser_navigate, mcp__page__browser_take_screenshot" })).readOnly, true);
+    for (const t of ["browser_evaluate", "browser_run_code_unsafe", "browser_file_upload", "browser_drop"]) {
+      assert.throws(() => parse(agent({ tools: `Read, mcp__page__${t}` })), /readOnly agent may list only/, t);
+    }
+    assert.throws(() => parse(agent({ tools: "Read, mcp__other__browser_navigate" })), /readOnly agent may list only/);
+  });
+
   it("accepts the safe set, scoped forms included", () => {
     assert.deepEqual(parse(agent({ tools: "Read, Grep, Glob" })).tools, ["Read", "Grep", "Glob"]);
     assert.deepEqual(parse(agent({ tools: "Read(src/**), Grep" })).tools, ["Read(src/**)", "Grep"]);

@@ -10,6 +10,7 @@ import { tempDir } from "../../chain/test-fixtures.mjs";
 import { cliAgents, loadAgents, modelFor, tierFor } from "../src/agents.ts";
 import { feedbackFiles } from "../src/build-launch.ts";
 import { acceptReview, decideReview, earlierFindings, nextAfterReview, renderEarlier, renderReview, reviewFile, reviewJsonSchema, type EarlierFinding } from "../src/review.ts";
+import { PAGE_TOOLS, type App } from "../src/page.ts";
 import { REVIEW_MAX_BUDGET_USD, REVIEW_MAX_TURNS, reviewArgs, reviewPrompt } from "../src/review-launch.ts";
 import { branchDiff } from "../src/review-observe.ts";
 import { runReviews, type ReviewRunDeps } from "../src/review-run.ts";
@@ -18,6 +19,7 @@ import { ConfigSchema, type Job, type Risk } from "../src/schemas.ts";
 import { recordVerdict, verdictOf } from "../src/stages.ts";
 import { acquireLock } from "../src/lock.ts";
 import { createJob, newJob, readJob, writeJob } from "../src/store.ts";
+import { png } from "./png.ts";
 
 const factoryDir = path.resolve(import.meta.dirname, "..");
 const config = ConfigSchema.parse(JSON.parse(fs.readFileSync(path.join(factoryDir, "config.json"), "utf8")));
@@ -42,8 +44,14 @@ describe("the reviewer agent files", () => {
       assert.ok(a, `no agent ${name}`);
       assert.equal(a.role, "reviewer", name);
       assert.equal(a.readOnly, true, name);
-      assert.deepEqual(a.tools, ["Read", "Grep", "Glob", "StructuredOutput"], name);
+      const looks = ["reviewer-ui", "reviewer-ux"].includes(name);
+      assert.deepEqual(a.tools, ["Read", "Grep", "Glob", "StructuredOutput", ...(looks ? PAGE_TOOLS : [])], name);
     }
+  });
+  it("gives the UI and the UX lens the same words on how to look at the page", () => {
+    const [ui, ux] = ["reviewer-ui", "reviewer-ux"].map((n) => /### Look at the page first[\s\S]*?(?=## Verdict)/.exec(agents.find((a) => a.name === n)!.prompt)?.[0]);
+    assert.ok(ui);
+    assert.equal(ui, ux);
   });
   it("has the five named in the ticket and reviewer-ux", () => {
     for (const n of ["spec", "standards", "ui", "security", "schema", "ux"]) assert.ok(agents.some((a) => a.name === `reviewer-${n}`), n);
@@ -252,7 +260,7 @@ describe("a reviewer's own earlier findings", () => {
 
 describe("launch flags", () => {
   const agent = agents.find((a) => a.name === "reviewer-spec")!;
-  const args = reviewArgs({ agent, agentsFile: "/w/a.json", jobDir: "/jobs/issue-7", earlierCount: 0 });
+  const args = reviewArgs({ agent, agentsFile: "/w/a.json", jobDir: "/jobs/issue-7", earlierCount: 0, browserFile: null });
   const after = (flag: string) => args[args.indexOf(flag) + 1];
   it("is restricted, schema-checked, capped and has no write permission", () => {
     for (const f of ["-p", "--restricted", "--strict-mcp-config", "--no-session-persistence"]) assert.ok(args.includes(f), f);
@@ -264,7 +272,17 @@ describe("launch flags", () => {
     assert.ok(!args.includes("--allowedTools") && !args.includes("--permission-mode"));
     assert.ok(JSON.parse(after("--json-schema") as string).properties.verdict);
   });
-  const promptInput = { issue: 7, round: 1, risk: "low" as const, surfaces: ["docs"], worktree: "/wt", branch: "feat/7-x", base: "main", inputFile: "/j/in.json", diffFile: "/j/d.patch", buildFile: null, previousReview: null, earlier: null, feedback: [] };
+  it("a reviewer with a page to look at gets its browser's tools allowed by name, and must say what it saw", () => {
+    const ui = agents.find((a) => a.name === "reviewer-ui")!;
+    const a = reviewArgs({ agent: ui, agentsFile: "/w/a.json", jobDir: "/jobs/issue-7", earlierCount: 0, browserFile: "/w/ui.mcp.json" });
+    const next = (flag: string) => a[a.indexOf(flag) + 1];
+    assert.ok(a.includes("--strict-mcp-config"), "the user's own MCP servers stay out");
+    assert.equal(next("--mcp-config"), "/w/ui.mcp.json");
+    assert.equal(next("--tools"), "Read,Grep,Glob,StructuredOutput");
+    assert.deepEqual(next("--allowedTools")?.split(","), [...PAGE_TOOLS]);
+    assert.ok(JSON.parse(next("--json-schema") as string).required.includes("page"));
+  });
+  const promptInput = { issue: 7, round: 1, risk: "low" as const, surfaces: ["docs"], worktree: "/wt", branch: "feat/7-x", base: "main", inputFile: "/j/in.json", diffFile: "/j/d.patch", buildFile: null, previousReview: null, earlier: null, feedback: [], page: null };
   it("the prompt names paths, never the ticket or the diff", () => {
     const p = reviewPrompt(promptInput);
     assert.match(p, /issue #7, round 1/);
@@ -313,6 +331,7 @@ function stub(answers: Record<string, string | null>, over: Partial<ReviewRunDep
     readVersion: () => "2.1.400 (Claude Code)",
     worktree: () => ({ path: "/wt", branch: "feat/7-x", base: "main" }),
     diff: () => ({ patch: "diff --git a/x b/x\n+x\n", files: ["x"] }),
+    app: { start: () => ({ kind: "none" }), stop: () => { throw new Error("nothing was started"); } },
     runClaude: async (args, prompt, cwd) => {
       const agent = args[args.indexOf("--agent") + 1] as string;
       const file = args[args.indexOf("--agents") + 1] as string;
@@ -339,7 +358,7 @@ describe("runReviews", () => {
     const s = stub(both(approve));
     const r = await runReviews(root, 7, config, s.deps, now);
     assert.deepEqual(r, {
-      ok: true, stage: "approve", failed: [], added: { surfaces: [], risk: null },
+      ok: true, stage: "approve", failed: [], added: { surfaces: [], risk: null }, problems: [],
       reviews: [{ agent: "reviewer-spec", verdict: "APPROVE", costUsd: 0.25 }, { agent: "reviewer-standards", verdict: "APPROVE", costUsd: 0.25 }],
     });
     assert.equal(s.peak(), 2, "both reviewers were in flight together");
@@ -379,6 +398,138 @@ describe("runReviews", () => {
     const s = stub({ ...both(approve), "reviewer-ui": approve, "reviewer-ux": approve });
     const r = await runReviews(root, 7, config, s.deps, now);
     assert.ok(r.ok && r.reviews.length === 4 && r.stage === "approve");
+  });
+
+  describe("with an app to look at", () => {
+    const up: App = { kind: "up", services: [{ name: null, url: "http://localhost:3010" }] };
+    const page = { outcome: "viewed", saw: "The badge is beside the title.", screenshots: ["desktop.png", "phone.png"] };
+    const looked = { ...both(approve), "reviewer-ui": result(good({ page })), "reviewer-ux": result(good({ page })) };
+    /** Stub reviewers that leave screenshots the way the browser does, and an app that keeps count. */
+    function withApp(app: App | Error, answers: Record<string, string | null> = looked, shots: [string, number][] = [["desktop.png", 1280], ["phone.png", 390]]) {
+      const log: string[] = [];
+      const s = stub(answers, { app: {
+        start: (wt) => { log.push(`start ${wt}`); if (app instanceof Error) throw app; return app; },
+        stop: (wt) => { log.push(`stop ${wt}`); },
+      } });
+      const run = s.deps.runClaude;
+      const configs: Record<string, string> = {};
+      s.deps.runClaude = async (args, prompt, cwd) => {
+        const agent = args[args.indexOf("--agent") + 1] as string;
+        log.push(agent);
+        if (args.includes("--mcp-config")) {
+          const file = args[args.indexOf("--mcp-config") + 1] as string;
+          configs[agent] = fs.readFileSync(file, "utf8");
+          const folder = JSON.parse(configs[agent]).mcpServers.page.args[1] as string;
+          assert.ok(prompt.includes(folder), "the prompt names the folder the browser saves in");
+          for (const [name, width] of shots) fs.writeFileSync(path.join(folder, name), png(width, 800));
+          fs.writeFileSync(path.join(folder, "page-1.yml"), "a snapshot");
+        }
+        return run(args, prompt, cwd);
+      };
+      return { ...s, log, configs };
+    }
+
+    it("runs the UI and UX reviewers against the started app, keeps and names their screenshots, and stops it after them", async () => {
+      const { root, jobDir } = setup({}, "low", "ui");
+      const s = withApp(up);
+      const r = await runReviews(root, 7, config, s.deps, now);
+      assert.ok(r.ok && r.stage === "approve", JSON.stringify(r));
+      assert.deepEqual([s.log[0], s.log.at(-1)], ["start /wt", "stop /wt"]);
+      assert.equal(s.log.length, 6);
+      assert.deepEqual(Object.keys(s.configs).sort(), ["reviewer-ui", "reviewer-ux"], "the others get no browser");
+      for (const lens of ["ui", "ux"]) {
+        assert.deepEqual(fs.readdirSync(path.join(jobDir, `round-1/page-${lens}`)).sort(), ["desktop.png", "phone.png"]);
+        const text = fs.readFileSync(path.join(jobDir, `round-1/review-${lens}.md`), "utf8");
+        assert.match(text, new RegExp(`## Page\nThe badge is beside the title\.\n\n- page-${lens}/desktop\.png \\(1280x800\\)\n- page-${lens}/phone\.png \\(390x800\\)\n`));
+        assert.match(s.calls.find((c) => c.agent === `reviewer-${lens}`)!.prompt, /http:\/\/localhost:3010/);
+      }
+      assert.ok(!/## Page/.test(fs.readFileSync(path.join(jobDir, "round-1/review-spec.md"), "utf8")));
+    });
+
+    it("stops the app also when a review fails or the run throws", async () => {
+      const failing = setup({}, "low", "ui");
+      const s = withApp(up, { ...looked, "reviewer-ui": null });
+      const r = await runReviews(failing.root, 7, config, s.deps, now);
+      assert.ok(r.ok && r.failed.length === 1 && r.stage === "review");
+      assert.equal(s.log.at(-1), "stop /wt");
+
+      const throwing = setup({}, "low", "ui");
+      const t = withApp(up);
+      t.deps.runClaude = () => Promise.reject(new Error("boom"));
+      await assert.rejects(runReviews(throwing.root, 7, config, t.deps, now), /boom/);
+      assert.deepEqual(t.log, ["start /wt", "stop /wt"]);
+    });
+
+    it("does not take a look the screenshots do not bear out: that reviewer stays missing, and a run again clears its folder", async () => {
+      const { root, jobDir } = setup({}, "low", "ui");
+      const r = await runReviews(root, 7, config, withApp(up, looked, [["desktop.png", 1280], ["phone.png", 1280]]).deps, now);
+      assert.ok(r.ok && r.stage === "review");
+      assert.deepEqual(r.failed.map((f) => [f.agent, /phone width/.test(f.reason)]), [["reviewer-ui", true], ["reviewer-ux", true]]);
+
+      const again = await runReviews(root, 7, config, withApp(up, looked, []).deps, now);
+      assert.ok(again.ok && again.failed.length === 2 && /not taken/.test(again.failed[0]!.reason), "the first run's screenshots do not count for the second");
+      assert.deepEqual(fs.readdirSync(path.join(jobDir, "round-1/page-ui")), []);
+    });
+
+    it("a suspected injection counts without screenshots", async () => {
+      const { root } = setup({}, "low", "ui");
+      const stopped = result(good({ verdict: "ESCALATE", injection_suspected: true, page: { outcome: "could-not-view", saw: "I stopped.", screenshots: [] } }));
+      const r = await runReviews(root, 7, config, withApp(up, { ...looked, "reviewer-ui": stopped }).deps, now);
+      assert.ok(r.ok && r.stage === "needs-human", JSON.stringify(r));
+    });
+
+    it("an app that did not come up, and a repo without one: the review rests on the diff and says so, with no browser tool", async () => {
+      const plain = { ...both(approve), "reviewer-ui": approve, "reviewer-ux": approve };
+      for (const [app, said, stops] of [[{ kind: "down", log: "/j/app.log" }, /did not come up \(app\.log\)/, 1], [{ kind: "none" }, /starts no app/, 0]] as const) {
+        const { root, jobDir } = setup({}, "low", "ui");
+        const s = withApp(app, plain);
+        const seen: string[] = [];
+        const run = s.deps.runClaude;
+        s.deps.runClaude = (a, p, c) => { seen.push(fs.readFileSync(a[a.indexOf("--agents") + 1] as string, "utf8")); return run(a, p, c); };
+        const r = await runReviews(root, 7, config, s.deps, now);
+        assert.ok(r.ok && r.stage === "approve", JSON.stringify(r));
+        assert.ok(seen.every((j) => !(Object.values(JSON.parse(j) as Record<string, { tools: string[] }>)[0]!.tools).some((t) => t.startsWith("mcp__"))));
+        const text = fs.readFileSync(path.join(jobDir, "round-1/review-ui.md"), "utf8");
+        assert.match(text, said);
+        assert.match(text, /Reviewed from the diff\./);
+        assert.equal(s.log.filter((l) => l.startsWith("stop")).length, stops);
+      }
+    });
+
+    it("refuses before any spend, recording nothing, when the app cannot be started", async () => {
+      const { root } = setup({}, "low", "ui");
+      const s = withApp(new Error("port 3000 is in use"));
+      const r = await runReviews(root, 7, config, s.deps, now);
+      assert.ok(!r.ok && /port 3000 is in use/.test(r.reason));
+      assert.equal(s.calls.length, 0);
+      assert.deepEqual(readJob(root, "issue-7").routes, []);
+    });
+
+    it("starts nothing for a job no page-viewing reviewer is routed to", async () => {
+      const { root } = setup();
+      const s = withApp(up);
+      await runReviews(root, 7, config, s.deps, now);
+      assert.deepEqual(s.log.sort(), ["reviewer-spec", "reviewer-standards"]);
+    });
+
+    it("records the verdicts and names the problem when the app does not stop", async () => {
+      const { root } = setup({}, "low", "ui");
+      const s = withApp(up);
+      s.deps.app.stop = () => { throw new Error("pid 7 did not stop"); };
+      const r = await runReviews(root, 7, config, s.deps, now);
+      assert.ok(r.ok && r.stage === "approve" && r.problems.length === 1 && /still be up: pid 7/.test(r.problems[0]!), JSON.stringify(r));
+    });
+
+    it("does not write over a job that moved while the app was started, and stops the app", async () => {
+      const { root } = setup({}, "low", "ui");
+      const s = withApp(up);
+      const start = s.deps.app.start;
+      s.deps.app.start = (...a) => { writeJob(root, { ...readJob(root, "issue-7"), stage: "needs-human" }); return start(...a); };
+      const r = await runReviews(root, 7, config, s.deps, now);
+      assert.ok(!r.ok && /changed while its app/.test(r.reason));
+      assert.deepEqual(s.log, ["start /wt", "stop /wt"]);
+      assert.equal(readJob(root, "issue-7").stage, "needs-human");
+    });
   });
 
   const mapped = ConfigSchema.parse({ ...config, surfacePaths: { security: ["src/auth/**"] } });

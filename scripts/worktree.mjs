@@ -29,7 +29,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { freePort, holdersOf, isAlive, killTree, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
-import { claimedPorts, fillPorts, pickPorts, portLabel, readServers, serversOf, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
+import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, serversOf, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
 import { copilotReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
@@ -167,7 +167,6 @@ function setup(cfg, root, dir) {
   console.log(dir);
 }
 
-const LOG_FILE = ".dev-server.log";
 /** Starts a line `finish` repeats, because it does not show the rest of what a cleanup prints. */
 const WARNING = "worktree: warning: ";
 

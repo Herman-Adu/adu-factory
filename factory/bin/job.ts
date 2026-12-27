@@ -47,6 +47,7 @@ import { runEngine } from "../src/engine.ts";
 import { mergeLine, reconcileJob, runMerge } from "../src/merge.ts";
 import { checksWait, sleepSync } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
+import { engineApp } from "../src/page-run.ts";
 import { REVIEW_TIMEOUT_MS } from "../src/review-launch.ts";
 import { branchDiff } from "../src/review-observe.ts";
 import { runReviews } from "../src/review-run.ts";
@@ -264,6 +265,7 @@ async function main(argv: string[]): Promise<number> {
         worktree: (issue) => makeWorktree(root, issue),
         clock: () => new Date(),
         diff: branchDiff,
+        app: engineApp(root),
         // Async, so the reviewers run side by side; a non-zero exit or a timeout fails closed.
         runClaude: (cargs, prompt, cwd) => new Promise((resolve) => {
           const child = spawn("claude", cargs, { cwd, stdio: ["pipe", "pipe", "ignore"], timeout: REVIEW_TIMEOUT_MS });
@@ -284,8 +286,9 @@ async function main(argv: string[]): Promise<number> {
       }
       for (const v of r.reviews) console.log(`${v.agent}: ${v.verdict}${v.costUsd === null ? "" : `, cost $${v.costUsd}`}`);
       for (const f of r.failed) console.error(`${f.agent}: not recorded: ${f.reason}`);
+      for (const p of r.problems) console.error(`${p}; do it by hand`);
       console.log(`${jobId(n)} is now ${r.stage}`);
-      return r.failed.length === 0 ? 0 : 3;
+      return r.failed.length > 0 ? 3 : r.problems.length === 0 ? 0 : 1;
     }
 
     case "approve-run": {

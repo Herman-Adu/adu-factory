@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { EXIT_WITH_TEST, freePorts, tempDir } from "../test-fixtures.mjs";
 import { afterEach, describe, expect, it } from "../test-kit.mjs";
 
-import { chainOf, descendantsOf, freePort, isAlive, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, parseListeners, processTable, runCommand, waitPortFree } from "./proc.mjs";
+import { chainOf, descendantsOf, freePort, isAlive, isPortFree, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, parseListeners, processTable, runCommand, waitPortFree } from "./proc.mjs";
 
 describe("mentionsDir", () => {
   it("matches a whole path, either slash", () => {
@@ -31,6 +32,25 @@ describe("mentionsDir", () => {
     expect(mentionsDir("node C:/W/FIX-82/x", "c:/w/fix-82", true)).toBe(true);
     expect(mentionsDir("node /H/fix-82/x", "/h/fix-82", false)).toBe(false);
   });
+});
+
+describe("isPortFree", () => {
+  const held = (host) => new Promise((resolve, reject) => {
+    const srv = net.createServer().once("error", reject);
+    srv.listen(0, host, () => resolve(srv));
+  });
+  // A server on one address only: Windows lets another bind the rest, and a request to localhost still reaches it.
+  for (const host of ["127.0.0.1", "0.0.0.0", "::1", "::"]) {
+    it(`says no while a server listens on ${host}, and yes once it is gone`, async (t) => {
+      const srv = await held(host).catch(() => null);
+      if (!srv) return t.skip(`this machine has no ${host}`);
+      const { port } = srv.address();
+      const during = await isPortFree(port);
+      await new Promise((r) => srv.close(r));
+      expect(during).toBe(false);
+      expect(await isPortFree(port)).toBe(true);
+    });
+  }
 });
 
 describe("ownsPid", () => {

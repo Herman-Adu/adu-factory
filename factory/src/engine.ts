@@ -1,6 +1,7 @@
 // The chain's worktree engine, run as a command: worktrees are named, made and removed there and nowhere else.
 // A command and not an import, because its steps are async and end in an exit code, and job cleanup is neither.
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 /** Install ships it to the same place in every repo; the template has it as a generated copy. */
@@ -12,4 +13,21 @@ export function runEngine(root: string, ...args: string[]): { stdout: string; st
   if (p.error) throw p.error;
   if (p.status !== 0) throw new Error((p.stderr || p.stdout).trim() || `worktree ${args[0]} failed (exit ${p.status})`);
   return { stdout: p.stdout.trim(), stderr: p.stderr.trim() };
+}
+
+/**
+ * Runs an engine command that starts something; returns its exit code and what it said. Exit 3 is an address or port another one has. Its messages go to the end of
+ * `log`, a file and not a pipe: what it started may keep them open, and a pipe would then never end.
+ */
+export function startWithEngine(root: string, log: string, ...args: string[]): { code: number | null; said: string } {
+  const from = fs.existsSync(log) ? fs.statSync(log).size : 0;
+  const out = fs.openSync(log, "a");
+  try {
+    const p = spawnSync(process.execPath, [ENGINE, ...args], { cwd: root, stdio: ["ignore", "ignore", out] });
+    if (p.error) throw p.error;
+    const said = fs.readFileSync(log).subarray(from).toString("utf8").trim();
+    return { code: p.status, said: said || `worktree ${args[0]} failed (exit ${p.status})` };
+  } finally {
+    fs.closeSync(out);
+  }
 }
