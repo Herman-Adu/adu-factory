@@ -4,7 +4,7 @@
 //   node scripts/worktree.mjs root
 //   node scripts/worktree.mjs name <issue-number>        prints the branch for an issue
 //   node scripts/worktree.mjs create <branch> [base] [--recopy]   last stdout line = absolute path; exit 3 if the ticket is labelled `no-diff`
-//                                                          a branch that has a worktree is set up again: its dev server is stopped, the `copy` files that are
+//                                                          a branch that has a worktree is set up again: its dev server on record is stopped, the `copy` files that are
 //                                                          there are kept (--recopy: copied over), and `postSetup` runs
 //   node scripts/worktree.mjs dev start|stop <worktree> [--port N]
 //   node scripts/worktree.mjs env start|stop|status <worktree>   the repo's own app environment; status prints JSON
@@ -30,6 +30,7 @@ import { execFileSync as runSync, spawn, spawnSync as spawnRun } from "node:chil
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 import { freePort, holdersOf, isAlive, killTree, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
 import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, serversOf, STILL_HELD, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
@@ -122,10 +123,19 @@ function noDiffIssue(root, number) {
   }
 }
 
+/** In the worktree's git dir until its `copy` files are there: a first create cut off before that left the committed version of a tracked one. */
+const COPIES_OWED = "chain-copies-owed";
+
 async function create(...args) {
-  const recopy = args.includes("--recopy");
-  const [branch, baseArg, ...extra] = args.filter((a) => a !== "--recopy");
-  if (!branch || extra.length > 0) die("usage: create <branch> [base] [--recopy]", 2);
+  const usage = "usage: create <branch> [base] [--recopy]";
+  let parsed;
+  try {
+    parsed = parseArgs({ args, options: { recopy: { type: "boolean", default: false } }, allowPositionals: true });
+  } catch (e) {
+    die(`${e.message}\n${usage}`, 2);
+  }
+  const [branch, baseArg, ...extra] = parsed.positionals;
+  if (!branch || extra.length > 0) die(usage, 2);
   if (!isValidBranch(branch)) die(`"${branch}" does not match <type>/<issue>-<slug>`, 2);
   const root = canonicalRoot();
   const cfg = loadConfig(root);
@@ -139,10 +149,13 @@ async function create(...args) {
   const existing = trees.find((t) => t.branch === branch);
   if (existing) {
     // A half-finished create (e.g. npm ci failed) is finished, and a tree of an earlier session made ready again.
+    if (sameDir(existing.path, root)) die(`${branch} is checked out in the main checkout, which is no worktree to set up; switch that to ${base} and re-run`);
+    if (!fs.existsSync(existing.path)) die(`the worktree of ${branch} is on record, but its folder is gone. Bring it back with: git worktree add --force "${existing.path}" ${branch}; then re-run`);
     console.error(`worktree: ${branch} already has a worktree, running its setup again`);
     // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.
-    if (readServers(existing.path).length > 0) await devStop(path.resolve(existing.path), serversOf(cfg));
-    return setup(cfg, root, existing.path, { overwrite: recopy });
+    const held = readServers(existing.path).length > 0 ? await devStop(path.resolve(existing.path), serversOf(cfg)) : [];
+    if (held.length > 0) die(`no setup was run: ${held.map((s) => `:${portLabel(s)}`).join(", ")} is still held, by what may be this worktree's own server. End it if it is; if it is another app, just re-run`);
+    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || fs.existsSync(gitPath(existing.path, COPIES_OWED)) });
   }
   const nest = nestingProblem(dir, trees);
   if (nest) die(`refusing to nest: ${nest}`);
@@ -152,6 +165,7 @@ async function create(...args) {
   git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
   git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
+  fs.writeFileSync(gitPath(dir, COPIES_OWED), "");
   console.error(`worktree: created ${dir} from origin/${base}`);
   setup(cfg, root, dir, { overwrite: true });
 }
@@ -169,6 +183,7 @@ function setup(cfg, root, dir, { overwrite }) {
       console.error(`worktree: kept ${rel}, which is there already; delete it and re-run create to copy the main checkout's`);
     }
   }
+  fs.rmSync(gitPath(dir, COPIES_OWED), { force: true });
   for (const [cmd, ...args] of cfg.postSetup ?? []) {
     console.error(`worktree: ${[cmd, ...args].join(" ")}`);
     try {
@@ -194,6 +209,7 @@ async function dev(action, dirArg, ...flags) {
   await (action === "stop" ? devStop : devStart)(path.resolve(dirArg), servers, port);
 }
 
+/** Returns the services whose port something still holds that cannot be told to be ours; one that is ours and does not stop ends in exit 1. */
 async function devStop(dir, servers, port) {
   const mine = readServers(dir);
   // A stop goes to the ports the servers were started on, which need not be the configured ones.
@@ -214,6 +230,7 @@ async function devStop(dir, servers, port) {
   for (const pid of launchers) killTree(pid);
 
   const survivors = [];
+  const held = [];
   let stuck = false;
   for (const s of targets) {
     // The pid file is only a hint: a hand-started or orphaned server has none. Find whoever
@@ -224,6 +241,7 @@ async function devStop(dir, servers, port) {
     const survivor = r.foreign.find(ours);
     if (survivor) survivors.push({ name: s.name, port: s.port, pid: survivor.pid, startedAt: (table.get(survivor.pid) ?? processTable().get(survivor.pid))?.started }); // one that came since is not in the table
     if (!r.free) {
+      held.push(s);
       for (const h of r.foreign) {
         const whose = r.killed.includes(h.pid)
           ? "this worktree's server, which did not stop when told to; end it by hand and re-run"
@@ -241,6 +259,7 @@ async function devStop(dir, servers, port) {
   // Ours and still up: on record as the server, or the next stop could not tell whose it is.
   writeServers(dir, survivors);
   if (stuck) throw new Exit(1); // ours, and it would not die: the dir stays locked
+  return held;
 }
 
 /** How much later than the record a process must have started to be another one: more than a clock is set by, as a rule. */

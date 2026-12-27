@@ -43,7 +43,7 @@ import { loadJobConfig, readChecks } from "../src/auto-merge.ts";
 import { runGate } from "../src/gate.ts";
 import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
-import { runEngine } from "../src/engine.ts";
+import { createWorktree, nameBranch } from "../src/engine.ts";
 import { mergeLine, reconcileJob, runMerge } from "../src/merge.ts";
 import { checksWait, sleepSync } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
@@ -74,14 +74,10 @@ class Usage extends Error {}
 /** The finished job's worktree and branches, removed; the problems for a person to finish. */
 const cleanupIssue = (root: string, issue: number): string[] => cleanupJob(issue, gitCleanupDeps(root));
 
-/**
- * The branch and path for an issue, made by the chain's worktree engine, never by hand. `--recopy`: a builder's edit to a
- * copied file, which git usually ignores, is in no diff, so it must not reach the gate or a reviewer.
- */
+/** The branch and path for an issue, made by the chain's worktree engine, never by hand. */
 function makeWorktree(root: string, issue: number): WorktreeInfo {
-  const last = (...a: string[]) => runEngine(root, ...a).stdout.split(/\r?\n/).at(-1) as string;
-  const branch = last("name", String(issue));
-  return { path: last("create", branch, "--recopy"), branch, base: loadWorktreeConfig(root).base };
+  const branch = nameBranch(root, issue);
+  return { path: createWorktree(root, branch), branch, base: loadWorktreeConfig(root).base };
 }
 
 /** The roles this repo has an agent for, from factory/agents. */

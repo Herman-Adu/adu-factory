@@ -1,6 +1,7 @@
 // `create` on a branch that already has a worktree: the setup runs again, over a tree someone worked in. A real repo with a
 // bare origin and real processes; `gh` is answered by a preload, so no network.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,8 +82,12 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
 
   it("refuses a flag it does not know, and makes nothing", () => {
     configure({});
-    const res = create("--recopi");
-    expect(res.status).toBe(2);
+    for (const args of [["--recopi"], ["main", "--recopi"]]) {
+      const res = create(...args);
+      expect(res.status).toBe(2);
+      expect(res.stderr).toMatch(/Unknown option '--recopi'[^]*usage: create/);
+    }
+    expect(create("main", "extra").stderr).toContain("usage: create");
     expect(fs.existsSync(tree)).toBe(false);
   });
 
@@ -91,6 +96,63 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     fs.writeFileSync(inRepo("tracked.txt"), "local");
     expect(create().status).toBe(0);
     expect(read(inTree("tracked.txt"))).toBe("local");
+  });
+
+  it("finishes the copies of a first create that stopped half-way as a new worktree gets them", () => {
+    configure({ copy: ["blocked", "tracked.txt"] });
+    fs.writeFileSync(inRepo("tracked.txt"), "local");
+    fs.mkdirSync(inRepo("blocked")); // a folder cannot be copied, so the first run ends before tracked.txt
+    expect(create().status).toBe(1);
+    expect(read(inTree("tracked.txt"))).toBe("committed");
+    fs.rmdirSync(inRepo("blocked"));
+
+    expect(create().status).toBe(0);
+    expect(read(inTree("tracked.txt"))).toBe("local");
+    fs.writeFileSync(inTree("tracked.txt"), "mine");
+    expect(create().status).toBe(0);
+    expect(read(inTree("tracked.txt"))).toBe("mine");
+  });
+
+  it("refuses a branch that is checked out in the main checkout, and runs no setup there", () => {
+    configure({ postSetup: [["node", "-e", "process.exit(9)"]] });
+    git(repo, "checkout", "-q", "-b", "feat/7-x");
+    const res = create();
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(/feat\/7-x is checked out in the main checkout/);
+    expect(res.stderr).not.toContain("setup step failed");
+  });
+
+  it("says how to bring back a worktree whose folder is gone, and that works", () => {
+    configure({});
+    expect(create().status).toBe(0);
+    fs.rmSync(tree, { recursive: true, force: true });
+    const res = create();
+    expect(res.status).toBe(1);
+    expect(res.stdout).toBe("");
+    expect(res.stderr).toContain("git worktree add --force");
+    git(repo, "worktree", "add", "--force", tree, "feat/7-x");
+    expect(create().status).toBe(0);
+  });
+
+  it("does not run the setup while something it cannot tell apart from the worktree's server holds its port", async () => {
+    const [port] = await freePorts(1);
+    configure({ postSetup: [["node", "-e", "require('fs').writeFileSync('ran.txt','')"]] });
+    expect(create().status).toBe(0);
+    fs.rmSync(inTree("ran.txt"));
+    const server = path.join(base, "server.mjs");
+    fs.writeFileSync(server, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(${port}, () => console.log("up"));${EXIT_WITH_TEST}`);
+    const holder = spawn(process.execPath, [server], { cwd: base });
+    try {
+      await once(holder.stdout, "data");
+      const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+      fs.writeFileSync(inTree(".dev-server.json"), JSON.stringify({ servers: [{ name: null, port, pid: gone, startedAt: Date.now() }] }));
+      const res = create();
+      expect(res.status).toBe(1);
+      expect(res.stderr).toMatch(new RegExp(`:${port}.*may be this worktree's own server`));
+      expect(fs.existsSync(inTree("ran.txt"))).toBe(false);
+    } finally {
+      holder.kill();
+    }
   });
 
   it("stops the worktree's own dev server before the setup runs", async () => {

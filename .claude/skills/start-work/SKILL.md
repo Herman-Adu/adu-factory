@@ -61,8 +61,9 @@ absolute path. Do not `cd` there: a `cd` does not persist between tool calls,
 so every later station addresses the worktree by absolute path.
 
 For a branch that already has a worktree, `create` makes that one ready again: it stops its dev server
-(step 4 starts it), keeps every `copy` file that is there and names it, copies one that is missing, and
-runs `postSetup` again. The branch and its commits stay as they are.
+if `dev start` started it (step 4 starts it again; an environment is left up), keeps every `copy` file
+that is there and names it, copies one that is missing, and runs `postSetup` again. The branch and its
+commits stay as they are. When it refuses, its message says what to do.
 
 ## 4. Servers (a step, not a favour)
 
