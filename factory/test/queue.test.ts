@@ -200,6 +200,14 @@ describe("planQueue", () => {
     assert.deepEqual(actions(dropped), ["resume:1", "resume:2"]);
   });
 
+  it("an answered job whose surface labels cannot be used waits, and says why, instead of slipping past the exclusive hold", () => {
+    for (const [labels, why] of [[["surface:shcema"], /surface:shcema is not one of/], [[], /at least one surface/]] as const) {
+      const rows = plan([issue(1), issue(2, [...labels])], [job(1, "build", { surfaces: ["schema"] }), job(2, "needs-info", { surfaces: ["schema"] })], { replied: () => true });
+      assert.deepEqual(actions(rows), ["resume:1", "wait:2"]);
+      assert.match(rows[1]!.note, why);
+    }
+  });
+
   it("flattens a title so it cannot add a column or a line", () => {
     const line = formatRow({ action: "new", issue: 1, job: "-", stage: "-", note: "a\tb\nc" });
     assert.equal(line, "new\t1\t-\t-\ta b c");

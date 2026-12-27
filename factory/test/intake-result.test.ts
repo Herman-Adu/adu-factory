@@ -83,7 +83,7 @@ describe("decideIntake: precedence, the cross-check and the floor", () => {
   });
   it("a surface the agent reads and the labels lack turns PROCEED into NEEDS-INFO, and says which", () => {
     const one = d({ surfaces: ["ui"] });
-    assert.deepEqual([one.verdict, one.mismatch], ["NEEDS-INFO", { read: ["ui"], labelled: ["docs"], missing: ["ui"] }]);
+    assert.deepEqual([one.verdict, one.mismatch], ["NEEDS-INFO", { read: ["ui"], marked: ["docs"], missing: ["ui"] }]);
     const more = d({ surfaces: ["docs", "security"] });
     assert.deepEqual([more.verdict, more.mismatch?.missing], ["NEEDS-INFO", ["security"]]);
     assert.match(more.overrides.join(), /security/);

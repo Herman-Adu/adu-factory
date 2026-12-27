@@ -41,16 +41,16 @@ describe("intakeComment template", () => {
     assert.doesNotMatch(body, /attacker prose/);
   });
   it("PROCEED posts nothing", () => assert.equal(intakeComment(decision("PROCEED"), result({ verdict: "PROCEED", questions: [] })), null));
-  const mismatch = { read: ["ui", "security"], labelled: ["ui"], missing: ["security"] };
+  const mismatch = { read: ["ui", "security"], marked: ["ui"], missing: ["security"] };
   it("a surface the labels lack is named with both sides and what to do, when the agent asked nothing (#116)", () => {
     const body = intakeComment({ ...decision("NEEDS-INFO"), mismatch }, result({ verdict: "PROCEED", questions: [] })) as string;
-    assert.match(body, /^> Intake read this ticket as touching `ui`, `security`; it is marked `ui`\. Add `surface:security`, or say why it does not apply\.$/m);
+    assert.match(body, /^> Intake read this ticket as touching `ui`, `security`; the job is marked `ui`\. Add `surface:security`, or say why it does not apply\.$/m);
     assert.match(body, /Reply on this issue, and intake will run again\./);
   });
   it("it is asked beside the agent's own questions too", () => {
     const body = intakeComment({ ...decision("NEEDS-INFO"), mismatch }, result()) as string;
     assert.match(body, /^> 2\. Which browser\?$/m);
-    assert.match(body, /it is marked `ui`/);
+    assert.match(body, /the job is marked `ui`/);
   });
   it("questions that are nothing once defanged still leave a reason, and not a surface one", () => {
     const body = intakeComment(decision("NEEDS-INFO"), result({ questions: ["@"] })) as string;

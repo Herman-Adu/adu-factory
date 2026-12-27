@@ -158,8 +158,12 @@ export function planQueue(input: QueueInput): Row[] {
       }
       candidates.push({ row: row("new", issue.number, null, issue.title), surfaces: labelledSurfaces(issue.labels, config).surfaces });
     } else if (job.stage === "needs-info") {
-      if (input.replied(job)) candidates.push({ row: row("resume", issue.number, job, "author replied"), surfaces: surfacesForIntake(issue.labels, job, config).surfaces });
-      else other.push(row("wait", issue.number, job, "waiting for the author"));
+      const { surfaces, problem } = surfacesForIntake(issue.labels, job, config);
+      if (input.replied(job)) {
+        // Intake would refuse these labels, and what the job is exclusive on cannot be told from them.
+        if (problem !== null) other.push(row("wait", issue.number, job, problem));
+        else candidates.push({ row: row("resume", issue.number, job, "author replied"), surfaces });
+      } else other.push(row("wait", issue.number, job, "waiting for the author"));
     } else if (job.stage === "needs-human") {
       if (job.pr !== null && input.prMerged(job)) reconcile.push(row("resume", issue.number, job, `PR #${job.pr} is merged: reconcile`));
       else other.push(row("wait", issue.number, job, job.pr === null ? "a person must decide" : `merge PR #${job.pr}, or run job feedback or job reject`));

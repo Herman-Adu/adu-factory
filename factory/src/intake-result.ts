@@ -76,17 +76,17 @@ export interface Decision {
   risk: Risk;
   /** Why the spine's verdict differs from the agent's, empty when it does not. */
   overrides: string[];
-  /** The surfaces the agent read, those labelled, and the ones the labels lack. Null when they lack none, or nobody is asked. */
-  mismatch: { read: string[]; labelled: string[]; missing: string[] } | null;
+  /** The surfaces the agent read, those the job is marked with (its labels, and what earlier diffs added), and the ones missing there. Null when none is, or nobody is asked. */
+  mismatch: { read: string[]; marked: string[]; missing: string[] } | null;
 }
 
 /**
- * Precedence: schema validity (acceptRun), then injection, then a surface the labels lack, then the agent's verdict.
+ * Precedence: schema validity (acceptRun), then injection, then a surface the job is not marked with, then the agent's verdict.
  * A label the agent did not read stops nothing: it only adds reviewers. Risk is max(agent risk, the highest floor of
- * the labelled surfaces).
+ * the surfaces it is marked with, `marked`: its labels, and what earlier diffs added).
  */
-export function decideIntake(result: IntakeResult, labelled: string[], config: Config): Decision {
-  const { risk, by } = raiseToFloor(result.risk, labelled, config);
+export function decideIntake(result: IntakeResult, marked: string[], config: Config): Decision {
+  const { risk, by } = raiseToFloor(result.risk, marked, config);
   const overrides: string[] = [];
   if (by !== null) overrides.push(`risk raised from ${result.risk} to ${risk} by the ${by} floor`);
 
@@ -95,12 +95,12 @@ export function decideIntake(result: IntakeResult, labelled: string[], config: C
     return { verdict: "REJECT", risk, overrides, mismatch: null };
   }
   const read = config.surfaces.filter((s) => (result.surfaces as string[]).includes(s));
-  const missing = read.filter((s) => !labelled.includes(s));
+  const missing = read.filter((s) => !marked.includes(s));
   if (missing.length === 0 || result.verdict === "REJECT") return { verdict: result.verdict, risk, overrides, mismatch: null };
   if (result.verdict === "PROCEED") {
-    overrides.push(`agent read ${read.join(", ")}, the labels say ${labelled.join(", ")}: PROCEED became NEEDS-INFO`);
+    overrides.push(`agent read ${read.join(", ")}, the job is marked ${marked.join(", ")}: PROCEED became NEEDS-INFO`);
   }
-  return { verdict: "NEEDS-INFO", risk, overrides, mismatch: { read, labelled, missing } };
+  return { verdict: "NEEDS-INFO", risk, overrides, mismatch: { read, marked, missing } };
 }
 
 /** What a caller saw when it launched the agent. A result is only accepted for that same job state. */

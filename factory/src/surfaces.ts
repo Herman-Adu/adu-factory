@@ -23,7 +23,7 @@ export function labelledSurfaces(labels: string[], config: Config): { surfaces: 
 
 /**
  * The surfaces a job goes into intake with: what the ticket's labels say now, since a person may have corrected them,
- * and whatever its diffs added in earlier rounds, which only a person starting the job over can take away.
+ * and whatever its diffs added in earlier rounds, as long as config still has that surface.
  */
 export function surfacesForIntake(labels: string[], job: Job, config: Config): { surfaces: string[]; problem: string | null } {
   const { surfaces, problem } = labelledSurfaces(labels, config);

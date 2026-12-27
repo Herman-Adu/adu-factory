@@ -31,7 +31,8 @@ path patterns, written like `protectedPaths` (`**` crosses folders, `*` does not
   Otherwise a wrong label would still get round the floor.
 - The diff never takes a reviewer away. An added surface stays on the job in later rounds, even when the next
   build no longer touches that path, and also when the job is rejected and reopened: intake takes the ticket's current
-  labels and keeps what the diffs added. To drop one, start over by removing the job's folder.
+  labels and keeps what the diffs added. It goes only when the surface is taken
+  out of `config.json`, or a person starts over by removing the job's folder.
 - `review-run` prints what was added. It ships empty (`{}`), and a config without it behaves the same: the labels alone decide.
 
 The reviewers of a round are recorded in `job.json` (`routes`: the round, its reviewers and the surfaces its diff
