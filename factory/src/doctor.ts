@@ -333,7 +333,7 @@ export const runCommands = (autoMerge: boolean): string[] => [
   ...["queue", "list", "create 1", "resume 1", "report 1", "advance 1 intake", "advance 1 build", "advance 1 review", "advance 1 needs-human", "intake-run 1", "build-run 1", "review-run 1", "approve-run 1", ...(autoMerge ? ["merge 1"] : []), "reconcile 1"].map((c) => `node factory/bin/job.ts ${c}`),
   "node factory/bin/gate.ts 1 ../worktrees/feat-1-x",
   "node scripts/worktree.mjs name 1",
-  "node scripts/worktree.mjs create feat/1-x",
+  "node scripts/worktree.mjs create feat/1-x --recopy",
 ];
 
 /** A `*` is any text, everything else is itself. */

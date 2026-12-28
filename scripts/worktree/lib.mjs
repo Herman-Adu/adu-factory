@@ -42,10 +42,12 @@ export function parseWorktrees(text) {
   let cur = null;
   for (const line of text.split(/\r?\n/)) {
     if (line.startsWith("worktree ")) {
-      cur = { path: line.slice(9), branch: null };
+      cur = { path: line.slice(9), branch: null, locked: null };
       out.push(cur);
     } else if (cur && line.startsWith("branch ")) {
       cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
+    } else if (cur && /^locked( |$)/.test(line)) {
+      cur.locked = line.slice(7);
     }
   }
   return out;

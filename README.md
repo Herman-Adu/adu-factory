@@ -19,7 +19,7 @@ chain/
   verify.mjs                the generic verify runner: runs the steps worktree.config.json lists
   skills/                   the four station skills (start-work, make-pr, resolve-review-suggestions, finish-work), repo-neutral
   test-kit.mjs              maps the engine's vitest-style tests onto node:test
-  fake-gh.mjs               answers `gh` in-process for the engine's CLI tests
+  fake-gh.mjs               answers `gh` in-process for the tests that run the engine
   test-fixtures.mjs         for tests: a temp folder that is removed after them, free ports, and a line that ends a process with its test
   test-temp-check.mjs       fails a test run that leaves anything in the temp directory
   fake-bin.mjs              stand-ins for commands such as pnpm and yarn, for the same tests
@@ -47,7 +47,7 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 }
 ```
 
-`base`, `copy`, `postSetup`, `devServer`, `devServers`, `environment`, `review`, `requiredChecks`, `checksTimeoutMinutes` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. A repo with no server simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs, which `finish` needs on record for the head it merges. This repo's own values are in its `worktree.config.json`.
+`base`, `copy`, `postSetup`, `devServer`, `devServers`, `environment`, `review`, `requiredChecks`, `checksTimeoutMinutes` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. `copy` names files that git ignores, such as `.env.local`, to take from the main checkout into a worktree; `postSetup` is the commands that then make it ready. When `start-work` reuses a worktree, `create` first stops the dev server that `dev start` started there (an `environment` stays up), keeps a `copy` file that is there (unless the first `create` ended before its copies were done, or the folder was gone and is made again), and runs `postSetup` again: that is where to clear build output that goes stale. The factory passes `create --recopy`, which copies the main checkout's file over it, so that a builder's edit to one does not reach the gate. A file the main checkout lacks is not touched. A repo with no server simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs, which `finish` needs on record for the head it merges. This repo's own values are in its `worktree.config.json`.
 
 **Required checks.** Before a merge, `finish` and the factory's `job merge` wait for the same checks, read by the same code (`chain/worktree/checks.mjs`):
 

@@ -24,8 +24,8 @@ this skill writes none. Mechanics live in `scripts/worktree.mjs` and
 
 Never invent a branch name or an issue number. With no argument, ask.
 
-If the branch already has a worktree (`git worktree list`), reuse it: run steps 2 and 4 (both
-are idempotent), then report in step 5.
+If the branch already has a worktree (`git worktree list`), reuse it: run steps 2, 3 and 4 (all
+safe to repeat), then report in step 5.
 
 ## 2. Read and claim the ticket
 
@@ -59,6 +59,13 @@ the config's `copy` files if present and runs its `postSetup` commands (for exam
 `npm ci` or `pnpm install --frozen-lockfile`). The last stdout line is the
 absolute path. Do not `cd` there: a `cd` does not persist between tool calls,
 so every later station addresses the worktree by absolute path.
+
+For a branch that already has a worktree, `create` makes that one ready again: it stops its dev server
+if `dev start` started it (step 4 starts it again; an environment is left up), keeps every `copy` file
+that is there and names it, copies one that is missing, and runs `postSetup` again. When the
+folder is gone, it makes the worktree again from its branch. The copies are all made anew only then, and
+when the first `create` ended before they were done. The branch and its commits stay as they are. When
+it refuses, its message says what to do.
 
 ## 4. Servers (a step, not a favour)
 

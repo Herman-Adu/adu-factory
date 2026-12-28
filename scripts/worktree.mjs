@@ -3,7 +3,9 @@
 //
 //   node scripts/worktree.mjs root
 //   node scripts/worktree.mjs name <issue-number>        prints the branch for an issue
-//   node scripts/worktree.mjs create <branch> [base]     last stdout line = absolute path; exit 3 if the ticket is labelled `no-diff`
+//   node scripts/worktree.mjs create <branch> [base] [--recopy]   last stdout line = absolute path; exit 3 if the ticket is labelled `no-diff`
+//                                                          a branch that has a worktree is set up again: its dev server on record is stopped, the `copy` files that are
+//                                                          there are kept (--recopy: copied over), and `postSetup` runs
 //   node scripts/worktree.mjs dev start|stop <worktree> [--port N]
 //   node scripts/worktree.mjs env start|stop|status <worktree>   the repo's own app environment; status prints JSON
 //   node scripts/worktree.mjs remove <branch>            stops its dev servers and environment and removes its worktree; the branch stays
@@ -28,6 +30,7 @@ import { execFileSync as runSync, spawn, spawnSync as spawnRun } from "node:chil
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 import { freePort, holdersOf, isAlive, killTree, listenersOn, mentionsDir, ownedListeners, ownerOf, ownsPid, processTable, waitPortFree } from "./worktree/proc.mjs";
 import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, serversOf, STILL_HELD, takesPort, waitHealthy, writeServers } from "./worktree/servers.mjs";
@@ -120,8 +123,27 @@ function noDiffIssue(root, number) {
   }
 }
 
-function create(branch, baseArg) {
-  if (!branch) die("usage: create <branch> [base]", 2);
+/**
+ * Why git has a new worktree locked until its `copy` files are there: a create cut off before that left the committed version of
+ * a tracked one. Git sets the lock as it makes the worktree, so there is no moment without it, and it goes when git removes the worktree.
+ */
+const COPIES_OWED = "worktree.mjs create has not finished its copies";
+const owesCopies = (root, dir) => listTrees(root).some((t) => t.locked === COPIES_OWED && sameDir(t.path, dir));
+/** Takes that lock off, and no other. */
+const unlock = (root, dir) => {
+  if (owesCopies(root, dir)) git(["worktree", "unlock", dir], root);
+};
+
+async function create(...args) {
+  const usage = "usage: create <branch> [base] [--recopy]";
+  let parsed;
+  try {
+    parsed = parseArgs({ args, options: { recopy: { type: "boolean", default: false } }, allowPositionals: true });
+  } catch (e) {
+    die(`${e.message}\n${usage}`, 2);
+  }
+  const [branch, baseArg, ...extra] = parsed.positionals;
+  if (!branch || extra.length > 0) die(usage, 2);
   if (!isValidBranch(branch)) die(`"${branch}" does not match <type>/<issue>-<slug>`, 2);
   const root = canonicalRoot();
   const cfg = loadConfig(root);
@@ -134,9 +156,30 @@ function create(branch, baseArg) {
   const trees = listTrees(root);
   const existing = trees.find((t) => t.branch === branch);
   if (existing) {
-    // Resume: a half-finished create (e.g. npm ci failed) is finished, not refused.
-    console.error(`worktree: ${branch} already has a worktree, resuming setup`);
-    return setup(cfg, root, existing.path);
+    // A half-finished create (e.g. npm ci failed) is finished, and a tree of an earlier session made ready again.
+    if (sameDir(existing.path, root)) die(`${branch} is checked out in the main checkout, which is no worktree to set up. Give it one, then re-run create:\n  git switch ${base}\n  git worktree add --lock --reason "${COPIES_OWED}" "${dir}" ${branch}`);
+    // Not only the folder: a delete can leave that behind, empty.
+    if (!fs.existsSync(path.join(existing.path, ".git"))) {
+      const { locked } = existing;
+      // A person locks one whose folder is on a drive that is not always there.
+      if (locked !== null && locked !== COPIES_OWED) die(`the checkout of ${branch} in ${existing.path} is gone, and the worktree is locked${locked && `: ${locked}`}. If it will not come back, unlock it and re-run create:\n  git worktree unlock "${existing.path}"`);
+      if (fs.existsSync(existing.path) && fs.readdirSync(existing.path).length > 0) die(`the checkout of ${branch} is gone, but other files are left in ${existing.path}. Save what you need of them, then move or delete that folder and re-run create`);
+      console.error(`worktree: the checkout of ${branch} is gone; making it again`);
+      // Without the folder it is in, git does not know the path again and makes a second record.
+      fs.mkdirSync(path.dirname(existing.path), { recursive: true });
+      // Forced twice, for our own lock. Git still refuses a folder that got files since the check above.
+      git(["worktree", "add", "--force", "--force", "--lock", "--reason", COPIES_OWED, existing.path, branch], root, UNCAPPED);
+      return setup(cfg, root, existing.path, { overwrite: true });
+    }
+    console.error(`worktree: ${branch} already has a worktree, running its setup again`);
+    // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.
+    if (readServers(existing.path).length > 0) {
+      const held = await devStop(path.resolve(existing.path), serversOf(cfg));
+      // Most likely another app, which must not block the setup. The record stays, for whoever asks next whether the server is gone.
+      writeServers(existing.path, held);
+      if (held.length > 0) console.error("worktree: running the setup all the same; its record is kept, in case that is this worktree's server");
+    }
+    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || owesCopies(root, existing.path) });
   }
   const nest = nestingProblem(dir, trees);
   if (nest) die(`refusing to nest: ${nest}`);
@@ -145,19 +188,25 @@ function create(branch, baseArg) {
   // A first fetch of a big repo is slow, and one killed half-way starts from nothing the next time.
   git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
-  git(["worktree", "add", "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
+  git(["worktree", "add", "--lock", "--reason", COPIES_OWED, "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
   console.error(`worktree: created ${dir} from origin/${base}`);
-  setup(cfg, root, dir);
+  setup(cfg, root, dir, { overwrite: true });
 }
 
-function setup(cfg, root, dir) {
+/** `overwrite`: whether a `copy` file replaces the one the worktree has. */
+function setup(cfg, root, dir, { overwrite }) {
   for (const rel of cfg.copy ?? []) {
     const src = path.join(root, rel);
-    if (fs.existsSync(src)) {
-      fs.copyFileSync(src, path.join(dir, rel));
+    if (!fs.existsSync(src)) continue;
+    try {
+      fs.copyFileSync(src, path.join(dir, rel), overwrite ? 0 : fs.constants.COPYFILE_EXCL);
       console.error(`worktree: copied ${rel}`);
+    } catch (e) {
+      if (overwrite || e.code !== "EEXIST") throw e;
+      console.error(`worktree: kept ${rel}, which is there already; delete it and re-run create to copy the main checkout's`);
     }
   }
+  unlock(root, dir);
   for (const [cmd, ...args] of cfg.postSetup ?? []) {
     console.error(`worktree: ${[cmd, ...args].join(" ")}`);
     try {
@@ -183,6 +232,7 @@ async function dev(action, dirArg, ...flags) {
   await (action === "stop" ? devStop : devStart)(path.resolve(dirArg), servers, port);
 }
 
+/** Returns the servers, as recorded, whose port something still holds that cannot be told to be ours; one that is ours and does not stop ends in exit 1. */
 async function devStop(dir, servers, port) {
   const mine = readServers(dir);
   // A stop goes to the ports the servers were started on, which need not be the configured ones.
@@ -203,6 +253,7 @@ async function devStop(dir, servers, port) {
   for (const pid of launchers) killTree(pid);
 
   const survivors = [];
+  const held = [];
   let stuck = false;
   for (const s of targets) {
     // The pid file is only a hint: a hand-started or orphaned server has none. Find whoever
@@ -213,6 +264,7 @@ async function devStop(dir, servers, port) {
     const survivor = r.foreign.find(ours);
     if (survivor) survivors.push({ name: s.name, port: s.port, pid: survivor.pid, startedAt: (table.get(survivor.pid) ?? processTable().get(survivor.pid))?.started }); // one that came since is not in the table
     if (!r.free) {
+      held.push(s);
       for (const h of r.foreign) {
         const whose = r.killed.includes(h.pid)
           ? "this worktree's server, which did not stop when told to; end it by hand and re-run"
@@ -230,6 +282,7 @@ async function devStop(dir, servers, port) {
   // Ours and still up: on record as the server, or the next stop could not tell whose it is.
   writeServers(dir, survivors);
   if (stuck) throw new Exit(1); // ours, and it would not die: the dir stays locked
+  return held;
 }
 
 /** How much later than the record a process must have started to be another one: more than a clock is set by, as a rule. */
@@ -447,7 +500,7 @@ async function portStatus() {
 /** Why git would not remove this worktree however clean it is, or null: asked first, so that nothing is stopped or unlinked for a removal that cannot happen. */
 function neverRemoved(root, dir) {
   if (sameDir(root, dir)) return "is the main checkout, not a worktree of it";
-  if (fs.existsSync(gitPath(dir, "locked"))) return `is locked; \`git worktree unlock "${dir}"\` first`;
+  if (fs.existsSync(gitPath(dir, "locked")) && !owesCopies(root, dir)) return `is locked; \`git worktree unlock "${dir}"\` first`;
   // As git decides it: a submodule's repository is kept here, or one is checked out.
   const submodules = git(["-C", dir, "ls-files", "--stage", "-z"], root, { maxBuffer: 64 * 1024 * 1024 }).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
   if (fs.existsSync(gitPath(dir, "modules")) || submodules.some((sub) => fs.existsSync(path.join(dir, sub, ".git")))) return "has a submodule, and git removes no worktree with one; remove it by hand";
@@ -483,6 +536,7 @@ async function removeTree(root, branch) {
 ${dirty}`);
   // Before anything deletes: on Windows git would follow them out of the worktree.
   unlinkOutward(tree.path, (link) => console.error(`worktree: unlinked ${link}, which leads out of the worktree; what it leads to is kept`));
+  unlock(root, tree.path);
   try {
     gitWithoutHooks(root, ["worktree", "remove", tree.path], { hooksOf: tree.path, ...UNCAPPED });
   } catch (e) {
@@ -946,7 +1000,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 try {
   if (cmd === "root") console.log(canonicalRoot());
   else if (cmd === "name") name(...rest);
-  else if (cmd === "create") create(...rest);
+  else if (cmd === "create") await create(...rest);
   else if (cmd === "dev") await dev(...rest);
   else if (cmd === "env") await env(...rest);
   else if (cmd === "remove") await remove(...rest);
@@ -961,7 +1015,7 @@ try {
   else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] | dev start|stop <worktree> [--port N] | env start|stop|status <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] [--recopy] | dev start|stop <worktree> [--port N] | env start|stop|status <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {
