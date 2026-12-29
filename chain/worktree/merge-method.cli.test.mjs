@@ -86,7 +86,6 @@ describe("mergeMethodCommand", { timeout: 120_000 }, () => {
       git(base, "clone", "-q", path.join(base, "origin.git"), other);
       fs.writeFileSync(path.join(other, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, mergeMethodCommand: ["node", "method.mjs"], verify: { steps: ["test"] } }));
       commit(other, "setting.txt");
-      git(repo, "fetch", "-q", "origin");
       configure({});
       const res = ask();
       expect([res.status, res.stdout]).toEqual([1, ""]);

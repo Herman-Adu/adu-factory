@@ -938,7 +938,7 @@ function finishEnv(root, cfg) {
   };
 }
 
-/** Whether the config on origin/<base>, as last fetched, has a `mergeMethodCommand`. */
+/** Whether the config on origin/<base>, which the caller has fetched, has a `mergeMethodCommand`. */
 function baseHasMergeMethodCommand(root, base) {
   try {
     return Boolean(JSON.parse(git(["show", `origin/${base}:worktree.config.json`], root)).mergeMethodCommand);
@@ -952,12 +952,12 @@ function baseHasMergeMethodCommand(root, base) {
  * in the main checkout, as the config is read there: a branch does not choose how it is merged itself.
  */
 async function repoMergeMethod(root, cfg, head) {
+  git(["fetch", "--no-prune", "origin", "--", cfg.base], root);
   if (cfg.mergeMethodCommand === null) {
     // A checkout from before the setting would squash a PR that should be a merge, and that cannot be put right.
-    if (baseHasMergeMethodCommand(root, cfg.base)) throw new Error(`origin/${cfg.base} has a mergeMethodCommand and the main checkout does not yet: run git pull in ${root}`);
+    if (baseHasMergeMethodCommand(root, cfg.base)) throw new Error(`origin/${cfg.base} has a mergeMethodCommand and the main checkout has none: run git pull in ${root}, or push the change that takes it out`);
     return null;
   }
-  git(["fetch", "--no-prune", "origin", "--", cfg.base], root);
   return askMergeMethod(cfg.mergeMethodCommand, { head, base: git(["rev-parse", "--verify", `origin/${cfg.base}^{commit}`], root), cwd: root });
 }
 
