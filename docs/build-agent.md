@@ -138,11 +138,10 @@ None of these runs hit a cap. In the fixture the two dearest runs are the first 
 
 **Before.** The caps were 80 turns and $6, a guess made with no run behind it. On 2026-12-15 the first seven runs set them to 60 turns and
 $0.60, from a largest of 28 turns (#20 round 2) and $0.276 (#14). The budget cap became $1 with #250, when #107 had
-brought $0.60 down to 1.3 times the largest run, and $1.50 with #200, when the monorepo job had brought $1 down to 1.3 times.
+brought $0.60 down to 1.3 times the largest run, and $1.50 with #200, when the monorepo job had brought $1 down to 1.35 times. That job's 30 turns include five commands its Bash rules refused.
 
-The fixture's tickets are small (one function or one page, and its test), and the monorepo is measured on one job that changed three documents. Measure
-again on its first code tickets: a cap hit
-leaves the job in `build` until a person starts it again, which is safe, only wasteful.
+The fixture's tickets are small (one function or one page, and its test), and the monorepo is measured on one job that changed three documents, so measure
+again on its first code tickets. A cap hit leaves the job in `build` until a person starts it again, which is safe, only wasteful.
 
 ## Live runs
 

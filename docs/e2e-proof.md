@@ -402,23 +402,24 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 
 ### #200 the first job in a product repo, a pnpm monorepo (2026-12-29)
 - The repo is private, so its name, its tickets and its pull requests are not given here. It has a frontend and a CMS backend, and a push to its `main` deploys staging
-- template sha / autoMerge: `7606d83` / `false`. The install, `sandbox`, the checks and an approver addendum came in with a pull request there, reviewed and merged by a person. `doctor`: one `FAIL`, `ci-contract`, a false one (#223)
-- the sandbox: Node 24.24.0 and pnpm 11.21.0, 8 GB, only the package registry open, no environment file copied in
+- template sha / autoMerge: `7606d83` / `false`. The install, `sandbox`, the checks and an approver addendum came in with a pull request there, merged by a person. `doctor`: one `FAIL`, `ci-contract`, a false one (#223)
+- the sandbox: Node 24.24.0 and pnpm 11.21.0, 8 GB, `allowHosts` and `envFiles` empty
 - ticket: three passages of documentation that say something the repo's workflow does not do. A brief with acceptance criteria was added before the run
-- result: **PASS**, from the queue to a ready PR in one round, every review and the approver APPROVE. The launch was that of #203, once; the operator session was refused no tool call, and nobody typed a command until the PR was merged
-- stages reached: queued 17:16:04, intake 17:16:08, build 17:16:28, gate 17:22:52, review 17:27:14, approve 17:27:39, approved 17:28:08. A person merged on GitHub at 17:39:38, after its required check, and `job reconcile`, typed as a command, recorded it: the issue closed, the queue label off, the worktree and both branches gone. Staging deployed
+- result: **PASS from the queue to a ready PR**, in one round, every review and the approver APPROVE. The launch was that of #203, once; the operator session was refused no tool call, and nobody typed a `job` command on the way. The close after the merge is not part of the pass: `job reconcile` was typed, where the operator should have run `/factory run` (as in S2)
+- stages reached: queued 17:16:04, intake 17:16:08, build 17:16:28, gate 17:22:52, review 17:27:14, approve 17:27:39, approved 17:28:08. A person merged on GitHub at 17:39:38, after its required check, which closed the issue. `job reconcile` then recorded the merge, took the queue label off and removed the worktree. No branch was left. Staging deployed
 - the change was read by the agent that ran this, against the ticket and the workflow it describes, before the merge. Intake found a fourth wrong passage that the brief had missed, and the builder corrected it
 - cost: $1.15, of it intake $0.08 (5 turns), the builder $0.74 (30 turns), two reviews $0.18 (8 and 9 turns), the approver $0.14 (11 turns). The operator session $0.62, not in `job summary`
-- wall time: 12 minutes to the approval. The builder itself ran 2.4 minutes of the 6.4 of its stage. The gate stage took 4.4 minutes, 91 s of it the four checks. Most of the rest is the install, which each sandbox does again: 143 to 148 s measured on its own
+- wall time: 12 minutes to the approval. The builder itself ran 2.4 minutes of the 6.4 of its stage. The gate stage took 4.4 minutes, 91 s of it the four checks. Each sandbox does the repo's install again, 143 to 148 s with its start when measured on its own before the run
+- finding: the builder was refused five commands: a Python script to make its edits, and four checks written with `${PIPESTATUS[0]}`. It used the Edit tool and ran the checks plainly, and said so in `build.md`. The same kind of refusal as on #107 and #109
 - finding: the builder's $0.74 was near its budget cap of $1. It is $1.50 now (`docs/build-agent.md`, "Caps")
 - finding: the repo's first `postSetup` command refused to run in a plain clone, so no job could have been set up. Fixed there; `docs/build-agent.md` now says what a setup command meets
 - finding: the installer fails on a retired file that the lock lists. Filed as #253
-- finding, from review: a branch can change the `verify` script that judges it. Filed as #254; this repo protects the path in its own config
+- finding, from review: a branch can change the `verify` script that judges it. Filed as #254; that repo protects the path in its own config
 - not shown: a code change, a page, a second round, a merge by the factory. The app there does not start unattended yet, which a page review needs
 
 ## Findings
 
-One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27; #189, #232 and #250, 2026-12-29).
+One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27; #189, #232, #250, #253 and #254, 2026-12-29).
 
 - **#137 (fixed, `118221a`).** A sync push on a draft PR cancelled the real `ready_for_review` run, so the merge was refused on correct code. `ci.yml` keeps draft state in the group name and `waitForChecks` re-runs a `cancelled` required check once. CI layer proved live on #77; the re-run layer is unit-tested only. `ci.yml` itself is not in `chain-manifest.mjs`, so the installer does not ship it.
 - **#139 (fixed).** The skill stated verdicts it had not read; `job report` prints only recorded lines. Proved live on #83, #78, #86 and #91.
