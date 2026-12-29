@@ -263,7 +263,7 @@ export const CHAIN_SCRIPTS: Record<string, string> = { verify: "node scripts/ver
 /** The `package.json` scripts the chain calls, `zod`, and the `.nvmrc` CI reads. */
 export function checkPackage(probe: Probe, pm: PackageManager | null): Finding[] {
   const pkg = parseJson(probe.read("package.json")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> } | undefined;
-  if (pkg === undefined) return [fail("package-json", "package.json is missing or unreadable", "add one with the scripts and `zod` the install printed")];
+  if (pkg === undefined) return [fail("package-json", "package.json is missing or unreadable", `add one with \`zod\` as a dependency and the scripts ${Object.entries(CHAIN_SCRIPTS).map(([k, v]) => `"${k}": "${v}"`).join(", ")}`)];
   const out: Finding[] = [];
   const missing = Object.entries(CHAIN_SCRIPTS).filter(([k, v]) => pkg.scripts?.[k] !== v).map(([k, v]) => `"${k}": "${v}"`);
   out.push(missing.length === 0 ? ok("package-scripts", "the chain's package.json scripts are present") : fail("package-scripts", `missing or different: ${missing.join(", ")}`, "add them to package.json `scripts`"));

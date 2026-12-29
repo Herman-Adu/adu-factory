@@ -42,7 +42,7 @@ describe("an installed repo", () => {
     fs.writeFileSync(at(FILE), "- The opening hours.\n");
     assert.match(install().out, /approver\.addendum\.md: changed since it was pinned/);
     assert.notDeepEqual(recorded(), pinned);
-    assert.doesNotMatch(install().out, /pinned factory\/addenda:/);
+    assert.doesNotMatch(install().out, /pinned factory\/addenda as it is now/);
   });
 
   it("a re-install moves the hashes an older lock held to the project's record, and still says which addendum had changed", () => {
@@ -57,12 +57,12 @@ describe("an installed repo", () => {
     assert.ok(!fs.existsSync(at(RECORD)));
     const { out } = install();
     assert.match(out, /ok {3}addenda: 1 project addendum matches/);
-    assert.doesNotMatch(out, /pinned factory\/addenda:/);
+    assert.doesNotMatch(out, /pinned factory\/addenda as it is now/);
     assert.deepEqual(recorded(), pinned);
     assert.equal(lock().addenda, undefined);
 
     asBefore({ "approver.addendum.md": "0".repeat(64) });
-    assert.match(install().out, /pinned factory\/addenda: approver\.addendum\.md: changed since it was pinned/);
+    assert.match(install().out, /pinned factory\/addenda as it is now: approver\.addendum\.md: changed since it was pinned/);
     assert.deepEqual(recorded(), pinned);
   });
 
@@ -101,6 +101,7 @@ describe("an installed repo", () => {
       const { out } = setup();
       assert.match(out, /ok {3}addenda: no project addenda/);
       assert.equal(node(client, "factory/bin/agent.ts", "check").code, 0);
+      assert.match(node(client, "factory/bin/agent.ts", "pin").out, /no addenda to pin/);
       assert.equal(status(), "", "nothing was written");
     });
 
@@ -111,7 +112,7 @@ describe("an installed repo", () => {
       assert.match(node(client, "factory/bin/doctor.ts").out, /FAIL addenda: [^\n]*builder\.addendum\.md: on disk but not in/);
 
       const { out, code } = setup();
-      assert.match(out, /setup: pinned factory\/addenda: builder\.addendum\.md/);
+      assert.match(out, /setup: pinned factory\/addenda as it is now: builder\.addendum\.md/);
       assert.match(out, /ok {3}addenda: 1 project addendum matches/);
       assert.match(out, /ok {3}chain-edited/);
       assert.match(out, /labels were not set up \(no GitHub origin\)/);
@@ -122,7 +123,7 @@ describe("an installed repo", () => {
 
       const record = text(RECORD);
       const again = setup().out;
-      assert.doesNotMatch(again, /pinned factory\/addenda:/);
+      assert.doesNotMatch(again, /pinned factory\/addenda as it is now/);
       assert.equal(text(RECORD), record);
       assert.equal(status().split("\n").length, 2);
     });
@@ -162,6 +163,9 @@ throw new Error("unexpected: " + call);`);
       assert.match(second.out, /setup: the labels [^\n]* already exist/);
       assert.equal(fs.readFileSync(made, "utf8"), have);
       git(client, "remote", "remove", "origin");
+      const none = run();
+      assert.doesNotMatch(none.out, /FAIL/, "the doctor only warns");
+      assert.equal(none.code, 1, "the labels are what it is for");
     });
 
     it("refuses a repo with no lock, and writes nothing", () => {

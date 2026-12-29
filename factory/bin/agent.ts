@@ -58,7 +58,7 @@ function main(): number {
   if (cmd === "pin") {
     const pin = pinAddenda(here);
     sayDrift("agent", pin);
-    console.log(`${pin.files.length} addenda pinned in ${ADDENDA_RECORD}${pin.changed ? "" : ", nothing changed"}`);
+    console.log(pin.files.length === 0 && !pin.changed ? "no addenda to pin" : `${pin.files.length} addenda pinned in ${ADDENDA_RECORD}${pin.changed ? "" : ", nothing changed"}`);
     return 0;
   }
 

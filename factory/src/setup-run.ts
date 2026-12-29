@@ -10,7 +10,7 @@ import { loadConfig } from "./store.ts";
 
 /** Says what a pin changed, so an edit nobody meant is not accepted in silence. */
 export function sayDrift(by: string, { drift }: Pin): void {
-  for (const d of drift) console.log(`${by}: pinned ${ADDENDA_DIR}: ${d}`);
+  for (const d of drift) console.log(`${by}: pinned ${ADDENDA_DIR} as it is now: ${d}`);
 }
 
 /**
