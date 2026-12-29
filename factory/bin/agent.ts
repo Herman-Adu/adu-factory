@@ -1,8 +1,8 @@
 // bin/agent: validate the pinned agents and print them in the form `claude --agents` takes.
 //
-//   node factory/bin/agent.ts check            validate every agent and addendum, and compare with factory.lock.json
+//   node factory/bin/agent.ts check            validate every agent and addendum, and compare with what was pinned (factory.lock.json, and factory/addenda/addenda.lock.json)
 //   node factory/bin/agent.ts json <name...>   the --agents JSON for the named agents (all, if none named), addenda included
-//   node factory/bin/agent.ts pin              record factory/addenda in factory.lock.json
+//   node factory/bin/agent.ts pin              record the hashes of factory/addenda in factory/addenda/addenda.lock.json
 //
 // `check` and `pin` work on the checkout this file is in, so a branch is checked and pinned before it merges.
 // `json` prints what a job would launch, which is always the main checkout's.
@@ -12,9 +12,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { messageOf } from "../src/attempt.ts";
-import { addendaDrift, loadProjectAgents, pinAddenda, readAddenda } from "../src/addenda.ts";
+import { ADDENDA_RECORD, loadProjectAgents, pinAddenda, recordedDrift } from "../src/addenda.ts";
 import { agentDrift, cliAgents } from "../src/agents.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
+import { sayDrift } from "../src/setup-run.ts";
 import { loadConfig, mainRoot } from "../src/store.ts";
 
 const [cmd, ...names] = process.argv.slice(2);
@@ -31,10 +32,10 @@ function main(): number {
     if (fs.existsSync(lockFile)) {
       const lock = FactoryLockSchema.parse(JSON.parse(fs.readFileSync(lockFile, "utf8")));
       if (lock.agents) problems.push(...agentDrift(path.join(here, "factory/agents"), lock.agents));
-      problems.push(...addendaDrift(readAddenda(here), lock.addenda));
+      problems.push(...recordedDrift(here));
     }
     if (problems.length > 0) {
-      console.error(`agents drifted from factory.lock.json:\n- ${problems.join("\n- ")}`);
+      console.error(`agents or addenda drifted from what was pinned:\n- ${problems.join("\n- ")}`);
       return 1;
     }
     console.log(`agents ok: ${agents.length} agent(s)${agents.length ? ` (${agents.map((a) => a.name).join(", ")})` : ""}`);
@@ -55,8 +56,9 @@ function main(): number {
   }
 
   if (cmd === "pin") {
-    const pinned = Object.keys(pinAddenda(here));
-    console.log(`pinned ${pinned.length} addenda in factory.lock.json${pinned.length ? ` (${pinned.join(", ")})` : ""}`);
+    const pin = pinAddenda(here);
+    sayDrift("agent", pin);
+    console.log(pin.files.length === 0 && !pin.changed ? "no addenda to pin" : `${pin.files.length} addenda pinned in ${ADDENDA_RECORD}${pin.changed ? "" : ", nothing changed"}`);
     return 0;
   }
 

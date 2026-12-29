@@ -16,7 +16,8 @@
 // kept, and named while it may be behind the template; a deleted one stays deleted (src/chain.ts).
 // Removed: what the factory had before it ran on the chain's worktree engine, its own engine files and
 // factory/worktree.json. That one stops the install instead while it says something worktree.config.json does not.
-// Never written: factory/addenda, what the project adds to an agent's prompt; each file is hashed in the lock.
+// Never written: factory/addenda, what the project adds to an agent's prompt; but for the hash of each file, in
+// factory/addenda/addenda.lock.json. An older lock held those hashes, and they are moved there once.
 // Writes factory.lock.json with the template's commit. The copy is all-or-nothing: if it
 // fails partway, every path it touched is restored and the old lock stays.
 //
@@ -29,17 +30,16 @@ import { parseArgs } from "node:util";
 
 import { z } from "zod";
 
-import { ADDENDA_DIR, addendaDrift, assertAddenda, hashAddenda, readAddenda } from "../src/addenda.ts";
+import { ADDENDA_RECORD, assertAddenda, pinAddenda, planPin, type Pin } from "../src/addenda.ts";
 import { assertRegularPath, hashText, installAgents, loadAgents } from "../src/agents.ts";
 import { applyChain, linkProblem, planChain, symlinkIn, templateHistory, type ChainPlan } from "../src/chain.ts";
-import { CHAIN_SCRIPTS, exitCodeOf, formatFindings, reason, wantedLabels } from "../src/doctor.ts";
-import { diagnose, ghGet, realProbe } from "../src/doctor-run.ts";
+import { CHAIN_SCRIPTS } from "../src/doctor.ts";
 import { acceptedPath, filesUnder, leftBehind, ownedFiles, planOwned, realHistories, unusableAccepts } from "../src/install-plan.ts";
 import { ciProblems, dryRunReport, leftoversReport, stoppedProblems } from "../src/install-report.ts";
-import { setupTarget } from "../src/setup.ts";
+import { runSetup, sayDoctor, sayDrift } from "../src/setup-run.ts";
 import { installClaudeVerdict } from "../src/claude-version.ts";
 import { ChecksSchema, ConfigSchema, FactoryLockSchema, type FactoryLock } from "../src/schemas.ts";
-import { configVersionProblem, loadConfig } from "../src/store.ts";
+import { configVersionProblem } from "../src/store.ts";
 import { RollbackFailed, allOrNothing } from "../src/transaction.ts";
 import { WORKTREE_JSON, retireWorktreeJson, type Retirement } from "../src/worktree-json.ts";
 import { parseConfig, readConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
@@ -177,17 +177,9 @@ assertRegularPath(template, CONVENTIONS, { required: true });
 // A symlink at a path the install replaces would carry the delete-and-recreate (and any
 // rollback) out of the target, so refuse it here, before anything is touched.
 const links = new Set<string>();
-for (const rel of [...FACTORY_DIRS, ...factoryFiles(template), ...RETIRED, ...filesUnder(target, "factory/agents"), ...keepIfPresent, WORKTREE_JSON, "factory/agents", LOCK]) {
+for (const rel of [...FACTORY_DIRS, ...factoryFiles(template), ...RETIRED, ...filesUnder(target, "factory/agents"), ...keepIfPresent, WORKTREE_JSON, "factory/agents", LOCK, ADDENDA_RECORD]) {
   const link = symlinkIn(target, rel);
   if (link !== null) links.add(link);
-}
-
-// A project addendum these agents cannot take (its agent was dropped or renamed) would stop every run, so
-// refuse it here, before anything is touched.
-try {
-  assertAddenda(target, loadAgents(path.join(template, "factory/agents")).map((a) => a.name));
-} catch (e) {
-  problems.push((e as Error).message);
 }
 
 // The previous lock says which files an earlier install shipped, so a skill the template
@@ -200,6 +192,15 @@ try {
   // unreadable means orphaned files cannot be found, so say so instead of hiding it.
   if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn("install: warning: factory.lock.json could not be read, so files an earlier install shipped will not be cleaned up, and edited starters are told apart by the template's history alone, and a starter the project deleted is written again");
 }
+// A project addendum these agents cannot take (its agent was dropped or renamed) would stop every run, so
+// refuse it here, before anything is touched.
+let pin: Pin | null = null;
+try {
+  assertAddenda(target, loadAgents(path.join(template, "factory/agents")).map((a) => a.name));
+  pin = planPin(target, previous?.addenda);
+} catch (e) {
+  problems.push((e as Error).message);
+}
 let remote: string | null = null;
 try {
   remote = repoOfRemote(git(target, "remote", "get-url", "origin"));
@@ -211,7 +212,7 @@ try {
 // leaves the target is ignored here, as planChain ignores it.
 const inside = (rel: string) => !path.isAbsolute(rel) && !path.relative(target, path.resolve(target, rel)).split(path.sep).includes("..");
 const touched = [
-  ...FACTORY_DIRS, ...keepIfPresent, WORKTREE_JSON, "factory/agents", SETTINGS, LOCK,
+  ...FACTORY_DIRS, ...keepIfPresent, WORKTREE_JSON, "factory/agents", SETTINGS, LOCK, ADDENDA_RECORD,
   ...chainFiles(template).map((f) => f.to),
   ...Object.keys(shippedBefore(previous ?? {})).filter(inside),
 ];
@@ -261,6 +262,7 @@ if (dryRun) {
     kept: [...keepIfPresent.filter((rel) => starters[rel] === undefined), ...(chain.config === "kept" ? [CONFIG] : [])],
     removed: retirement === null ? [] : [WORKTREE_JSON],
     hasLock: fs.existsSync(path.join(target, LOCK)),
+    record: pin?.changed !== true ? null : fs.existsSync(path.join(target, ADDENDA_RECORD)) ? "changed" : "added",
   }));
   for (const [rel, text] of Object.entries(proposed)) {
     if (rel !== CONVENTIONS) console.log(`\nproposed ${rel}, from what this repo has. To change it, save your own there before you install:\n${text.trimEnd()}`);
@@ -308,14 +310,6 @@ try {
     const agents = installAgents(path.join(template, "factory/agents"), path.join(target, "factory/agents"));
     console.log(`install: wrote factory/agents (${Object.keys(agents).length} file(s), hashed in the lock)`);
 
-    // The project's own addenda are only hashed. Pinning one that changed is said out loud, so an edit
-    // nobody meant is not accepted in silence.
-    const addenda = hashAddenda(target);
-    for (const d of addendaDrift(readAddenda(target), previous?.addenda)) console.log(`install: re-pinned ${ADDENDA_DIR}: ${d}`);
-    console.log(Object.keys(addenda).length > 0
-      ? `install: kept ${ADDENDA_DIR} (the project's own, ${Object.keys(addenda).length} file(s), hashed in the lock)`
-      : `install: no ${ADDENDA_DIR}: to name changes this project never wants merged without a person, see factory/agents/README.md, "Project addenda"`);
-
     applyChain(target, chain);
     for (const [what, rels] of [["replaced an older version of", owned.replaced], ["replaced or removed, as accepted,", owned.accepted], ["removed, as the template no longer has it,", owned.removed]] as const) {
       if (rels.length > 0) console.log(`install: ${what} ${rels.join(", ")}`);
@@ -338,23 +332,20 @@ try {
     for (const w of chain.warnings) console.warn(`install: warning: ${w}`);
     if (chain.settings !== "unchanged") console.log(`install: ${chain.settings} the Stop hook and the factory's allow rules in .claude/settings.json`);
 
-    const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, addenda, chain: chain.files, factory: Object.fromEntries(files.filter((f) => FACTORY_DIRS.some((dir) => f.to.startsWith(`${dir}/`))).map((f) => [f.to, hashText(f.text)])), starters: chain.starterLock, repo: chain.repo };
+    const lock = { schemaVersion: 1, template: "Herman-Adu/adu-factory", sha, installedAt: new Date().toISOString(), agents, chain: chain.files, factory: Object.fromEntries(files.filter((f) => FACTORY_DIRS.some((dir) => f.to.startsWith(`${dir}/`))).map((f) => [f.to, hashText(f.text)])), starters: chain.starterLock, repo: chain.repo };
     fs.writeFileSync(path.join(target, LOCK), `${JSON.stringify(lock, null, 2)}\n`);
     console.log(`install: pinned ${sha.slice(0, 12)} in factory.lock.json`);
+    // After the lock, which says which agents there are, and in here, so a failure leaves the older lock its hashes.
+    sayDrift("install", pinAddenda(target, previous?.addenda));
   });
 } catch (e) {
   fail(e instanceof RollbackFailed ? e.message : `${(e as Error).message}. Nothing was changed, fix the cause and re-run.`);
 }
-// Setup: the only writes after the copy, each safe to repeat. A second install adds nothing here.
-{
-  const config = loadConfig(target);
-  const setup = setupTarget(target, wantedLabels(config), remote === null ? null : {
-    labels: () => (ghGet(target, `repos/${remote}/labels?per_page=100`) as Array<Record<string, unknown>>).map((l) => String(l["name"])),
-    create: (name) => { execFileSync("gh", ["api", "-X", "POST", `repos/${remote}/labels`, "-f", `name=${name}`], { cwd: target, stdio: ["ignore", "pipe", "pipe"] }); },
-  });
-  console.log(setup.gitignoreAdded.length > 0 ? `install: added ${setup.gitignoreAdded.join(", ")} to .gitignore` : "install: .gitignore already lists factory/jobs/");
-  if (setup.labelsCreated === null) console.warn(`install: warning: labels were not set up (${setup.labelsError}); the doctor below says what is missing`);
-  else console.log(setup.labelsCreated.length > 0 ? `install: created the label(s) ${setup.labelsCreated.join(", ")}` : `install: the labels ${wantedLabels(config).join(", ")} already exist`);
+// Setup: the only writes after the copy, each safe to repeat, and what bin/setup does before its doctor.
+try {
+  runSetup(target, "install");
+} catch (e) {
+  fail(`the files are installed, but the repo is not set up: ${(e as Error).message}. Fix it and run \`node factory/bin/setup.ts\` in the target`);
 }
 
 console.log(leftoversReport(leftovers, takenScripts));
@@ -364,15 +355,7 @@ console.log(`install: the chain also needs these package.json scripts: ${Object.
 console.log(`install: then, or the chain will not work: (1) the CI job, named as \`requiredChecks\` in worktree.config.json says (\`verify\` by default), skips drafts, runs on \`ready_for_review\` and runs \`${pm.install.join(" ")}\` then \`${runScript(pm, "verify").join(" ")}\`; (2) the branch ruleset has Copilot review of draft pull requests turned on; (3) each file named above as possibly stale is brought into line with the template. Details: the template's README, "Steps in each installed repo".`);
 
 // The doctor ends the install: a broken install says so, and the files stay (the copy is already atomic).
-console.log("\ninstall: doctor");
-let code = 1;
-try {
-  const findings = diagnose(target, realProbe(target));
-  console.log(formatFindings(findings));
-  code = exitCodeOf(findings);
-} catch (e) {
-  console.error(`install: the doctor could not run: ${reason(e)}`);
-}
+const code = sayDoctor(target, "install");
 if (code !== 0) {
   console.error("install: the files are installed, but the doctor found a FAIL above. Fix it and run `node factory/bin/doctor.ts` in the target.");
   process.exitCode = code;

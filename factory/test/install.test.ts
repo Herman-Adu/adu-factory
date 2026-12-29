@@ -1,13 +1,15 @@
-// bin/install, bin/agent and bin/gate run for real, from a committed copy of this checkout into an empty repo. No network:
+// bin/install, bin/setup, bin/agent and bin/gate run for real, from a committed copy of this checkout into an empty repo. No network:
 // the target has no origin, and `gh` is pointed at a closed port, so the doctor's one call to GitHub is a warn.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
+import { fakeGh } from "../../chain/fake-gh.mjs";
 import { git, installer, type Installer } from "./install-harness.ts";
 
 const FILE = "factory/addenda/approver.addendum.md";
+const RECORD = "factory/addenda/addenda.lock.json";
 
 describe("an installed repo", () => {
   let h: Installer;
@@ -18,7 +20,8 @@ describe("an installed repo", () => {
   const node = (cwd: string, ...args: string[]) => h.node(cwd, args);
   const install = (...args: string[]) => h.install(target, args);
   const at = (rel: string) => path.join(target, rel);
-  const lock = () => JSON.parse(fs.readFileSync(at("factory.lock.json"), "utf8")) as { addenda: Record<string, string>; starters?: Record<string, { text: string | null }>; sha: string };
+  const lock = () => JSON.parse(fs.readFileSync(at("factory.lock.json"), "utf8")) as { addenda?: Record<string, string>; starters?: Record<string, { text: string | null }>; sha: string };
+  const recorded = () => (JSON.parse(fs.readFileSync(at(RECORD), "utf8")) as { addenda: Record<string, string> }).addenda;
 
   before(() => {
     h = installer();
@@ -28,16 +31,154 @@ describe("an installed repo", () => {
   });
   after(() => h.cleanup());
 
-  it("hashes the addendum in the lock and leaves its text alone; a re-install says when it pins a changed one", () => {
+  it("pins the addendum in the project's own record, not in the lock, and leaves its text alone; a re-install says when it pins a changed one", () => {
     assert.match(first, /claude 2\.1\.400/);
-    assert.match(first, /ok {3}addenda: 1 project addendum matches the lock/);
-    const pinned = lock().addenda;
+    assert.match(first, /ok {3}addenda: 1 project addendum matches factory\/addenda\/addenda\.lock\.json/);
+    const pinned = recorded();
+    assert.equal(lock().addenda, undefined);
     assert.deepEqual(Object.keys(pinned), ["approver.addendum.md"]);
     assert.equal(fs.readFileSync(at(FILE), "utf8"), "- The booking calendar.\n");
 
     fs.writeFileSync(at(FILE), "- The opening hours.\n");
     assert.match(install().out, /approver\.addendum\.md: changed since it was pinned/);
-    assert.notDeepEqual(lock().addenda, pinned);
+    assert.notDeepEqual(recorded(), pinned);
+    assert.doesNotMatch(install().out, /pinned factory\/addenda as it is now/);
+  });
+
+  it("a re-install moves the hashes an older lock held to the project's record, and still says which addendum had changed", () => {
+    const asBefore = (addenda: Record<string, string>) => {
+      fs.writeFileSync(at("factory.lock.json"), JSON.stringify({ ...lock(), addenda }));
+      fs.rmSync(at(RECORD));
+    };
+    const pinned = recorded();
+    asBefore(pinned);
+    const dry = install("--dry-run").out;
+    assert.match(dry, /added \(\d+\):[^]*?\n  factory\/addenda\/addenda\.lock\.json\n/);
+    assert.ok(!fs.existsSync(at(RECORD)));
+    const { out } = install();
+    assert.match(out, /ok {3}addenda: 1 project addendum matches/);
+    assert.doesNotMatch(out, /pinned factory\/addenda as it is now/);
+    assert.deepEqual(recorded(), pinned);
+    assert.equal(lock().addenda, undefined);
+
+    asBefore({ "approver.addendum.md": "0".repeat(64) });
+    assert.match(install().out, /pinned factory\/addenda as it is now: approver\.addendum\.md: changed since it was pinned/);
+    assert.deepEqual(recorded(), pinned);
+  });
+
+  it("a re-install that cannot write the record leaves the older lock, hashes and all", () => {
+    const good = { lock: fs.readFileSync(at("factory.lock.json"), "utf8"), record: fs.readFileSync(at(RECORD), "utf8") };
+    const older = JSON.stringify({ ...lock(), addenda: recorded() });
+    fs.writeFileSync(at("factory.lock.json"), older);
+    fs.writeFileSync(at(RECORD), "{");
+    fs.chmodSync(at(RECORD), 0o444);
+    const { out, code } = install();
+    assert.equal(code, 1);
+    assert.match(out, /addenda\.lock\.json[^\n]*Nothing was changed/);
+    assert.equal(fs.readFileSync(at("factory.lock.json"), "utf8"), older);
+    assert.equal(fs.readFileSync(at(RECORD), "utf8"), "{");
+    fs.chmodSync(at(RECORD), 0o666);
+    fs.writeFileSync(at("factory.lock.json"), good.lock);
+    fs.writeFileSync(at(RECORD), good.record);
+  });
+
+  describe("a client repo, which got the files through its template and never runs install", () => {
+    const LOCK = "factory.lock.json";
+    let client = "";
+    const text = (rel: string) => fs.readFileSync(path.join(client, rel), "utf8");
+    const setup = () => node(client, "factory/bin/setup.ts");
+    const status = () => git(client, "status", "--porcelain", "-uall").trim();
+
+    before(() => {
+      client = h.repo("client");
+      // What a sync brings: everything but what the client owns, the template's addendum and its record.
+      fs.cpSync(target, client, { recursive: true, filter: (from) => ![".git", "factory/addenda", "factory/jobs"].includes(path.relative(target, from).replaceAll("\\", "/")) });
+      git(client, "add", "-A");
+      git(client, "commit", "-qm", "sync");
+    });
+
+    it("has no addendum of its own at first, and the template's is not missed", () => {
+      const { out } = setup();
+      assert.match(out, /ok {3}addenda: no project addenda/);
+      assert.equal(node(client, "factory/bin/agent.ts", "check").code, 0);
+      assert.match(node(client, "factory/bin/agent.ts", "pin").out, /no addenda to pin/);
+      assert.equal(status(), "", "nothing was written");
+    });
+
+    it("passes with its own addendum and the template's lock unchanged, and a second run changes nothing", () => {
+      const shipped = text(LOCK);
+      fs.mkdirSync(path.join(client, "factory/addenda"));
+      fs.writeFileSync(path.join(client, "factory/addenda/builder.addendum.md"), "- Use our date helper.\n");
+      assert.match(node(client, "factory/bin/doctor.ts").out, /FAIL addenda: [^\n]*builder\.addendum\.md: on disk but not in/);
+
+      const { out, code } = setup();
+      assert.match(out, /setup: pinned factory\/addenda as it is now: builder\.addendum\.md/);
+      assert.match(out, /ok {3}addenda: 1 project addendum matches/);
+      assert.match(out, /ok {3}chain-edited/);
+      assert.match(out, /labels were not set up \(no GitHub origin\)/);
+      assert.equal(code, 1);
+      assert.equal(node(client, "factory/bin/agent.ts", "check").code, 0);
+      assert.equal(text(LOCK), shipped);
+      assert.deepEqual(status().split("\n"), [`?? ${RECORD}`, "?? factory/addenda/builder.addendum.md"], "it wrote its record and no shipped file");
+
+      const record = text(RECORD);
+      const again = setup().out;
+      assert.doesNotMatch(again, /pinned factory\/addenda as it is now/);
+      assert.equal(text(RECORD), record);
+      assert.equal(status().split("\n").length, 2);
+    });
+
+    it("exits 0 once the repo is right, having created the labels on GitHub, and creates none the second time", () => {
+      const put = (rel: string, body: string) => { fs.mkdirSync(path.dirname(path.join(client, rel)), { recursive: true }); fs.writeFileSync(path.join(client, rel), body); };
+      put("package.json", JSON.stringify({ scripts: { typecheck: "tsc", test: "node --test", verify: "node scripts/verify.mjs", "skills:check": "node scripts/skills-vendor.mjs check", "skills:pull": "node scripts/skills-vendor.mjs pull" }, dependencies: { zod: "4" } }));
+      put(".nvmrc", "26\n");
+      put(".github/workflows/ci.yml", fs.readFileSync(path.join(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"));
+      git(client, "remote", "add", "origin", "https://github.com/acme/client.git");
+      const made = path.join(tmp, "labels.txt");
+      fs.writeFileSync(made, "bug\n");
+      const gh = fakeGh(tmp, `const fs = process.getBuiltinModule("node:fs");
+if (args.includes("POST")) {
+  if (args[3] !== "repos/acme/client/labels") throw new Error(call);
+  fs.appendFileSync(${JSON.stringify(made)}, args.at(-1).replace("name=", "") + "\\n");
+  return "{}";
+}
+const route = args.at(-1);
+const page = (body) => JSON.stringify([body]);
+if (route.startsWith("repos/acme/client/labels")) return page(fs.readFileSync(${JSON.stringify(made)}, "utf8").trim().split("\\n").map((name) => ({ name })));
+if (route.includes("/compare/")) return page({ ahead_by: 0 });
+if (route === "repos/acme/client") return page({ allow_squash_merge: true });
+if (route.includes("/rules/branches/")) return page([]);
+if (route.endsWith("/protection")) return page({ enforce_admins: { enabled: true } });
+if (route.includes("/branches/")) return page({ protected: true, protection: { required_status_checks: { contexts: ["verify", "conventions"], checks: [] } } });
+throw new Error("unexpected: " + call);`);
+      const run = () => node(client, ...gh, "factory/bin/setup.ts");
+      const first = run();
+      assert.doesNotMatch(first.out, /FAIL/);
+      assert.equal(first.code, 0, first.out);
+      assert.match(first.out, /created the label\(s\) ready-for-factory, needs-info, needs-human, no-diff/);
+      const have = "bug\nready-for-factory\nneeds-info\nneeds-human\nno-diff\n";
+      assert.equal(fs.readFileSync(made, "utf8"), have);
+      const second = run();
+      assert.equal(second.code, 0);
+      assert.match(second.out, /setup: the labels [^\n]* already exist/);
+      assert.equal(fs.readFileSync(made, "utf8"), have);
+      git(client, "remote", "remove", "origin");
+      const none = run();
+      assert.doesNotMatch(none.out, /FAIL/, "the doctor only warns");
+      assert.equal(none.code, 1, "the labels are what it is for");
+    });
+
+    it("refuses a repo with no lock, and writes nothing", () => {
+      const shipped = text(LOCK);
+      fs.rmSync(path.join(client, LOCK));
+      fs.writeFileSync(path.join(client, ".gitignore"), "");
+      const { out, code } = setup();
+      assert.equal(code, 1);
+      assert.match(out, /factory\.lock\.json is missing[^\n]*made from a template/);
+      assert.equal(text(".gitignore"), "");
+      fs.writeFileSync(path.join(client, LOCK), shipped);
+      assert.match(setup().out, /setup: added factory\/jobs\/ to \.gitignore/);
+    });
   });
 
   it("a pnpm repo gets pnpm's commands, and one that does not tell its package manager is refused before anything is written", () => {

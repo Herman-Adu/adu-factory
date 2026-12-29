@@ -9,7 +9,7 @@ Design: `docs/factory/DESIGN.md` in `Herman-Adu/adu-dev`. This repo is the templ
 ```
 factory/
   src/        schemas (Zod, versioned), stage machine, store, frontier, intake, gate, router, stubs
-  bin/        job, gate, agent, check-conventions, install, doctor, dashboard, intake-suite   (run with `node factory/bin/<name>.ts`)
+  bin/        job, gate, agent, check-conventions, install, setup, doctor, dashboard, intake-suite   (run with `node factory/bin/<name>.ts`)
   dashboard/  the live, read-only job board: server (server-sent events), model, markdown, page.html
   test/       node:test, no framework
   config.json checks.json     per-project; install never overwrites them (config.json is schemaVersion 2)
@@ -165,7 +165,7 @@ It names, and leaves alone, what earlier stations leave behind (other files in `
 
 **Settings are proposed, for you to confirm.** Where absent, `worktree.config.json` and `factory/checks.json` are written, on a plain install too, with the repo's package manager and those of its scripts `typecheck` (or `type-check`, `check-types`), `lint`, `test` and `build` that exist. The surfaces in `factory/config.json` name no framework, except in a repo that depends on Strapi, which gets `strapi-schema` and `strapi-content` in place of `schema`. The dry run shows them first: to change one, save your own file before installing, or edit it before you commit. The doctor fails when a verify step or a check names a script that does not exist.
 
-`node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook and the allow rules for the factory's commands (both merged into `.claude/settings.json`, beside the project's own; the doctor names a missing rule), and every chain file hashed under `chain` in `factory.lock.json` (the factory's code under `factory`), so a later install removes a file the template dropped (unless it was edited locally). `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` are starters: the lock keeps the hash of the template text each was last in line with (`starters`), so a re-install upgrades one with no edits, leaves a deleted one deleted, removes an unedited one the template retired, and keeps an edited one. When the template's text for an edited one has changed since, or no install has its starting text on record, it warns that the file may be stale and prints a `git diff` command. The warning repeats on every install until the project edits the file, and returns, with the same starting point, if the template's text changes again before the file matches it. For a lock from before those hashes, the template's git history (a full clone) tells an old template text from an edit; a starter the project had deleted cannot be recognised there, so it is written once more. That history is not in the lock, so `node scripts/worktree.mjs reinstall` cannot verify a starter upgraded that way, and the PR gets a normal review. `worktree.config.json` is written only where absent. `factory/addenda/` is never written, only hashed: it holds what the project adds to an agent's prompt, such as the changes it never wants merged without a person (`factory/agents/README.md`, "Project addenda"). Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
+`node factory/bin/install.ts <target>` also ships the chain: the engine, the station skills, the vendored set with its lock, the Stop hook and the allow rules for the factory's commands (both merged into `.claude/settings.json`, beside the project's own; the doctor names a missing rule), and every chain file hashed under `chain` in `factory.lock.json` (the factory's code under `factory`), so a later install removes a file the template dropped (unless it was edited locally). `CLAUDE.md`, `AGENTS.md` and `docs/agents/*` are starters: the lock keeps the hash of the template text each was last in line with (`starters`), so a re-install upgrades one with no edits, leaves a deleted one deleted, removes an unedited one the template retired, and keeps an edited one. When the template's text for an edited one has changed since, or no install has its starting text on record, it warns that the file may be stale and prints a `git diff` command. The warning repeats on every install until the project edits the file, and returns, with the same starting point, if the template's text changes again before the file matches it. For a lock from before those hashes, the template's git history (a full clone) tells an old template text from an edit; a starter the project had deleted cannot be recognised there, so it is written once more. That history is not in the lock, so `node scripts/worktree.mjs reinstall` cannot verify a starter upgraded that way, and the PR gets a normal review. `worktree.config.json` is written only where absent. An addendum in `factory/addenda/` is never written, only hashed, in `addenda.lock.json` beside it (an older lock held those hashes; a re-install moves them there): it holds what the project adds to an agent's prompt, such as the changes it never wants merged without a person (`factory/agents/README.md`, "Project addenda"). Add `verify`, `skills:check` and `skills:pull` to the target's `package.json` scripts (the installer prints them).
 
 #### Steps in each installed repo
 
@@ -200,6 +200,26 @@ The installer cannot do these, and the chain does not work without them. Land th
 
 A re-install also retires `factory/worktree.json`, from when the factory had its own worktree engine. It is removed when it is the unedited starter (a warning names each setting that stops applying: that starter copied `.env.local` and `.env` into every worktree, so list them under `copy` in `worktree.config.json` if jobs need them) or says the same as `worktree.config.json`. Otherwise the install stops before it changes anything and names each difference. The engine files from then are removed too, under the rule above. A `worktree.config.json` with a key the engine does not know stops it too. The deletions are not in the lock, so `node scripts/worktree.mjs reinstall` cannot verify that one PR and it gets a normal review.
 
+#### A repo that is itself a template
+
+Install only in the template. The repos made from it, its clients, get the files through that template's own sync and never run install: two sources for one file cannot both be right. So the sync has to treat each file by its owner (#194):
+
+| Owner | Files | On a sync |
+|---|---|---|
+| Template | `factory.lock.json` and each file it names under `chain` (in `scripts/` and `.claude/skills/`), `factory` (`factory/src`, `factory/bin`, `factory/dashboard`) and `agents` (`factory/agents`). Not the whole of `scripts/` or `.claude/skills/`: other files there are the repo's | replaced; `factory/agents` whole, and a file the lock no longer names is removed, as install does |
+| Merged | `worktree.config.json`, `factory/config.json`, `factory/checks.json` | merged, so the client keeps its own settings |
+| Client | `factory/addenda/`: the addenda and `addenda.lock.json`, the record of their hashes | left alone |
+
+`factory/addenda/` belongs to whichever repo it is in, so the template's own addenda, and its record, are not synced either. #194 named no owner for the rest (`CLAUDE.md`, `AGENTS.md`, `docs/agents/`, `.claude/settings.json`, `.github/workflows/`), so the template decides; the doctor in the client says when the allow rules or the CI job it needs are missing. The sync is the template's: nothing here runs or checks it.
+
+After the first sync, and after each later one, run this in the client:
+
+```
+node factory/bin/setup.ts
+```
+
+It copies no file. It pins the client's addenda, adds `factory/jobs/` to `.gitignore` where missing, creates the labels the repo lacks on GitHub (`gh` has to be signed in) and runs the doctor. It is safe to repeat, says what differed from the last pin, and exits 1 when the labels could not be set up or the doctor finds a `FAIL`. Install does the same setup after its copy, but its exit code is the doctor's alone. The steps above, "Steps in each installed repo", apply to a client too, but for the third: its docs come from its own template.
+
 `chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` (#35, code unchanged apart from the tests' import line pointing at `test-kit.mjs`; #36 then made it read `worktree.config.json` through one parser and added the verify runner and station skills), plain `.mjs` with no build step and not covered by `tsc --noEmit`. The factory runs on the same engine: it makes and removes job worktrees with `scripts/worktree.mjs` (`factory/src/engine.ts`) and imports the config parser and small helpers from `scripts/worktree/`, typed by the `.d.mts` file beside each. So there is one parser, one start and stop of servers and environments, and one worktree removal.
 
 TypeScript runs directly under Node type stripping; `tsc --noEmit` is one of the factory's own checks. Zod is the only runtime dependency.
@@ -214,6 +234,7 @@ node factory/bin/job.ts advance <issue> <stage>
 node factory/bin/job.ts resume <issue>
 node factory/bin/job.ts reopen <issue> --reason "<text>" --by <name>
 node factory/bin/install.ts <target-repo> [--dry-run]
+node factory/bin/setup.ts                     # in a repo made from a template: labels, addenda, doctor
 node factory/bin/dashboard.ts [--port 4317]   # live read-only board of factory/jobs; prints its URL
 ```
 

@@ -1,4 +1,4 @@
-// What install sets up in the target repo, the only writes next to the doctor's reads. Each step is
+// The .gitignore line and the labels, which install and setup both see to (setup-run.ts). Each step is
 // safe to repeat: it creates only what is missing and says what it did.
 import fs from "node:fs";
 import path from "node:path";
@@ -38,7 +38,7 @@ export interface SetupResult {
 }
 
 /**
- * Everything install sets up after the copy. Safe to repeat: the second run returns nothing added and
+ * Both of them. Safe to repeat: the second run returns nothing added and
  * nothing created. A label problem is reported, never thrown: the doctor then says what is missing.
  * @param github null when the target has no GitHub origin
  */

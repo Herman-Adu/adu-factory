@@ -21,7 +21,7 @@ None of these labels may exist on the repo yet. Create one on first use:
 `no-diff` is not a triage role: it says what the ticket produces. Put it on a decision or
 research ticket whose result goes on the issue and changes nothing in the repo. The work
 chain then makes no worktree and prints a ladder of its own (`docs/agents/rungs.md`). The
-installer creates this label.
+installer and `factory/bin/setup.ts` create this label.
 
 `ready-for-agent` is for the work chain only. The factory queues a different label,
 `ready-for-factory` (`queueLabel` in `factory/config.json`), and refuses a ticket carrying both, or its own label and `no-diff`.

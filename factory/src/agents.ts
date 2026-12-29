@@ -171,19 +171,22 @@ export function hashAgentsDir(dir: string): Record<string, string> {
   return out;
 }
 
-/** What differs between the hashes of the files on disk and those the lock recorded. `changed` says what an edited file means. */
-export function hashDrift(now: Record<string, string>, locked: Record<string, string>, changed: string): string[] {
+/** What differs between the hashes of the files on disk and those recorded in `where`. `changed` says what an edited file means. */
+export function hashDrift(now: Record<string, string>, locked: Record<string, string>, changed: string, where = "the lock"): string[] {
   const out: string[] = [];
   for (const [f, h] of Object.entries(locked)) {
-    if (!Object.hasOwn(now, f)) out.push(`${f}: recorded in the lock but missing on disk`);
+    if (!Object.hasOwn(now, f)) out.push(`${f}: recorded in ${where} but missing on disk`);
     else if (now[f] !== h) out.push(`${f}: ${changed}`);
   }
-  for (const f of Object.keys(now)) if (!Object.hasOwn(locked, f)) out.push(`${f}: on disk but not in the lock`);
+  for (const f of Object.keys(now)) if (!Object.hasOwn(locked, f)) out.push(`${f}: on disk but not in ${where}`);
   return out;
 }
 
+/** Install and a sync must not both write these files, so a repo that gets them through its own template is sent there. */
+export const INSTALL_AGAIN = "run the template's `node factory/bin/install.ts <this repo>`; in a repo made from a template that ships these files, take that template's next sync instead";
+
 export const agentDrift = (dir: string, locked: Record<string, string>): string[] =>
-  hashDrift(hashAgentsDir(dir), locked, "changed since install (edit it upstream in the template, then re-install)");
+  hashDrift(hashAgentsDir(dir), locked, "changed since install (edit it in the template, not here)");
 
 /**
  * Copies the template's agents into a project. The target directory is removed

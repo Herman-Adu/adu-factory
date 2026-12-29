@@ -7,8 +7,8 @@ import { MANAGER_TOOLS, ownWords, packageManagerOf, runScript, strayLockfiles, t
 import { requiredSources, type RequiredSource } from "../../scripts/worktree/checks.mjs";
 import { NO_DIFF_LABEL } from "../../scripts/worktree/lib.mjs";
 import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
-import { ADDENDA_DIR, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
-import { hashText } from "./agents.ts";
+import { ADDENDA_DIR, ADDENDA_RECORD, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
+import { INSTALL_AGAIN, hashText } from "./agents.ts";
 import { autoMergeProblem } from "./auto-merge.ts";
 import { FACTORY_ALLOW } from "./chain-manifest.mjs";
 import { installsAndVerifies, positional } from "./ci-commands.ts";
@@ -57,6 +57,8 @@ function parseJson(text: string | null): unknown {
 
 export const reason = (e: unknown) => (messageOf(e)).split("\n")[0] as string;
 
+const SETUP = "run `node factory/bin/setup.ts`";
+
 /** The lock, parsed once for the checks that read it. */
 export function readLock(probe: Probe): Lock | null {
   const lock = FactoryLockSchema.safeParse(parseJson(probe.read("factory.lock.json")));
@@ -66,7 +68,7 @@ export function readLock(probe: Probe): Lock | null {
 /** How far the installed pin is behind the template's `main`. */
 export function checkLockBehind(probe: Probe, lock: Lock | null = readLock(probe)): Finding {
   const name = "lock-behind";
-  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
+  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", INSTALL_AGAIN);
   const { template, sha } = lock;
   try {
     const c = probe.gh(`repos/${template}/compare/${sha}...main`) as Raw;
@@ -74,7 +76,7 @@ export function checkLockBehind(probe: Probe, lock: Lock | null = readLock(probe
     if (!Number.isInteger(behind)) return warn(name, `could not tell how far ${sha.slice(0, 12)} is behind ${template}`, "check the lock's sha exists in the template");
     return behind === 0
       ? ok(name, `pinned ${sha.slice(0, 12)} is the template's main`)
-      : warn(name, `pinned ${sha.slice(0, 12)} is ${behind} commit(s) behind ${template} main`, "re-run the template's `node factory/bin/install.ts <this repo>`");
+      : warn(name, `pinned ${sha.slice(0, 12)} is ${behind} commit(s) behind ${template} main`, INSTALL_AGAIN);
   } catch (e) {
     return warn(name, `could not compare the pin with ${template}: ${reason(e)}`, "run `gh auth status`, then re-run the doctor");
   }
@@ -83,7 +85,7 @@ export function checkLockBehind(probe: Probe, lock: Lock | null = readLock(probe
 /** A chain, factory or agent file whose hash no longer matches the lock was edited locally (or is gone). */
 export function checkChainEdited(probe: Probe, lock: Lock | null = readLock(probe)): Finding {
   const name = "chain-edited";
-  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
+  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", INSTALL_AGAIN);
   const files: Record<string, string> = { ...lock.chain, ...lock.factory };
   for (const [f, h] of Object.entries(lock.agents ?? {})) files[`factory/agents/${f}`] = h;
   const edited: string[] = [];
@@ -93,21 +95,21 @@ export function checkChainEdited(probe: Probe, lock: Lock | null = readLock(prob
   }
   if (edited.length === 0) return ok(name, `${Object.keys(files).length} chain, factory and agent file(s) match the lock`);
   const shown = edited.slice(0, 5).join(", ") + (edited.length > 5 ? `, and ${edited.length - 5} more` : "");
-  return fail(name, `edited or missing against the lock: ${shown}`, "these are template-owned: revert them, or change the template and re-install");
+  return fail(name, `edited or missing against the lock: ${shown}`, "these are template-owned: revert them, or change them in the template");
 }
 
-/** The project's own addenda: each one usable, and exactly as it was pinned in the lock. */
+/** The project's own addenda: each one usable, and exactly as it was pinned in the project's own record. The lock says only which agents there are. */
 export function checkAddenda(probe: Probe, lock: Lock | null = readLock(probe)): Finding {
   const name = "addenda";
-  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", "run the template's `node factory/bin/install.ts <this repo>`");
+  if (lock === null) return fail(name, "factory.lock.json is missing or unreadable", INSTALL_AGAIN);
   const agents = Object.keys(lock.agents ?? {}).filter((f) => f.endsWith(".agent.md")).map((f) => f.slice(0, -".agent.md".length));
   const files = addendumFiles(probe.list(ADDENDA_DIR), (f) => probe.read(`${ADDENDA_DIR}/${f}`));
   const unusable = addendaProblems(files, agents);
   if (unusable.length > 0) return fail(name, `${ADDENDA_DIR}: ${unusable.join("; ")}`, "fix or delete the file, then run `node factory/bin/agent.ts pin`");
-  const drift = addendaDrift(files, lock.addenda);
-  if (drift.length > 0) return fail(name, `${ADDENDA_DIR}: ${drift.join("; ")}`, "revert it, or if the change is meant run `node factory/bin/agent.ts pin` and commit the lock with it");
+  const drift = addendaDrift(files, probe.read(ADDENDA_RECORD));
+  if (drift.length > 0) return fail(name, `${ADDENDA_DIR}: ${drift.join("; ")}`, `revert it, or if the change is meant run \`node factory/bin/agent.ts pin\` and commit ${ADDENDA_RECORD} with it`);
   const count = files.size;
-  return ok(name, count === 0 ? `no project addenda in ${ADDENDA_DIR}` : `${count} project addend${count === 1 ? "um matches" : "a match"} the lock`);
+  return ok(name, count === 0 ? `no project addenda in ${ADDENDA_DIR}` : `${count} project addend${count === 1 ? "um matches" : "a match"} ${ADDENDA_RECORD}`);
 }
 
 /** Which package manager the repo uses, and that its checks run no other: the builder has to run them, and is allowed only that one. */
@@ -261,7 +263,7 @@ export const CHAIN_SCRIPTS: Record<string, string> = { verify: "node scripts/ver
 /** The `package.json` scripts the chain calls, `zod`, and the `.nvmrc` CI reads. */
 export function checkPackage(probe: Probe, pm: PackageManager | null): Finding[] {
   const pkg = parseJson(probe.read("package.json")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> } | undefined;
-  if (pkg === undefined) return [fail("package-json", "package.json is missing or unreadable", "add one with the scripts and `zod` the install printed")];
+  if (pkg === undefined) return [fail("package-json", "package.json is missing or unreadable", `add one with \`zod\` as a dependency and the scripts ${Object.entries(CHAIN_SCRIPTS).map(([k, v]) => `"${k}": "${v}"`).join(", ")}`)];
   const out: Finding[] = [];
   const missing = Object.entries(CHAIN_SCRIPTS).filter(([k, v]) => pkg.scripts?.[k] !== v).map(([k, v]) => `"${k}": "${v}"`);
   out.push(missing.length === 0 ? ok("package-scripts", "the chain's package.json scripts are present") : fail("package-scripts", `missing or different: ${missing.join(", ")}`, "add them to package.json `scripts`"));
@@ -366,7 +368,7 @@ export function checkFactoryAllow(probe: Probe, autoMerge: boolean): Finding {
   };
   const project = ".claude/settings.json";
   const missing = FACTORY_ALLOW.filter((rule) => !rules(project, "allow").includes(rule));
-  if (missing.length > 0) return fail(name, `.claude/settings.json does not allow ${missing.join(", ")}, so an unattended /factory run stops after its first step`, "re-run install (it adds them), or add them to `permissions.allow` yourself");
+  if (missing.length > 0) return fail(name, `.claude/settings.json does not allow ${missing.join(", ")}, so an unattended /factory run stops after its first step`, "add them to `permissions.allow`; a re-install does that too, but never run it in a repo made from a template that ships these files");
   const commands = runCommands(autoMerge);
   const blocking = [project, ".claude/settings.local.json"].flatMap((file) => (["ask", "deny"] as const).flatMap((list) =>
     rules(file, list).filter((rule) => commands.some((c) => matches(rule, c))).map((rule) => `${list}: ${rule} (${file})`)));
@@ -375,7 +377,7 @@ export function checkFactoryAllow(probe: Probe, autoMerge: boolean): Finding {
     : fail(name, `.claude/settings.json allows the factory's commands, but these rules win over that: ${blocking.join(", ")}`, "narrow them so they leave alone the commands `/factory run` needs");
 }
 
-/** The labels install creates and the doctor asks for: the factory's, and the work chain's `no-diff`. */
+/** The labels install and setup create and the doctor asks for: the factory's, and the work chain's `no-diff`. */
 export const wantedLabels = (config: Pick<Config, "queueLabel" | "waitingLabels">): string[] => [config.queueLabel, ...config.waitingLabels, NO_DIFF_LABEL];
 
 /** Every wanted label exists on the repo. */
@@ -384,13 +386,13 @@ export function checkLabels(have: string[], config: Pick<Config, "queueLabel" | 
   const missing = want.filter((l) => !have.includes(l));
   return missing.length === 0
     ? ok("labels", `${want.join(", ")} exist`)
-    : fail("labels", `missing labels: ${missing.join(", ")}`, "re-run install (it creates them), or create them in the repo");
+    : fail("labels", `missing labels: ${missing.join(", ")}`, `${SETUP} (it creates them), or create them in the repo`);
 }
 
 /** `.gitignore` lists the job directory, and git agrees. */
 export function checkIgnore(probe: Probe): Finding {
   const listed = (probe.read(".gitignore") ?? "").split(/\r?\n/).some((l) => l.trim() === "factory/jobs/");
-  if (!listed) return fail("gitignore", "`.gitignore` does not list factory/jobs/", "re-run install (it appends the line), or add `factory/jobs/` yourself");
+  if (!listed) return fail("gitignore", "`.gitignore` does not list factory/jobs/", `${SETUP} (it appends the line), or add \`factory/jobs/\` yourself`);
   return probe.ignored("factory/jobs/x")
     ? ok("gitignore", "factory/jobs/ is ignored")
     : fail("gitignore", "`git check-ignore` does not ignore factory/jobs/ although .gitignore lists it (a negation or a nested rule wins)", "fix the rule that un-ignores it");

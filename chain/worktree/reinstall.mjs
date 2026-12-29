@@ -16,8 +16,8 @@ import { snapshot } from "./record.mjs";
 
 export const TEMPLATE_REPO = "Herman-Adu/adu-factory";
 const LOCK = "factory.lock.json";
-/** Changed by every re-install or hand-off, never compared with the template. */
-const IGNORED = new Set([LOCK, "docs/STATE.md"]);
+/** Changed by a re-install or hand-off, never compared with the template. The addenda record holds only hashes: an addendum changed in the range is refused itself, and one changed earlier went through its own review. */
+const IGNORED = new Set([LOCK, "factory/addenda/addenda.lock.json", "docs/STATE.md"]);
 /** Refreshed wholesale by install, byte for byte. */
 const COPIED_DIRS = ["factory/src", "factory/bin", "factory/dashboard", "factory/agents"];
 

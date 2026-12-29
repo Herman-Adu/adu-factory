@@ -118,7 +118,7 @@ function check() {
     console.error(
       `Chain files differ from the install pinned in factory.lock.json:\n` +
         chainChanges.map((d) => `  - ${d}`).join("\n") +
-        `\n\nChain files are not edited in place. Re-run the template's install to restore them.\n`,
+        `\n\nChain files are not edited in place. To restore them, re-run the template's install, or in a repo\nmade from a template that ships them, that template's sync.\n`,
     );
   }
   if (drift.length > 0) {
