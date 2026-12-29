@@ -541,7 +541,7 @@ describe("runReviews", () => {
         return run(a, p, c);
       };
       s.deps.app.stop = () => { s.log.push("stop"); throw new Error("pid 7 did not stop"); };
-      await assert.rejects(runReviews(root, 7, config, s.deps, now), /boom.*still be up: pid 7/);
+      await assert.rejects(runReviews(root, 7, config, s.deps, now), /boom.*not put away cleanly: pid 7/);
       assert.equal(s.log.at(-1), "stop");
       for (const lens of ["ui", "ux", "standards"]) assert.ok(fs.existsSync(path.join(jobDir, `review-${lens}-raw.json`)), lens);
     });
@@ -567,7 +567,7 @@ describe("runReviews", () => {
       const s = withApp(up);
       s.deps.app.stop = () => { throw new Error("pid 7 did not stop"); };
       const r = await runReviews(root, 7, config, s.deps, now);
-      assert.ok(r.ok && r.stage === "approve" && r.problems.length === 1 && /still be up: pid 7/.test(r.problems[0]!), JSON.stringify(r));
+      assert.ok(r.ok && r.stage === "approve" && r.problems.length === 1 && /not put away cleanly: pid 7/.test(r.problems[0]!), JSON.stringify(r));
     });
 
     it("does not write over a job that moved while the app was started, and stops the app", async () => {
@@ -583,7 +583,7 @@ describe("runReviews", () => {
       writeJob(root, { ...readJob(root, "issue-7"), stage: "review" });
       s.deps.app.stop = () => { throw new Error("pid 7 did not stop"); };
       const stuck = await runReviews(root, 7, config, s.deps, now);
-      assert.ok(!stuck.ok && /changed while its app.*still be up: pid 7/.test(stuck.reason), JSON.stringify(stuck));
+      assert.ok(!stuck.ok && /changed while its app.*not put away cleanly: pid 7/.test(stuck.reason), JSON.stringify(stuck));
     });
   });
 
