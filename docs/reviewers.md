@@ -128,9 +128,8 @@ not settled yet. Like the ticket and the diff, they are handed over as paths and
 - **A person can overrule a finding.** What they write with `job feedback` (`feedback-<k>.md`) is named in
   every reviewer's prompt, and a reviewer may answer `withdrawn` because of it. Resuming the job without
   saying so settles nothing. The builder is given the same files, so it does not fix what a person accepted.
-- **The builder cannot quietly rewrite the record.** A build run that changes or deletes what the reviewers
-  go by (the ticket, a feedback file, a stored review, or a gate report, diff or decision), or makes up a feedback file or a review,
-  is refused and the record is put back (`src/guard.ts`). The limit of this is in `docs/build-agent.md`, "Known limits".
+- **The builder cannot rewrite the record.** It works in a sandbox on copies of the ticket, the feedback, the gate reports
+  and the reviews, and only its own report and PR text are taken back (`docs/build-agent.md`, "The sandbox").
 - `review-<lens>.md` gains `## Earlier findings`, one line each (`fixed`, `withdrawn`, `still open,
   blocking` or `still open, note`), so the next builder and the approver see what is left.
 

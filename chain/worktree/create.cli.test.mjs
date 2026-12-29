@@ -79,14 +79,42 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(read(inTree("missing.env"))).toBe("new");
   });
 
-  it("with --recopy copies over an edited file: the factory's jobs must not see a builder's edit that no diff shows", () => {
-    configure({ copy: ["edited.env"] });
-    fs.writeFileSync(inRepo("edited.env"), "main");
-    expect(create("--recopy").status).toBe(0);
-    fs.writeFileSync(inTree("edited.env"), "mine");
+  it("with --no-setup runs nothing the branch could have written, and copies nothing: a factory job's code runs in a sandbox", () => {
+    const setup = path.join(base, "setup.mjs");
+    fs.writeFileSync(setup, `import fs from "node:fs"; fs.writeFileSync("ran.txt", "");`);
+    configure({ copy: ["local.env"], postSetup: [["node", setup]] });
+    fs.writeFileSync(inRepo("local.env"), "main");
+    // A repo may keep its hooks in the tree, where a branch can change them.
+    git(repo, "config", "core.hooksPath", "hooks");
+    fs.mkdirSync(inRepo("hooks"));
+    fs.writeFileSync(inRepo("hooks/post-checkout"), "#!/bin/sh\ntouch hooked.txt\n", { mode: 0o755 });
+    git(repo, "add", "-f", "hooks");
+    git(repo, "commit", "-q", "-m", "hooks");
+    git(repo, "push", "-q", "origin", "main");
 
-    expect(create("--recopy").status).toBe(0);
-    expect(read(inTree("edited.env"))).toBe("main");
+    const first = create("--no-setup");
+    expect(first.status).toBe(0);
+    expect(path.resolve(lastLine(first))).toBe(tree);
+    expect(create("--no-setup").status).toBe(0);
+    fs.rmSync(tree, { recursive: true });
+    expect(create("--no-setup").status).toBe(0);
+    for (const made of ["local.env", "ran.txt", "hooked.txt"]) expect(fs.existsSync(inTree(made))).toBe(false);
+
+    // A person who takes it over gets the setup.
+    expect(create().status).toBe(0);
+    for (const made of ["local.env", "ran.txt"]) expect(fs.existsSync(inTree(made))).toBe(true);
+  });
+
+  it("runs none of the repo's environment commands in a --no-setup worktree: the branch may have changed what they start", () => {
+    const env = path.join(base, "env.mjs");
+    const log = path.join(base, "env.log");
+    fs.writeFileSync(env, `import fs from "node:fs"; fs.appendFileSync(${JSON.stringify(log)}, process.argv[2] + " in " + process.cwd() + "\\n"); console.log(JSON.stringify({ up: true, services: [] }));`);
+    configure({ environment: { start: ["node", env, "start"], stop: ["node", env, "stop"], status: ["node", env, "status"] } });
+    expect(create("--no-setup").status).toBe(0);
+    expect(run("env", "start", repo).status).toBe(0); // asks the other worktrees what they have up
+    expect(run("remove", "feat/7-x").status).toBe(0);
+    expect(fs.existsSync(tree)).toBe(false);
+    expect(read(log)).not.toContain("feat-7-x");
   });
 
   it("refuses a flag it does not know, and makes nothing", () => {

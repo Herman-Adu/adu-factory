@@ -99,6 +99,14 @@ export function findOpenPr(repo: string, branch: string, cwd?: string): { number
   return pr ? { number: Number(pr["number"]), draft: pr["draft"] === true, body: String(pr["body"] ?? "") } : null;
 }
 
+export function createDraftPr(repo: string, pr: { title: string; body: string; head: string; base: string }, cwd?: string): void {
+  api(["-X", "POST", `repos/${repo}/pulls`, "-f", `title=${pr.title}`, "-f", `body=${pr.body}`, "-f", `head=${pr.head}`, "-f", `base=${pr.base}`, "-F", "draft=true"], cwd);
+}
+
+export function updatePr(repo: string, pr: number, text: { title: string; body: string }, cwd?: string): void {
+  api(["-X", "PATCH", `repos/${repo}/pulls/${pr}`, "-f", `title=${text.title}`, "-f", `body=${text.body}`], cwd);
+}
+
 /** When the host merged the PR (its `merged_at`, ISO 8601), or null while it is not merged. The host is the one witness of the time. */
 export function prMergedAt(repo: string, pr: number, cwd?: string): string | null {
   const p = api([`repos/${repo}/pulls/${pr}`], cwd) as Raw;

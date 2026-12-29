@@ -49,7 +49,7 @@ function mustOk(o: Out, what: string): Out {
 }
 
 function worktree(branch: string): string {
-  const out = mustOk(run(process.execPath, [path.join(sandbox, "scripts/worktree.mjs"), "create", branch, "--recopy"]), `worktree create ${branch}`);
+  const out = mustOk(run(process.execPath, [path.join(sandbox, "scripts/worktree.mjs"), "create", branch, "--no-setup"]), `worktree create ${branch}`);
   return out.stdout.trim().split(/\r?\n/).at(-1) as string;
 }
 

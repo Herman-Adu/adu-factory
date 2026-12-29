@@ -76,17 +76,20 @@ same from the job's files.
 accept stays missing, and running it again asks only that one.
 After intake a job in `build` goes straight on to `build-run`.
 
-**Gate step.** Make or find the job's worktree, then run the gate in it:
+**Gate step.** Make or find the job's worktree, then run the gate on it:
 
 ```bash
-node scripts/worktree.mjs name <n>               # prints the worktree's name
-node scripts/worktree.mjs create <name> --recopy # last stdout line is the path; the flag undoes an edit to a copied file
+node scripts/worktree.mjs name <n>                 # prints the worktree's name
+node scripts/worktree.mjs create <name> --no-setup # last stdout line is the path; its code runs in the gate's sandbox, not here
 node factory/bin/gate.ts <n> <that path>
 ```
 
 Exit 0: `node factory/bin/job.ts advance <n> review`. Exit 1:
 `node factory/bin/job.ts advance <n> build`; if that is refused because the
-last round was used, `advance <n> needs-human` instead. A job that reaches a
+last round was used, `advance <n> needs-human` instead. Exit 3: the checks did
+not run, mostly because this machine has no safe sandbox for them, and nothing
+was recorded; print its message, leave the job at `gate`, and do not start it
+again in this run. A job that reaches a
 stage the repo has no agent for shows as `wait` in the queue, and so does an approved job when `autoMerge` is off
 or no check is marked as the tests (a person merges the PR; the note says why):
 report it as waiting at that stage and move on.

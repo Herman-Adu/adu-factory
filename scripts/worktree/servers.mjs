@@ -7,7 +7,8 @@ import path from "node:path";
 import { PORT_PLACEHOLDER } from "./config.mjs";
 import { isAlive, isPortFree, probe as probePort } from "./proc.mjs";
 
-const RECORD = ".dev-server.json";
+/** The record of what was started, a file in the worktree. */
+export const RECORD_FILE = ".dev-server.json";
 /** What the servers of a worktree print. */
 export const LOG_FILE = ".dev-server.log";
 /** In each line of a `dev stop` that leaves a port held: it can end well then, and the factory looks for this. */
@@ -70,17 +71,22 @@ export async function pickPorts({ command, services }, claimed, { exact = false 
  */
 export function readServers(dir) {
   try {
-    const record = JSON.parse(fs.readFileSync(path.join(dir, RECORD), "utf8"));
-    return record.servers ?? [{ name: null, ...record }]; // a record from when there was one server
+    return serversIn(fs.readFileSync(path.join(dir, RECORD_FILE), "utf8"));
   } catch {
     return []; // none, or unreadable: treat as not running
   }
 }
 
+/** The servers in the text of a record. Throws when it is not one. */
+export function serversIn(text) {
+  const record = JSON.parse(text);
+  return record.servers ?? [{ name: null, ...record }]; // a record from when there was one server
+}
+
 /** Replace the record; none started, or left, means no file. */
 export function writeServers(dir, servers) {
-  if (servers.length === 0) fs.rmSync(path.join(dir, RECORD), { force: true });
-  else fs.writeFileSync(path.join(dir, RECORD), JSON.stringify({ servers }));
+  if (servers.length === 0) fs.rmSync(path.join(dir, RECORD_FILE), { force: true });
+  else fs.writeFileSync(path.join(dir, RECORD_FILE), JSON.stringify({ servers }));
 }
 
 /** The ports that live servers of these worktrees were started on. */

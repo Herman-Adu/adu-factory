@@ -3,9 +3,9 @@
 //
 //   node scripts/worktree.mjs root
 //   node scripts/worktree.mjs name <issue-number>        prints the branch for an issue
-//   node scripts/worktree.mjs create <branch> [base] [--recopy]   last stdout line = absolute path; exit 3 if the ticket is labelled `no-diff`
+//   node scripts/worktree.mjs create <branch> [base] [--no-setup]   last stdout line = absolute path; exit 3 if the ticket is labelled `no-diff`
 //                                                          a branch that has a worktree is set up again: its dev server on record is stopped, the `copy` files that are
-//                                                          there are kept (--recopy: copied over), and `postSetup` runs
+//                                                          there are kept, and `postSetup` runs. --no-setup: files only. No copies, no `postSetup`, no hook: nothing of the branch runs here
 //   node scripts/worktree.mjs dev start|stop <worktree> [--port N]
 //   node scripts/worktree.mjs env start|stop|status <worktree>   the repo's own app environment; status prints JSON
 //   node scripts/worktree.mjs remove <branch>            stops its dev servers and environment and removes its worktree; the branch stays
@@ -137,10 +137,10 @@ const unlock = (root, dir) => {
 };
 
 async function create(...args) {
-  const usage = "usage: create <branch> [base] [--recopy]";
+  const usage = "usage: create <branch> [base] [--no-setup]";
   let parsed;
   try {
-    parsed = parseArgs({ args, options: { recopy: { type: "boolean", default: false } }, allowPositionals: true });
+    parsed = parseArgs({ args, options: { "no-setup": { type: "boolean", default: false } }, allowPositionals: true });
   } catch (e) {
     die(`${e.message}\n${usage}`, 2);
   }
@@ -154,6 +154,10 @@ async function create(...args) {
   const number = /\/(\d+)-/.exec(branch)[1];
   if (noDiffIssue(root, number)) die(`#${number} is labelled \`${NO_DIFF_LABEL}\`: its result goes on the issue, so it gets no worktree. If it does change the repo, take the label off and re-run`, 3);
   const dir = worktreeDir(root, branch);
+  const bare = parsed.values["no-setup"];
+  // A repo can keep its hooks in the tree, and then a checkout runs the branch's own.
+  const addTree = (args) => (bare ? gitWithoutHooks(root, args, UNCAPPED) : git(args, root, UNCAPPED));
+  const ready = (at, options) => (bare ? filesOnly(root, at) : setup(cfg, root, at, options));
 
   const trees = listTrees(root);
   const existing = trees.find((t) => t.branch === branch);
@@ -170,18 +174,18 @@ async function create(...args) {
       // Without the folder it is in, git does not know the path again and makes a second record.
       fs.mkdirSync(path.dirname(existing.path), { recursive: true });
       // Forced twice, for our own lock. Git still refuses a folder that got files since the check above.
-      git(["worktree", "add", "--force", "--force", "--lock", "--reason", COPIES_OWED, existing.path, branch], root, UNCAPPED);
-      return setup(cfg, root, existing.path, { overwrite: true });
+      addTree(["worktree", "add", "--force", "--force", "--lock", "--reason", COPIES_OWED, existing.path, branch]);
+      return ready(existing.path, { overwrite: true });
     }
-    console.error(`worktree: ${branch} already has a worktree, running its setup again`);
+    console.error(`worktree: ${branch} already has a worktree${bare ? "" : ", running its setup again"}`);
     // An install or a cleared cache under a running server breaks both. Only one on record: without, a stop waits for whoever has the port.
     if (readServers(existing.path).length > 0) {
       const held = await devStop(path.resolve(existing.path), serversOf(cfg));
       // Most likely another app, which must not block the setup. The record stays, for whoever asks next whether the server is gone.
       writeServers(existing.path, held);
-      if (held.length > 0) console.error("worktree: running the setup all the same; its record is kept, in case that is this worktree's server");
+      if (held.length > 0) console.error("worktree: going on all the same; its record is kept, in case that is this worktree's server");
     }
-    return setup(cfg, root, existing.path, { overwrite: parsed.values.recopy || owesCopies(root, existing.path) });
+    return ready(existing.path, { overwrite: owesCopies(root, existing.path) });
   }
   const nest = nestingProblem(dir, trees);
   if (nest) die(`refusing to nest: ${nest}`);
@@ -190,13 +194,24 @@ async function create(...args) {
   // A first fetch of a big repo is slow, and one killed half-way starts from nothing the next time.
   git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
-  git(["worktree", "add", "--lock", "--reason", COPIES_OWED, "-b", branch, dir, `origin/${base}`], root, UNCAPPED);
+  addTree(["worktree", "add", "--lock", "--reason", COPIES_OWED, "-b", branch, dir, `origin/${base}`]);
   console.error(`worktree: created ${dir} from origin/${base}`);
-  setup(cfg, root, dir, { overwrite: true });
+  ready(dir, { overwrite: true });
+}
+
+/** In the git dir of a worktree made with --no-setup: its removal runs none of the repo's commands in it either. */
+const filesOnlyMark = (dir) => gitPath(dir, "chain-files-only");
+const isFilesOnly = (dir) => fs.existsSync(filesOnlyMark(dir));
+
+function filesOnly(root, dir) {
+  fs.writeFileSync(filesOnlyMark(dir), "");
+  unlock(root, dir);
+  console.log(dir);
 }
 
 /** `overwrite`: whether a `copy` file replaces the one the worktree has. */
 function setup(cfg, root, dir, { overwrite }) {
+  fs.rmSync(filesOnlyMark(dir), { force: true });
   for (const rel of cfg.copy ?? []) {
     const src = path.join(root, rel);
     if (!fs.existsSync(src)) continue;
@@ -439,11 +454,12 @@ async function env(action, dirArg) {
   if (bad.length) throw new Exit(1);
 }
 
-/** The environments that are up in other worktrees, whoever started them: only the repo's status command knows. */
+/** The environments that are up in other worktrees, whoever started them: only the repo's status command knows. Not asked in one made with --no-setup. */
 async function environmentsElsewhere(root, environment, dir) {
   const dirs = listTrees(root).map((t) => path.resolve(t.path)).filter((d) => fs.existsSync(d) && !sameDir(d, dir));
   const found = await Promise.all(dirs.map(async (d) => {
     try {
+      if (isFilesOnly(d)) return { dir: d, up: false };
       return { dir: d, ...(await readStatus(environment, d)) };
     } catch (e) {
       console.error(`worktree: warning: could not read the environment of ${d}, so a clash with it would not be seen: ${e.message}`);
@@ -457,6 +473,7 @@ async function environmentsElsewhere(root, environment, dir) {
  *  started it; otherwise there may be none, and the command may fail only because the container engine is off. */
 async function stopEnvironmentForRemoval(environment, dir) {
   const ours = wasStarted(dir);
+  if (!ours && isFilesOnly(dir)) return;
   const problem = await stopEnvironment(environment, dir);
   if (!problem) return;
   if (ours) die(`the environment of ${dir} did not stop: ${problem}. Its worktree is kept; fix the cause and re-run`);
@@ -1051,7 +1068,7 @@ try {
   else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] [--recopy] | dev start|stop <worktree> [--port N] | env start|stop|status <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | merge-method <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] [--no-setup] | dev start|stop <worktree> [--port N] | env start|stop|status <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | merge-method <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

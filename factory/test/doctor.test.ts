@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import {
   checkAddenda, checkAdminBypass, checkAutoMerge, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkFactoryAllow, checkMergeMethod, checkMergeMethodCommand, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
-  exitCodeOf, formatFindings, runDoctor, worst, type Probe,
+  checkSandbox, exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { npm, pnpm, yarn1, yarn2, yarn4 } from "./package-managers.ts";
@@ -23,7 +23,7 @@ const currentCi = fs.readFileSync(path.join(import.meta.dirname, "../../.github/
 
 function probe(files: Record<string, string>, gh: (p: string) => unknown = () => { throw new Error("no network in this test"); }, ignored = true): Probe {
   const list = (dir: string) => Object.keys(files).filter((f) => path.posix.dirname(f) === dir).map((f) => path.posix.basename(f));
-  return { repo: "o/r", read: (rel) => files[rel] ?? null, list, gh, ignored: () => ignored };
+  return { repo: "o/r", read: (rel) => files[rel] ?? null, list, gh, sandbox: () => [], ignored: () => ignored };
 }
 const lock = (extra: object = {}) => JSON.stringify({ schemaVersion: 1, template: "T/t", sha: "a".repeat(40), installedAt: "x", ...extra });
 
@@ -447,7 +447,7 @@ describe("runDoctor", () => {
       return { ahead_by: 0 };
     };
     const findings = runDoctor(probe({ "factory.lock.json": lock(), "worktree.config.json": chainConfig({ base: "release", requiredChecks: ["verify"] }), ".gitignore": "factory/jobs/\n", ".github/workflows/ci.yml": currentCi }, gh), config);
-    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "worktree-config", "package-manager", "ci-contract", "package-json", "auto-merge", "factory-allow", "gitignore", "labels", "merge-method", "required-checks", "admin-bypass"]);
+    assert.deepEqual(findings.map((f) => f.check), ["lock-behind", "chain-edited", "addenda", "worktree-config", "package-manager", "ci-contract", "package-json", "auto-merge", "factory-allow", "sandbox", "gitignore", "labels", "merge-method", "required-checks", "admin-bypass"]);
     assert.deepEqual(findings.slice(-2).map((f) => f.level), ["ok", "warn"], "classic protection on the configured base is what is read");
     assert.equal(worst(findings), "fail");
     assert.ok(calls.every((c) => c.startsWith("repos/")));
@@ -468,6 +468,17 @@ describe("runDoctor", () => {
   });
   it("formats the fix under a failing line", () => {
     assert.match(formatFindings([{ check: "x", level: "fail", message: "m", fix: "do y" }]), /FAIL x: m\n\s+fix: do y/);
+  });
+});
+
+describe("checkSandbox", () => {
+  const sandbox = { template: "t:v1", allowHosts: [], envFiles: [], memory: "4g" };
+  it("fails a repo that does not say where its code runs, and warns on a machine that is not ready, with what puts it right", () => {
+    assert.equal(checkSandbox(probe({}), undefined).level, "fail");
+    assert.equal(checkSandbox(probe({}), sandbox).level, "ok");
+    const f = checkSandbox({ ...probe({}), sandbox: () => ["run `sbx settings set browser.enabled false`"] }, sandbox);
+    assert.equal(f.level, "warn");
+    assert.match(f.message, /browser\.enabled false/);
   });
 });
 

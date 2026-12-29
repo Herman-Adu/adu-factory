@@ -1,4 +1,4 @@
-// The real probe behind `bin/doctor.ts` and the end of `bin/install.ts`: reads files, `git` and `gh`.
+// The real probe behind `bin/doctor.ts` and the end of `bin/install.ts`: reads files, `git`, `gh` and `sbx`.
 // Read-only. The checks themselves are in doctor.ts and never touch any of this.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -7,6 +7,7 @@ import path from "node:path";
 import { lstatOrNull } from "./agents.ts";
 import { repoOfRemote } from "./chain-manifest.mjs";
 import { runDoctor, type Finding, type Probe } from "./doctor.ts";
+import { readiness, realSbx } from "./sandbox.ts";
 import { loadConfig } from "./store.ts";
 
 function run(cmd: string, args: string[], cwd: string): string {
@@ -40,6 +41,7 @@ export function realProbe(target: string): Probe {
     },
     // Only "absent" is an empty list: any other failure throws, so an unreadable directory is never "no files".
     list: (rel) => (lstatOrNull(path.join(target, rel)) === null ? [] : fs.readdirSync(path.join(target, rel)).sort()),
+    sandbox: (template) => readiness(realSbx(), "claude", template),
     gh: (route) => ghGet(target, route),
     ignored: (rel) => {
       try {

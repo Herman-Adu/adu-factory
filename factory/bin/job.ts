@@ -34,13 +34,18 @@ import path from "node:path";
 import fs from "node:fs";
 
 import { BUILD_FILE, parseBuildMd } from "../src/build.ts";
-import { observeBranch } from "../src/build-observe.ts";
-import { BUILD_TIMEOUT_MS, type WorktreeInfo } from "../src/build-launch.ts";
+import { observeBranch, publishBranch } from "../src/build-observe.ts";
+import { sandboxApp } from "../src/app-box.ts";
+import { openBuildBox } from "../src/build-box.ts";
+import type { WorktreeInfo } from "../src/build-launch.ts";
 import { runBuild } from "../src/build-run.ts";
 import { APPROVE_TIMEOUT_MS } from "../src/approve-launch.ts";
 import { runApprover } from "../src/approve-run.ts";
 import { loadJobConfig, readChecks } from "../src/auto-merge.ts";
-import { runGate } from "../src/gate.ts";
+import { openCheckBox } from "../src/check-box.ts";
+import { changedFiles, runGate } from "../src/gate.ts";
+import { jobSandbox } from "../src/job-sandbox.ts";
+import { realSbx, removeSandboxes } from "../src/sandbox.ts";
 import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
 import { createWorktree, mergeMethodOf, nameBranch } from "../src/engine.ts";
@@ -48,7 +53,6 @@ import { mergeLine, reconcileJob, runMerge } from "../src/merge.ts";
 import { checksWait, sleepSync } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
 import { outputOf } from "../src/intake-launch.ts";
-import { engineApp } from "../src/page-run.ts";
 import { REVIEW_TIMEOUT_MS } from "../src/review-launch.ts";
 import { branchDiff } from "../src/review-observe.ts";
 import { runReviews } from "../src/review-run.ts";
@@ -71,8 +75,8 @@ import { labelledSurfaces, parseSurfaces } from "../src/surfaces.ts";
 
 class Usage extends Error {}
 
-/** The finished job's worktree and branches, removed; the problems for a person to finish. */
-const cleanupIssue = (root: string, issue: number): string[] => cleanupJob(issue, gitCleanupDeps(root));
+/** The finished job's sandboxes, worktree and branches, removed; the problems for a person to finish. */
+const cleanupIssue = (root: string, issue: number): string[] => [...removeSandboxes(realSbx(), root, issue), ...cleanupJob(issue, gitCleanupDeps(root))];
 
 /** The branch and path for an issue, made by the chain's worktree engine, never by hand. */
 function makeWorktree(root: string, issue: number): WorktreeInfo {
@@ -230,16 +234,14 @@ async function main(argv: string[]): Promise<number> {
       const n = issueArg(args[0]);
       const repo = gh.repoOf(root);
       const r = runBuild(root, n, config, loadChecks(root), {
-        readVersion: () => {
-          const p = spawnSync("claude", ["--version"], { encoding: "utf8" });
-          return p.error || p.status !== 0 ? null : p.stdout;
-        },
         worktree: (issue) => makeWorktree(root, issue),
         clock: () => new Date(),
-        runClaude: (cargs, prompt, cwd) => {
-          const p = spawnSync("claude", cargs, { cwd, input: prompt, encoding: "utf8", timeout: BUILD_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
-          return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit
+        open: (issue, wt) => {
+          const { spec, from } = jobSandbox(root, issue, "build", wt);
+          return openBuildBox(realSbx(), spec, from);
         },
+        changed: (wt) => changedFiles(wt.path, wt.base),
+        publish: (wt, text) => publishBranch(wt.path, wt.branch, wt.base, repo, text),
         observe: (wt, branch, issue) => observeBranch(wt, branch, issue, repo),
       }, now);
       if (!r.ok) {
@@ -265,7 +267,7 @@ async function main(argv: string[]): Promise<number> {
         worktree: (issue) => makeWorktree(root, issue),
         clock: () => new Date(),
         diff: branchDiff,
-        app: engineApp(root),
+        app: sandboxApp(realSbx(), root, n),
         // Async, so the reviewers run side by side; a failed exit or a timeout is never accepted.
         runClaude: (cargs, prompt, cwd) => new Promise((resolve) => {
           const child = spawn("claude", cargs, { cwd, stdio: ["pipe", "pipe", "ignore"], timeout: REVIEW_TIMEOUT_MS });
@@ -327,7 +329,10 @@ async function main(argv: string[]): Promise<number> {
         sync: syncBranch,
         // The checks come from the main checkout, never from the branch they judge. They are the ones the mark was read
         // from, so never null here: without them the merge was refused.
-        gate: (wt, round) => runGate({ checks: checks as Checks, worktree: wt, jobDir: jobDir(root, jobId(n)), protectedPaths: config.protectedPaths, base: chain.base, round, phase: "pre-merge" }),
+        gate: (wt, round) => runGate({ checks: checks as Checks, worktree: wt, open: () => {
+          const { spec, from } = jobSandbox(root, n, "gate", { path: wt, branch: nameBranch(root, n), base: chain.base });
+          return openCheckBox(realSbx(), spec, from);
+        }, protectedPaths: config.protectedPaths, base: chain.base, round, phase: "pre-merge" }),
         push: pushBranch,
         prMergedAt: (pr) => gh.prMergedAt(repo, pr, root),
         clock: () => new Date(),

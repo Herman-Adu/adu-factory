@@ -23,33 +23,27 @@ const bash = (rule: string) => `Bash(${rule})`;
 
 /**
  * The Bash rules the builder may run; anything else that would prompt is denied. A `:*` rule is a
- * prefix and lets any arguments ride along (it is the existing allowance for local git and the
- * tools of the repo's own package manager and node, and is not narrowed here). Another package manager is denied. A push, a merge and a fetch are exact: its own branch,
- * `origin/<base>`, `origin`, and nothing appended. That is what a conflict round needs (fetch, merge the base, resolve, commit,
- * push) and no more: no `gh pr ready`, no `gh pr merge`, no push of another ref or of the base.
+ * prefix and lets any arguments ride along. What keeps a script in is the sandbox and not this list: the list keeps the agent
+ * to its job. Another package manager is denied. A merge is exact, `origin/<base>` and nothing appended, which is what a conflict
+ * round needs. No fetch, no push and no `gh`: the host brought the base, and it pushes and opens the PR.
  */
-export const buildBash = (branch: string, base: string, pm: PackageManager): string[] => [
-  ...["git status", "git diff", "git log", "git show", "git branch", "git rev-parse", "git add", "git commit", "git restore",
-    "gh pr create", "gh pr view", "gh pr edit", ...pm.tools, "node"].map((c) => bash(`${c}:*`)),
-  ...["git fetch origin", `git merge --no-edit origin/${base}`, "git merge --abort",
-    `git push -u origin ${branch}`, `git push origin ${branch}`].map(bash),
+export const buildBash = (base: string, pm: PackageManager): string[] => [
+  ...["git status", "git diff", "git log", "git show", "git branch", "git rev-parse", "git add", "git commit", "git restore", ...pm.tools, "node"].map((c) => bash(`${c}:*`)),
+  ...[`git merge --no-edit origin/${base}`, "git merge --abort"].map(bash),
 ];
 
 /**
  * A second lock behind the exact rules: refused even if an allow rule is ever widened. Rule syntax is
- * Claude Code's (code.claude.com/docs/en/permissions): `:*` is a trailing wildcard, `*` matches anywhere.
+ * Claude Code's (code.claude.com/docs/en/permissions): `:*` is a trailing wildcard. A rewritten history is refused by the host too.
  */
-export const BUILD_DENIED_BASH: string[] = [
-  "git push --force:*", "git push -f:*", "git push --force-with-lease:*", "git push * --force*", "git push * -f",
-  "git push --delete:*", "git reset:*",
-].map(bash);
+export const BUILD_DENIED_BASH: string[] = ["git push:*", "git reset:*", "git commit --amend:*", "git commit * --amend*"].map(bash);
 
 /**
- * The argv for one build run. The working directory is the worktree: `--restricted` confines
- * the file tools to it and to `jobDir`, so the builder cannot edit the main checkout or other jobs.
+ * The argv for one build run, in the sandbox. The working directory is the branch's: `--restricted` confines
+ * the file tools to it and to `jobDir`, the copies of the job's files in the sandbox.
  * Not `--bare`: it would skip the settings the restricted launch relies on.
  */
-export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: string; branch: string; base: string; packageManager: PackageManager }): string[] {
+export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: string; base: string; packageManager: PackageManager }): string[] {
   return [
     "-p",
     "--restricted",
@@ -57,7 +51,7 @@ export function buildArgs(opts: { agent: Agent; agentsFile: string; jobDir: stri
     "--agent", opts.agent.name,
     "--agents", opts.agentsFile,
     "--tools", opts.agent.tools.join(","),
-    "--allowedTools", [...opts.agent.tools.filter((t) => t !== "Bash"), ...buildBash(opts.branch, opts.base, opts.packageManager)].join(","),
+    "--allowedTools", [...opts.agent.tools.filter((t) => t !== "Bash"), ...buildBash(opts.base, opts.packageManager)].join(","),
     "--disallowedTools", BUILD_DENIED_BASH.join(","),
     "--add-dir", opts.jobDir,
     "--permission-mode", "acceptEdits",
@@ -78,6 +72,10 @@ export interface BuildPromptInput {
   jobDir: string;
   inputFile: string;
   reportFile: string;
+  /** Where the pull request's title and body go. */
+  prFile: string;
+  /** What the repo's own setup printed when it failed, or null. */
+  setupLog: string | null;
   config: Config;
   checks: Checks;
   /** Files from earlier runs to read first: the last report, gate report and reviews. */
@@ -96,6 +94,7 @@ export function buildPrompt(i: BuildPromptInput): string {
     `Job folder: ${i.jobDir}`,
     `Ticket, as data: ${i.inputFile}`,
     `Report to write: ${i.reportFile}`,
+    `Pull request text to write: ${i.prFile}`,
     "",
     "Protected paths. Never create, edit, move or delete a file matching one of these; if the ticket needs one, report BLOCKED and name the file:",
     ...(i.config.protectedPaths.length === 0 ? ["- (none)"] : i.config.protectedPaths.map((p) => `- ${p}`)),
@@ -103,6 +102,7 @@ export function buildPrompt(i: BuildPromptInput): string {
     "The repo's checks. Run each from the worktree; all must pass:",
     ...i.checks.checks.map((c) => `- ${c.name}: ${c.command}`),
   ];
+  if (i.setupLog !== null) lines.push("", `The repo's setup failed in this checkout, so its packages may be missing. What it printed: ${i.setupLog}`);
   if (i.feedback.length > 0) {
     lines.push("", "Read these first. Address every finding in them:", ...i.feedback.map((f) => `- ${f}`));
   }

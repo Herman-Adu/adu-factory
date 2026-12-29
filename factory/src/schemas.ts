@@ -84,6 +84,24 @@ export const ChecksSchema = z.object({
 });
 export type Checks = z.infer<typeof ChecksSchema>;
 
+/** `host:port`, with `*.` or `**.` in front for its subdomains. A bare wildcard, or one for a whole top-level domain, is not a list. */
+const Host = z.string().regex(/^(\*\*?\.)?([a-z0-9-]+\.)+[a-z0-9-]*[a-z][a-z0-9-]*:\d{1,5}$/i, 'must be a host with a port, such as "registry.npmjs.org:443"');
+
+/** A file inside the repo, spelled with `/`. */
+const RepoFile = z.string().min(1).refine((f) => !/^[/\\]|^[a-z]:|\\/i.test(f) && !f.split("/").includes(".."), "must be a path inside the repo, with forward slashes");
+
+/** Where the branch's code runs (sandbox.ts). */
+export const SandboxConfigSchema = z.strictObject({
+  /** The Docker Sandboxes template, saved on this machine, with the repo's Node in it. docs/build-agent.md says how to make one. */
+  template: z.string().min(1),
+  /** Hosts the code may connect to, beside the package registry and, for the builder, Claude. */
+  allowHosts: z.array(Host).default([]),
+  /** Files git ignores that go in from the main checkout, such as a test `.env`. The branch's code can read them: no real secret. */
+  envFiles: z.array(RepoFile).default([]),
+  memory: z.string().regex(/^\d+[mg]$/).default("4g"),
+});
+export type SandboxConfig = z.infer<typeof SandboxConfigSchema>;
+
 export const CONFIG_SCHEMA_VERSION = 2;
 
 export const ConfigSchema = z.object({
@@ -107,6 +125,8 @@ export const ConfigSchema = z.object({
    */
   surfacePaths: z.record(z.string(), z.array(z.string().min(1))).default({}),
   protectedPaths: z.array(z.string()),
+  /** Optional, so an existing config keeps loading. Without it nothing that runs the branch's code starts. */
+  sandbox: SandboxConfigSchema.optional(),
   models: z.object({
     intake: z.string(), builder: z.string(), reviewer: z.string(), approver: z.string(),
   }),

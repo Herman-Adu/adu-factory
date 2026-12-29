@@ -9,6 +9,7 @@
   "riskFloor": { "security": "high", "schema": "high", "infra": "high", "contract": "medium" },
   "surfacePaths": {},
   "protectedPaths": ["factory/**", ".github/**", ".claude/**", "worktree.config.json", "scripts/worktree.mjs", "scripts/worktree/**"],
+  "sandbox": { "template": "adu-factory-node26:v1", "allowHosts": [], "envFiles": [], "memory": "4g" },
   "models": {
     "intake": "strong",
     "builder": "strong",

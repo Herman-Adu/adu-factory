@@ -19,7 +19,8 @@ import { agentsJson, lastResult } from "./intake-launch.ts";
 import { launchAgent } from "./launch.ts";
 import { acquireLock } from "./lock.ts";
 import { PAGE_TOOLS, readScreenshots, renderPage, type App, type Screenshot } from "./page.ts";
-import { browserConfig, type AppRunner } from "./page-run.ts";
+import type { AppRunner } from "./app-box.ts";
+import { browserConfig } from "./page-run.ts";
 import { APP_LOG, DIFF_FILE, acceptReview, decideReview, earlierFile, earlierFindings, lensOf, nextAfterReview, pageFolder, renderEarlier, renderReview, reviewDir, reviewFile, type EarlierFinding } from "./review.ts";
 import { reviewArgs, reviewPrompt } from "./review-launch.ts";
 import type { BranchDiff } from "./review-observe.ts";
@@ -144,10 +145,10 @@ export async function runReviews(root: string, issue: number, config: Config, de
       feedback: personFeedback(jobDir),
     };
     if (todo.some(looks)) {
-      try { app = deps.app.start(wt.path, appLog); } catch (e) { return { ok: false, reason: `the branch's app could not be started: ${e instanceof Error ? e.message : String(e)}` }; }
+      try { app = await deps.app.start(wt, appLog); } catch (e) { return { ok: false, reason: `the branch's app could not be started: ${e instanceof Error ? e.message : String(e)}` }; }
     }
     const problems: string[] = [];
-    const stopApp = () => { if (app.kind !== "none") attempt(problems, "the branch's app may still be up", () => deps.app.stop(wt.path, appLog)); };
+    const stopApp = () => { if (app.kind !== "none") attempt(problems, "the branch's app may still be up", () => deps.app.stop(appLog)); };
     let runs: { name: string; run: unknown; rawFile: string; page: Look | null }[] | null = null;
     try {
       if (!moved()) {

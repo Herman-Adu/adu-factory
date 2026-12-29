@@ -124,7 +124,7 @@ export function runMerge(root: string, issue: number, config: JobConfig, deps: M
       deps.sleep(MERGE_LOCK_POLL_MS);
       waited += MERGE_LOCK_POLL_MS;
     }
-    // Held to the end: a `bin/gate` run beside this merge would write its report under this one's guard, and its job over this one's.
+    // Held to the end: a `bin/gate` run beside this merge would take the place of its gate's sandbox, and write its job over this one's.
     const gating = acquireLock(gateLockFile(jobDir), now);
     if (gating !== null) return { ok: false, reason: gating };
     gateLock = gateLockFile(jobDir);
