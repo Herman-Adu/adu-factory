@@ -132,7 +132,7 @@ shows.
 | 60 turns | 30 (#31 round 2, $0.204) | 29 (#68 round 2) | 2.0 |
 | $1 | $0.478 (#107 round 1, 20 turns) | $0.456 (#109, 19 turns) | 2.1 |
 
-None of these runs hit a cap. The two dearest runs are the two tickets that change a page; the dearest of the others is $0.327 (#68 round 2).
+None of these runs hit a cap. The two dearest runs are the first builds of the two tickets that change a page; the dearest of the others is $0.327 (#68 round 2).
 
 **Before.** The caps were 80 turns and $6, a guess made with no run behind it. On 2026-12-15 the first seven runs set them to 60 turns and
 $0.60, from a largest of 28 turns (#20 round 2) and $0.276 (#14). The budget cap became $1 with #250, when #107 had

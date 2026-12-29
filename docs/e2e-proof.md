@@ -402,7 +402,7 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 
 ## Findings
 
-One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27; #189 and #232, 2026-12-29).
+One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27; #189, #232 and #250, 2026-12-29).
 
 - **#137 (fixed, `118221a`).** A sync push on a draft PR cancelled the real `ready_for_review` run, so the merge was refused on correct code. `ci.yml` keeps draft state in the group name and `waitForChecks` re-runs a `cancelled` required check once. CI layer proved live on #77; the re-run layer is unit-tested only. `ci.yml` itself is not in `chain-manifest.mjs`, so the installer does not ship it.
 - **#139 (fixed).** The skill stated verdicts it had not read; `job report` prints only recorded lines. Proved live on #83, #78, #86 and #91.
