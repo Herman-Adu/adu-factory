@@ -206,7 +206,7 @@ Install only in the template. The repos made from it, its clients, get the files
 
 | Owner | Files | On a sync |
 |---|---|---|
-| Template | `scripts/`, `.claude/skills/`, `factory/src`, `factory/bin`, `factory/dashboard`, `factory/agents`, `factory.lock.json` | replaced |
+| Template | `factory.lock.json` and each file it names under `chain` (in `scripts/` and `.claude/skills/`), `factory` (`factory/src`, `factory/bin`, `factory/dashboard`) and `agents` (`factory/agents`). Not the whole of `scripts/` or `.claude/skills/`: other files there are the repo's | replaced |
 | Merged | `worktree.config.json`, `factory/config.json`, `factory/checks.json` | merged, so the client keeps its own settings |
 | Client | `factory/addenda/`: the addenda and `addenda.lock.json`, the record of their hashes | left alone |
 
@@ -218,7 +218,7 @@ After the first sync, and after each later one, run this in the client:
 node factory/bin/setup.ts
 ```
 
-It copies no file. It pins the client's addenda, adds `factory/jobs/` to `.gitignore` where missing, creates the labels the repo lacks on GitHub (`gh` has to be signed in) and runs the doctor. It is safe to repeat, names each addendum whose pin it changed, and exits 1 when the labels could not be set up or the doctor finds a `FAIL`. Install ends with the same code. The steps above, "Steps in each installed repo", apply to a client too.
+It copies no file. It pins the client's addenda, adds `factory/jobs/` to `.gitignore` where missing, creates the labels the repo lacks on GitHub (`gh` has to be signed in) and runs the doctor. It is safe to repeat, says what differed from the last pin, and exits 1 when the labels could not be set up or the doctor finds a `FAIL`. Install ends with the same code. The steps above, "Steps in each installed repo", apply to a client too.
 
 `chain/` is the work chain the template owns (Herman-Adu/adu-dev#86). It is the engine moved from `scripts/` in `adu-dev` (#35, code unchanged apart from the tests' import line pointing at `test-kit.mjs`; #36 then made it read `worktree.config.json` through one parser and added the verify runner and station skills), plain `.mjs` with no build step and not covered by `tsc --noEmit`. The factory runs on the same engine: it makes and removes job worktrees with `scripts/worktree.mjs` (`factory/src/engine.ts`) and imports the config parser and small helpers from `scripts/worktree/`, typed by the `.d.mts` file beside each. So there is one parser, one start and stop of servers and environments, and one worktree removal.
 

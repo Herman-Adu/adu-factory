@@ -8,7 +8,7 @@ import { requiredSources, type RequiredSource } from "../../scripts/worktree/che
 import { NO_DIFF_LABEL } from "../../scripts/worktree/lib.mjs";
 import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { ADDENDA_DIR, ADDENDA_RECORD, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
-import { hashText } from "./agents.ts";
+import { INSTALL_AGAIN, hashText } from "./agents.ts";
 import { autoMergeProblem } from "./auto-merge.ts";
 import { FACTORY_ALLOW } from "./chain-manifest.mjs";
 import { installsAndVerifies, positional } from "./ci-commands.ts";
@@ -57,8 +57,6 @@ function parseJson(text: string | null): unknown {
 
 export const reason = (e: unknown) => (messageOf(e)).split("\n")[0] as string;
 
-/** Install and a sync must not both write these files, so a repo that gets them through its own template is sent there. */
-const INSTALL_AGAIN = "run the template's `node factory/bin/install.ts <this repo>`; in a repo made from a template that ships these files, take that template's next sync instead";
 const SETUP = "run `node factory/bin/setup.ts`";
 
 /** The lock, parsed once for the checks that read it. */
@@ -97,7 +95,7 @@ export function checkChainEdited(probe: Probe, lock: Lock | null = readLock(prob
   }
   if (edited.length === 0) return ok(name, `${Object.keys(files).length} chain, factory and agent file(s) match the lock`);
   const shown = edited.slice(0, 5).join(", ") + (edited.length > 5 ? `, and ${edited.length - 5} more` : "");
-  return fail(name, `edited or missing against the lock: ${shown}`, "these are template-owned: revert them, or change the template and re-install");
+  return fail(name, `edited or missing against the lock: ${shown}`, "these are template-owned: revert them, or change them in the template");
 }
 
 /** The project's own addenda: each one usable, and exactly as it was pinned in the project's own record. The lock says only which agents there are. */
@@ -370,7 +368,7 @@ export function checkFactoryAllow(probe: Probe, autoMerge: boolean): Finding {
   };
   const project = ".claude/settings.json";
   const missing = FACTORY_ALLOW.filter((rule) => !rules(project, "allow").includes(rule));
-  if (missing.length > 0) return fail(name, `.claude/settings.json does not allow ${missing.join(", ")}, so an unattended /factory run stops after its first step`, "re-run install (it adds them), or add them to `permissions.allow` yourself");
+  if (missing.length > 0) return fail(name, `.claude/settings.json does not allow ${missing.join(", ")}, so an unattended /factory run stops after its first step`, "add them to `permissions.allow`; a re-install does that too, but never run it in a repo made from a template that ships these files");
   const commands = runCommands(autoMerge);
   const blocking = [project, ".claude/settings.local.json"].flatMap((file) => (["ask", "deny"] as const).flatMap((list) =>
     rules(file, list).filter((rule) => commands.some((c) => matches(rule, c))).map((rule) => `${list}: ${rule} (${file})`)));
@@ -379,7 +377,7 @@ export function checkFactoryAllow(probe: Probe, autoMerge: boolean): Finding {
     : fail(name, `.claude/settings.json allows the factory's commands, but these rules win over that: ${blocking.join(", ")}`, "narrow them so they leave alone the commands `/factory run` needs");
 }
 
-/** The labels install creates and the doctor asks for: the factory's, and the work chain's `no-diff`. */
+/** The labels install and setup create and the doctor asks for: the factory's, and the work chain's `no-diff`. */
 export const wantedLabels = (config: Pick<Config, "queueLabel" | "waitingLabels">): string[] => [config.queueLabel, ...config.waitingLabels, NO_DIFF_LABEL];
 
 /** Every wanted label exists on the repo. */

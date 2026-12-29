@@ -51,4 +51,5 @@ guess and present the guess as the standard.
 - The station skills and the vendored skills in `.claude/skills/` are
   installed from the adu-factory template (`factory.lock.json`). Never edit
   them in place: `npm run skills:check` fails on drift. Upgrade by
-  re-running the template's install.
+  re-running the template's install, or in a repo made from a template that
+  ships them, by that template's sync.

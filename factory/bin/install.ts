@@ -262,7 +262,7 @@ if (dryRun) {
     kept: [...keepIfPresent.filter((rel) => starters[rel] === undefined), ...(chain.config === "kept" ? [CONFIG] : [])],
     removed: retirement === null ? [] : [WORKTREE_JSON],
     hasLock: fs.existsSync(path.join(target, LOCK)),
-    record: pin?.written !== true ? null : fs.existsSync(path.join(target, ADDENDA_RECORD)) ? "changed" : "added",
+    record: pin?.changed !== true ? null : fs.existsSync(path.join(target, ADDENDA_RECORD)) ? "changed" : "added",
   }));
   for (const [rel, text] of Object.entries(proposed)) {
     if (rel !== CONVENTIONS) console.log(`\nproposed ${rel}, from what this repo has. To change it, save your own there before you install:\n${text.trimEnd()}`);
@@ -341,7 +341,7 @@ try {
 } catch (e) {
   fail(e instanceof RollbackFailed ? e.message : `${(e as Error).message}. Nothing was changed, fix the cause and re-run.`);
 }
-// Setup: the only writes after the copy, each safe to repeat, and all that bin/setup does.
+// Setup: the only writes after the copy, each safe to repeat, and what bin/setup does before its doctor.
 try {
   runSetup(target, "install");
 } catch (e) {

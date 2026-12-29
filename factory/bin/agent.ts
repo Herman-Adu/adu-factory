@@ -15,6 +15,7 @@ import { messageOf } from "../src/attempt.ts";
 import { ADDENDA_RECORD, loadProjectAgents, pinAddenda, recordedDrift } from "../src/addenda.ts";
 import { agentDrift, cliAgents } from "../src/agents.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
+import { sayDrift } from "../src/setup-run.ts";
 import { loadConfig, mainRoot } from "../src/store.ts";
 
 const [cmd, ...names] = process.argv.slice(2);
@@ -55,8 +56,9 @@ function main(): number {
   }
 
   if (cmd === "pin") {
-    const { files, written } = pinAddenda(here);
-    console.log(files.length === 0 && !written ? "no addenda to pin" : `${written ? "pinned" : "already pinned:"} ${files.length} addenda in ${ADDENDA_RECORD}${files.length ? ` (${files.join(", ")})` : ""}`);
+    const pin = pinAddenda(here);
+    sayDrift("agent", pin);
+    console.log(`${pin.files.length} addenda pinned in ${ADDENDA_RECORD}${pin.changed ? "" : ", nothing changed"}`);
     return 0;
   }
 

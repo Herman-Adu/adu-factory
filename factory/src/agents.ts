@@ -182,8 +182,11 @@ export function hashDrift(now: Record<string, string>, locked: Record<string, st
   return out;
 }
 
+/** Install and a sync must not both write these files, so a repo that gets them through its own template is sent there. */
+export const INSTALL_AGAIN = "run the template's `node factory/bin/install.ts <this repo>`; in a repo made from a template that ships these files, take that template's next sync instead";
+
 export const agentDrift = (dir: string, locked: Record<string, string>): string[] =>
-  hashDrift(hashAgentsDir(dir), locked, "changed since install (edit it upstream in the template, then re-install)");
+  hashDrift(hashAgentsDir(dir), locked, "changed since install (edit it in the template, not here)");
 
 /**
  * Copies the template's agents into a project. The target directory is removed

@@ -65,7 +65,7 @@ describe("pinning addenda", () => {
   it("pin writes the project's own record and leaves the lock's bytes alone", () => {
     const root = locked({ "approver.addendum.md": RULE });
     const before = fs.readFileSync(path.join(root, LOCK), "utf8");
-    assert.deepEqual(pinAddenda(root), { files: ["approver.addendum.md"], drift: [`approver.addendum.md: on disk but not in ${ADDENDA_RECORD}`], written: true });
+    assert.deepEqual(pinAddenda(root), { files: ["approver.addendum.md"], drift: [`approver.addendum.md: on disk but not in ${ADDENDA_RECORD}`], changed: true });
     assert.equal(fs.readFileSync(path.join(root, LOCK), "utf8"), before);
     assert.deepEqual(JSON.parse(record(root)), { schemaVersion: 1, addenda: { "approver.addendum.md": RULE_SHA } });
     assert.deepEqual(recordedDrift(root), []);
@@ -76,18 +76,18 @@ describe("pinning addenda", () => {
     pinAddenda(root);
     const own = JSON.stringify(JSON.parse(record(root))).replaceAll(",", ",\r\n");
     fs.writeFileSync(path.join(root, ADDENDA_RECORD), own);
-    assert.deepEqual(pinAddenda(root), { files: ["approver.addendum.md"], drift: [], written: false });
+    assert.deepEqual(pinAddenda(root), { files: ["approver.addendum.md"], drift: [], changed: false });
     assert.equal(record(root), own);
   });
   it("a project without addenda gets no record, and one whose last addendum is gone gets an empty one", () => {
     const none = locked({});
-    assert.deepEqual(pinAddenda(none), { files: [], drift: [], written: false });
+    assert.deepEqual(pinAddenda(none), { files: [], drift: [], changed: false });
     assert.equal(fs.existsSync(path.join(none, ADDENDA_DIR)), false);
 
     const root = locked({ "approver.addendum.md": RULE });
     pinAddenda(root);
     fs.rmSync(path.join(root, ADDENDA_DIR, "approver.addendum.md"));
-    assert.equal(pinAddenda(root).written, true);
+    assert.equal(pinAddenda(root).changed, true);
     assert.deepEqual(JSON.parse(record(root)), { schemaVersion: 1, addenda: {} });
   });
   it("drift: changed, missing and unrecorded addenda are each reported", () => {
@@ -107,7 +107,7 @@ describe("pinning addenda", () => {
       put(root, path.basename(ADDENDA_RECORD), text);
       assert.match(recordedDrift(root).join(), /addenda\.lock\.json: cannot be read/);
       const pin = pinAddenda(root);
-      assert.equal(pin.written, true);
+      assert.equal(pin.changed, true);
       assert.match(pin.drift.join(), /addenda\.lock\.json: cannot be read/);
       assert.deepEqual(recordedDrift(root), []);
     }
@@ -115,7 +115,7 @@ describe("pinning addenda", () => {
   it("without a record, the hashes an older lock held are what a pin is compared with; with one, they are not read", () => {
     const old = { "approver.addendum.md": RULE_SHA };
     const same = locked({ "approver.addendum.md": RULE });
-    assert.deepEqual(pinAddenda(same, old), { files: ["approver.addendum.md"], drift: [], written: true });
+    assert.deepEqual(pinAddenda(same, old), { files: ["approver.addendum.md"], drift: [], changed: true });
     const edited = locked({ "approver.addendum.md": "edited" });
     assert.match(pinAddenda(edited, old).drift.join(), /changed since it was pinned/);
     assert.deepEqual(pinAddenda(edited, old).drift, []);

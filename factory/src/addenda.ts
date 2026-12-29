@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { hashDrift, hashText, lf, loadAgents, lstatOrNull, type Agent } from "./agents.ts";
+import { INSTALL_AGAIN, hashDrift, hashText, lf, loadAgents, lstatOrNull, type Agent } from "./agents.ts";
 import { linkProblem, symlinkIn } from "./chain.ts";
 import { AddendaRecordSchema, FactoryLockSchema } from "./schemas.ts";
 
@@ -101,8 +101,8 @@ export interface Pin {
   files: string[];
   /** What differed from what was pinned before. */
   drift: string[];
-  /** Whether the record was, or has to be, written. */
-  written: boolean;
+  /** Whether the record on disk is out of date, so that a pin writes it. */
+  changed: boolean;
 }
 
 /**
@@ -113,9 +113,9 @@ export function planPin(root: string, legacy?: Record<string, string>): Pin {
   const addenda = readAddenda(root);
   const record = readRecord(root);
   const files = [...addenda.keys()];
-  if (record === null) return { files, drift: legacy === undefined ? driftFrom(addenda, {}) : driftFrom(addenda, legacy, LOCK), written: files.length > 0 };
+  if (record === null) return { files, drift: legacy === undefined ? driftFrom(addenda, {}) : driftFrom(addenda, legacy, LOCK), changed: files.length > 0 };
   const drift = addendaDrift(addenda, record);
-  return { files, drift, written: drift.length > 0 };
+  return { files, drift, changed: drift.length > 0 };
 }
 
 /** Records the project's addenda, and writes nothing else: factory.lock.json is not the project's to change. Safe to repeat. */
@@ -124,10 +124,10 @@ export function pinAddenda(root: string, legacy?: Record<string, string>): Pin {
   if (link !== null) throw new Error(linkProblem(link));
   loadProjectAgents(root); // an addendum no run could use must not be pinned
   const lock = path.join(root, LOCK);
-  if (!fs.existsSync(lock)) throw new Error(`${lock} is missing: install the factory first`);
+  if (!fs.existsSync(lock)) throw new Error(`${lock} is missing: ${INSTALL_AGAIN}`);
   // The doctor knows the agents from the lock, so it would refuse what is pinned here for ever.
-  if (FactoryLockSchema.parse(JSON.parse(fs.readFileSync(lock, "utf8"))).agents === undefined) throw new Error(`${lock} records no agents: re-run the template's install`);
+  if (FactoryLockSchema.parse(JSON.parse(fs.readFileSync(lock, "utf8"))).agents === undefined) throw new Error(`${lock} records no agents: ${INSTALL_AGAIN}`);
   const pin = planPin(root, legacy);
-  if (pin.written) fs.writeFileSync(path.join(root, ADDENDA_RECORD), `${JSON.stringify({ schemaVersion: 1, addenda: hashAddenda(root) }, null, 2)}\n`);
+  if (pin.changed) fs.writeFileSync(path.join(root, ADDENDA_RECORD), `${JSON.stringify({ schemaVersion: 1, addenda: hashAddenda(root) }, null, 2)}\n`);
   return pin;
 }

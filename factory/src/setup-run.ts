@@ -8,9 +8,9 @@ import { diagnose, ghGet, realProbe } from "./doctor-run.ts";
 import { setupTarget } from "./setup.ts";
 import { loadConfig } from "./store.ts";
 
-/** Says each addendum whose pin changed, so an edit nobody meant is not accepted in silence. */
+/** Says what a pin changed, so an edit nobody meant is not accepted in silence. */
 export function sayDrift(by: string, { drift }: Pin): void {
-  for (const d of drift) console.log(`${by}: re-pinned ${ADDENDA_DIR}: ${d}`);
+  for (const d of drift) console.log(`${by}: pinned ${ADDENDA_DIR}: ${d}`);
 }
 
 /**
