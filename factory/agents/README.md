@@ -59,8 +59,9 @@ Also always ESCALATE a change that:
 - edits the terms and conditions page.
 ```
 
-The files are the project's own. `bin/install` never writes them, and records a hash of each under `addenda`
-in `factory.lock.json`. After changing one, run `node factory/bin/agent.ts pin` and commit the lock with it;
+The files are the project's own, and so is `addenda.lock.json` beside them, which records a hash of each.
+`bin/install` and `bin/setup` never write an addendum, only that record. After changing one, run
+`node factory/bin/agent.ts pin` and commit the record with it, not `factory.lock.json`, which pins only what was shipped;
 until then `node factory/bin/doctor.ts` and `agent.ts check` fail. A file that would add nothing is an error
 and stops the run: a name that is not `<agent>.addendum.md`, an agent that does not exist, or no text (a
 `README.md` there is ignored). The intake suite scores the pinned

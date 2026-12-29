@@ -22,6 +22,11 @@ describe("reinstallVerdict", () => {
     const v = reinstallVerdict({ ...base, changed: [lock, { path: "docs/STATE.md", status: "M" }, { path: "scripts/a.mjs", status: "M" }, { path: "scripts/old.mjs", status: "D" }] });
     expect(v.reinstall).toBe(true);
   });
+  it("accepts the record of the project's addenda, which an install writes, but not an addendum", () => {
+    const with_ = (p) => reinstallVerdict({ ...base, changed: [lock, { path: "scripts/a.mjs", status: "M" }, { path: p, status: "A" }] });
+    expect(with_("factory/addenda/addenda.lock.json").reinstall).toBe(true);
+    expect(with_("factory/addenda/approver.addendum.md").reinstall).toBe(false);
+  });
   it("refuses an edited file", () => {
     const v = reinstallVerdict({ ...base, read: () => "edited\n", changed: [lock, { path: "scripts/a.mjs", status: "M" }] });
     expect(v.reinstall).toBe(false);

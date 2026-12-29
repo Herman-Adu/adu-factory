@@ -1,6 +1,7 @@
 // What bin/install says about an install it has decided and not yet done. Text only: nothing here reads or writes a file.
 import path from "node:path";
 
+import { ADDENDA_RECORD } from "./addenda.ts";
 import type { ChainPlan } from "./chain.ts";
 import { jobNamesOnPullRequests, reportedBy } from "./doctor.ts";
 import type { OwnedFile, OwnedPlan } from "./install-plan.ts";
@@ -24,20 +25,22 @@ export interface DryRun {
   /** Files that go for another reason than the plans'. */
   removed: string[];
   hasLock: boolean;
+  /** What becomes of the record of the project's addenda; null when it stays as it is. */
+  record: "added" | "changed" | null;
   leftovers: string[];
   takenScripts: string[];
 }
 
-export function dryRunReport({ target, owned, chain, proposed, kept, removed, hasLock, leftovers, takenScripts }: DryRun): string {
+export function dryRunReport({ target, owned, chain, proposed, kept, removed, hasLock, record, leftovers, takenScripts }: DryRun): string {
   const { starters: projectDocs } = chain;
   const settings = ".claude/settings.json";
   const lock = "factory.lock.json";
   return [
     `install: dry run for ${target}, nothing is written`,
-    ...list("added", [...owned.added, ...projectDocs.written, ...Object.keys(proposed), ...(chain.settings === "written" ? [settings] : []), ...(hasLock ? [] : [lock])]),
+    ...list("added", [...owned.added, ...projectDocs.written, ...Object.keys(proposed), ...(chain.settings === "written" ? [settings] : []), ...(hasLock ? [] : [lock]), ...(record === "added" ? [ADDENDA_RECORD] : [])]),
     ...list("replaced: differs from the template, and is an older version of it or of the upstream skill", [...owned.replaced, ...projectDocs.updated]),
     ...list("replaced or removed because you accepted it", owned.accepted),
-    ...list("changed", [...(chain.settings === "merged" ? [`${settings} (the Stop hook and the factory's allow rules are merged in)`] : []), ...(hasLock ? [lock] : [])]),
+    ...list("changed", [...(chain.settings === "merged" ? [`${settings} (the Stop hook and the factory's allow rules are merged in)`] : []), ...(hasLock ? [lock] : []), ...(record === "changed" ? [ADDENDA_RECORD] : [])]),
     ...list("removed", [...chain.removed, ...owned.removed, ...removed]),
     ...list("kept, the project's own", [
       ...kept, ...projectDocs.kept,

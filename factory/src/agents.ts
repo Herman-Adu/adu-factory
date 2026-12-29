@@ -171,14 +171,14 @@ export function hashAgentsDir(dir: string): Record<string, string> {
   return out;
 }
 
-/** What differs between the hashes of the files on disk and those the lock recorded. `changed` says what an edited file means. */
-export function hashDrift(now: Record<string, string>, locked: Record<string, string>, changed: string): string[] {
+/** What differs between the hashes of the files on disk and those recorded in `where`. `changed` says what an edited file means. */
+export function hashDrift(now: Record<string, string>, locked: Record<string, string>, changed: string, where = "the lock"): string[] {
   const out: string[] = [];
   for (const [f, h] of Object.entries(locked)) {
-    if (!Object.hasOwn(now, f)) out.push(`${f}: recorded in the lock but missing on disk`);
+    if (!Object.hasOwn(now, f)) out.push(`${f}: recorded in ${where} but missing on disk`);
     else if (now[f] !== h) out.push(`${f}: ${changed}`);
   }
-  for (const f of Object.keys(now)) if (!Object.hasOwn(locked, f)) out.push(`${f}: on disk but not in the lock`);
+  for (const f of Object.keys(now)) if (!Object.hasOwn(locked, f)) out.push(`${f}: on disk but not in ${where}`);
   return out;
 }
 

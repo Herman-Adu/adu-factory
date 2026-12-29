@@ -174,14 +174,20 @@ export const StarterLockSchema = z.object({
 });
 export type StarterLock = z.infer<typeof StarterLockSchema>;
 
-/** factory.lock.json: written by bin/install (`bin/agent pin` rewrites `addenda` alone). `agents` is the sha256 of each file in factory/agents, `addenda` of each in factory/addenda. */
+/** factory/addenda/addenda.lock.json: the sha256 of each project addendum, as it was pinned. The project's own, where factory.lock.json is the template's. */
+export const AddendaRecordSchema = z.object({
+  schemaVersion: z.literal(1),
+  addenda: z.record(z.string(), z.string()),
+});
+
+/** factory.lock.json: what was shipped, written by bin/install alone. `agents` is the sha256 of each file in factory/agents. */
 export const FactoryLockSchema = z.object({
   schemaVersion: z.literal(1),
   template: z.string(),
   sha: z.string(),
   installedAt: z.string(),
   agents: z.record(z.string(), z.string()).optional(),
-  /** Absent in a lock from before addenda existed: read as none. */
+  /** Only in an older lock. Install compares with it once, while there is no AddendaRecordSchema file, and does not write it back. */
   addenda: z.record(z.string(), z.string()).optional(),
   /** The work chain's owned files, path to sha256: what a later install may safely remove. */
   chain: z.record(z.string(), z.string()).optional(),

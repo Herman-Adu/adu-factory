@@ -298,10 +298,13 @@ describe("admin bypass", () => {
 
 describe("addenda", () => {
   const file = "factory/addenda/approver.addendum.md";
+  const RECORD = "factory/addenda/addenda.lock.json";
+  const record = (addenda: Record<string, string>) => JSON.stringify({ schemaVersion: 1, addenda });
+  const templateLock = (extra: object = {}) => lock({ agents: { "README.md": sha("r"), "approver.agent.md": sha("a") }, ...extra });
   const at = (text: string | null, addenda?: Record<string, string>) => checkAddenda(probe({
-    "factory.lock.json": lock({ agents: { "README.md": sha("r"), "approver.agent.md": sha("a") }, ...(addenda ? { addenda } : {}) }), ...(text === null ? {} : { [file]: text }),
+    "factory.lock.json": templateLock(), ...(addenda ? { [RECORD]: record(addenda) } : {}), ...(text === null ? {} : { [file]: text }),
   }));
-  it("is ok when they match the lock (CRLF read as LF), and when there are none, also in an older lock", () => {
+  it("is ok when they match the project's record (CRLF read as LF), and when there are none, with or without a record", () => {
     assert.equal(at("x\r\ny\r\n", { "approver.addendum.md": sha("x\ny\n") }).level, "ok");
     assert.equal(at(null, {}).level, "ok");
     assert.equal(at(null).level, "ok");
@@ -309,16 +312,22 @@ describe("addenda", () => {
   it("fails on one edited, deleted or added without a pin, and says how to pin it", () => {
     for (const [f, why] of [
       [at("edited", { "approver.addendum.md": sha("x") }), /approver\.addendum\.md: changed/],
-      [at(null, { "approver.addendum.md": sha("x") }), /approver\.addendum\.md: recorded in the lock but missing/],
-      [at("x"), /approver\.addendum\.md: on disk but not in the lock/],
+      [at(null, { "approver.addendum.md": sha("x") }), /approver\.addendum\.md: recorded in factory\/addenda\/addenda\.lock\.json but missing/],
+      [at("x"), /approver\.addendum\.md: on disk but not in factory/],
+      [checkAddenda(probe({ "factory.lock.json": templateLock(), [RECORD]: "<<<<<<< HEAD", [file]: "x" })), /addenda\.lock\.json: cannot be read/],
     ] as const) {
       assert.equal(f.level, "fail");
       assert.match(f.message, why);
       assert.match(f.fix ?? "", /agent\.ts pin/);
     }
   });
+  it("does not read hashes from the lock: the template's own addendum is nothing its client has to have", () => {
+    const shipped = templateLock({ addenda: { "approver.addendum.md": sha("the template's") } });
+    assert.equal(checkAddenda(probe({ "factory.lock.json": shipped })).level, "ok");
+    assert.equal(checkAddenda(probe({ "factory.lock.json": shipped, [file]: "the template's" })).level, "fail");
+  });
   it("fails on one no run could use, even when it is pinned", () => {
-    const f = checkAddenda(probe({ "factory.lock.json": lock({ agents: { "approver.agent.md": sha("a") }, addenda: { "aprover.addendum.md": sha("x") } }), "factory/addenda/aprover.addendum.md": "x" }));
+    const f = checkAddenda(probe({ "factory.lock.json": templateLock(), [RECORD]: record({ "aprover.addendum.md": sha("x") }), "factory/addenda/aprover.addendum.md": "x" }));
     assert.equal(f.level, "fail");
     assert.match(f.message, /no agent named "aprover"/);
   });
@@ -327,7 +336,8 @@ describe("addenda", () => {
     const dir = tempDir("doctor-addenda-");
     fs.mkdirSync(path.join(dir, "factory/addenda"), { recursive: true });
     fs.writeFileSync(path.join(dir, file), "edited");
-    fs.writeFileSync(path.join(dir, "factory.lock.json"), lock({ agents: { "approver.agent.md": sha("a") }, addenda: { "approver.addendum.md": sha("x") } }));
+    fs.writeFileSync(path.join(dir, "factory.lock.json"), templateLock());
+    fs.writeFileSync(path.join(dir, RECORD), record({ "approver.addendum.md": sha("x") }));
     assert.match(checkAddenda(realProbe(dir)).message, /changed since it was pinned/);
     assert.deepEqual(realProbe(dir).list("factory/none"), []);
   });

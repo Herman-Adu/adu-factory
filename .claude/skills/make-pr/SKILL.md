@@ -40,7 +40,7 @@ GitHub once `finish-work` marks the PR ready; do not duplicate it here.
 
 **`review: missing`.** Run `node scripts/worktree.mjs reinstall`. Exit 0 means the range is a pure
 template re-install: every changed file matches the template at the SHA pinned in
-`factory.lock.json`, apart from the lock and `docs/STATE.md`. Skip `/code-review` and say
+`factory.lock.json`, apart from the lock, `factory/addenda/addenda.lock.json` and `docs/STATE.md`. Skip `/code-review` and say
 so in the PR body ("Code review skipped: verified template re-install"); in
 `copilot` mode Copilot still reviews. Any other exit, including one that could not check, means run `/code-review` on the
 range, plus any repo-specific review skill the repo's `CLAUDE.md` names for it
