@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { gitWithoutHooks } from "../../scripts/worktree/git.mjs";
-import type { Sandbox, SbxResult } from "./sandbox.ts";
+import { openSandbox, type Sandbox, type SandboxSpec, type SbxHost, type SbxResult } from "./sandbox.ts";
+import { worktreeGit as git } from "./worktree-git.ts";
 
 /** Where the branch is in every sandbox. */
 export const WORKSPACE = "/home/agent/workspace";
@@ -35,7 +35,6 @@ export interface BroughtIn {
   setupProblem: string | null;
 }
 
-const git = (cwd: string, ...args: string[]): string => gitWithoutHooks(cwd, args).trim();
 const text = (r: SbxResult): string => `${r.stdout.toString("utf8")}${r.stderr}`;
 
 /** Hands `use` the path of a temp file, and removes it. */
@@ -72,6 +71,21 @@ export function bringIn(box: Sandbox, from: BranchIn): BroughtIn {
     box.write(`${WORKSPACE}/${rel}`, fs.readFileSync(file));
   }
   return { start, setupProblem: setUp(box, from.postSetup) };
+}
+
+/** A sandbox with the branch in it. Throws, with none left behind, when there is none to be had. `close` says so when it stays. */
+export function openWithBranch(sbx: SbxHost, spec: SandboxSpec, from: BranchIn): BroughtIn & { box: Sandbox; close: () => void } {
+  const box = openSandbox(sbx, spec);
+  const close = (): void => {
+    const problem = box.close();
+    if (problem !== null) console.error(problem);
+  };
+  try {
+    return { ...bringIn(box, from), box, close };
+  } catch (e) {
+    close();
+    throw e;
+  }
 }
 
 function setUp(box: Sandbox, commands: string[][]): string | null {

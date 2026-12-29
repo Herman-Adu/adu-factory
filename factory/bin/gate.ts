@@ -2,13 +2,11 @@
 //
 // Runs the MAIN checkout's checks.json on the job's branch, in a sandbox, and records
 // the result on the job. Exit 0 pass, 1 fail, 2 usage, 3 the checks did not run: nothing is recorded.
-import { gitWithoutHooks } from "../../scripts/worktree/git.mjs";
-import { openCheckBox } from "../src/check-box.ts";
+import { gateBox } from "../src/check-box.ts";
 import { runGate, withGateLock, writeGateReport } from "../src/gate.ts";
-import { jobSandbox } from "../src/job-sandbox.ts";
-import { realSbx } from "../src/sandbox.ts";
 import { recordGate } from "../src/stages.ts";
 import { jobDir, jobId, loadChecks, loadConfig, loadWorktreeConfig, mainRoot, readJob, writeJob } from "../src/store.ts";
+import { worktreeGit } from "../src/worktree-git.ts";
 
 const [issueArg, worktree, ...rest] = process.argv.slice(2);
 const pi = rest.indexOf("--phase");
@@ -26,11 +24,11 @@ if (!/^[0-9]+$/.test(issueArg ?? "") || !worktree || (phase !== "pre-review" && 
     const result = withGateLock(dir, () => {
       const job = readJob(root, id);
       const { base } = loadWorktreeConfig(root);
-      const { spec, from } = jobSandbox(root, job.issue, "gate", { path: worktree, branch: gitWithoutHooks(worktree, ["symbolic-ref", "--short", "HEAD"]).trim(), base });
+      const wt = { path: worktree, branch: worktreeGit(worktree, "symbolic-ref", "--short", "HEAD"), base };
       const r = runGate({
         checks: loadChecks(root),
         worktree,
-        open: () => openCheckBox(realSbx(), spec, from),
+        open: gateBox(root, job.issue, wt),
         protectedPaths: loadConfig(root).protectedPaths,
         base,
         round: job.round,

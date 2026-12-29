@@ -8,6 +8,7 @@ import path from "node:path";
 
 import { isPortFree } from "../../scripts/worktree/proc.mjs";
 import { LOG_FILE, RECORD_FILE, serversIn } from "../../scripts/worktree/servers.mjs";
+import { attempt, messageOf } from "./attempt.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
 import { WORKSPACE, bringIn } from "./code-box.ts";
 import { ENGINE } from "./engine.ts";
@@ -20,7 +21,7 @@ import { loadWorktreeConfig } from "./store.ts";
 export interface AppRunner {
   /** Starts the branch's app, with what it prints going to `log`. Throws when it could not be started at all, with nothing left running. */
   start: (wt: WorktreeInfo, log: string) => Promise<App>;
-  /** Removes it and adds what its servers printed to `log`. */
+  /** Removes it and adds what its servers printed to `log`. Throws when it is still there. */
   stop: (log: string) => void;
 }
 
@@ -78,7 +79,11 @@ export function sandboxApp(sbx: SbxHost, root: string, issue: number, prepareBro
     const open = box;
     box = null;
     if (open === null) return;
-    try { copyPrinted(open, log); } finally { open.close(); }
+    const problems: string[] = [];
+    attempt(problems, "what the dev server printed was not read", () => copyPrinted(open, log));
+    const left = open.close();
+    if (left !== null) problems.push(left);
+    if (problems.length > 0) throw new Error(problems.join("; "));
   };
 
   const start: AppRunner["start"] = async (wt, log) => {
@@ -115,8 +120,9 @@ export function sandboxApp(sbx: SbxHost, root: string, issue: number, prepareBro
       copyPrinted(opened, log);
       return { kind: "down", log };
     } catch (e) {
-      stop(log);
-      throw new Error(`${e instanceof Error ? e.message : String(e)}; what the app printed is in ${log}`, { cause: e });
+      const problems = [messageOf(e)];
+      attempt(problems, "and then", () => stop(log));
+      throw new Error([...problems, `what the app printed is in ${log}`].join("; "), { cause: e });
     }
   };
 

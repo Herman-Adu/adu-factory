@@ -1,10 +1,6 @@
 // What git says the branch changed. The only place the review run touches git; the rest takes it as text.
-import { execFileSync } from "node:child_process";
-
 import { changedSince } from "./gate.ts";
-
-const git = (cwd: string, ...args: string[]): string =>
-  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+import { rawWorktreeGit as git } from "./worktree-git.ts";
 
 /** What a branch changed: the diff the agents read, and every path it touches (a moved file's old path too). */
 export interface BranchDiff { patch: string; files: string[] }

@@ -1,13 +1,11 @@
 // The builder's place to work: a sandbox signed in to Claude and to nothing else, with the branch and copies of the job's files.
-import { gitWithoutHooks } from "../../scripts/worktree/git.mjs";
 import { BUILD_TIMEOUT_MS } from "./build-launch.ts";
-import { WORKSPACE, bringIn, isClean, takeBranch, type BranchIn, type Taken } from "./code-box.ts";
-import { openSandbox, type SandboxSpec, type SbxHost } from "./sandbox.ts";
+import { WORKSPACE, isClean, openWithBranch, takeBranch, type BranchIn, type Taken } from "./code-box.ts";
+import type { SandboxSpec, SbxHost } from "./sandbox.ts";
+import { worktreeGit } from "./worktree-git.ts";
 
 /** Copies of the job's files, in the sandbox. */
 export const BOX_JOB_DIR = "/home/agent/job";
-/** The branch's folder in it. */
-export const BOX_WORKTREE = WORKSPACE;
 /** More than a report needs. */
 const REPORT_LIMIT = 1024 * 1024;
 
@@ -32,32 +30,27 @@ export interface BuildBox {
 /** Throws when there is no safe sandbox to be had. */
 export function openBuildBox(sbx: SbxHost, spec: SandboxSpec, from: BranchIn): BuildBox {
   // The builder cannot fetch: a conflict round merges what is brought in here.
-  gitWithoutHooks(from.worktree, ["fetch", "-q", "origin", from.base], { timeout: 10 * 60_000 });
-  const box = openSandbox(sbx, spec);
-  try {
-    const { start, setupProblem } = bringIn(box, from);
-    return {
-      setupProblem,
-      readVersion: () => {
-        const r = box.exec(["claude", "--version"]);
-        return r.status === 0 ? r.stdout.toString("utf8") : null;
-      },
-      give: (name, data) => {
-        const file = `${BOX_JOB_DIR}/${name}`;
-        box.write(file, data);
-        return file;
-      },
-      runClaude: (args, prompt) => {
-        const r = box.exec(["claude", ...args], { cwd: BOX_WORKTREE, input: prompt, timeoutMs: BUILD_TIMEOUT_MS });
-        return r.status === 0 ? r.stdout.toString("utf8") : null; // fail closed on a non-zero exit
-      },
-      read: (name) => box.read(`${BOX_JOB_DIR}/${name}`, REPORT_LIMIT)?.toString("utf8") ?? null,
-      clean: () => isClean(box),
-      take: () => takeBranch(box, { worktree: from.worktree, branch: from.branch, start }),
-      close: box.close,
-    };
-  } catch (e) {
-    box.close();
-    throw e;
-  }
+  worktreeGit(from.worktree, "fetch", "-q", "origin", from.base);
+  const { box, start, setupProblem, close } = openWithBranch(sbx, spec, from);
+  return {
+    setupProblem,
+    readVersion: () => {
+      const r = box.exec(["claude", "--version"]);
+      return r.status === 0 ? r.stdout.toString("utf8") : null;
+    },
+    give: (name, data) => {
+      const file = `${BOX_JOB_DIR}/${name}`;
+      box.write(file, data);
+      return file;
+    },
+    runClaude: (args, prompt) => {
+      // The limit is in there as well: a command goes on in the sandbox when this process is killed.
+      const r = box.exec(["timeout", "-k", "10", String(BUILD_TIMEOUT_MS / 1000), "claude", ...args], { cwd: WORKSPACE, input: prompt, timeoutMs: BUILD_TIMEOUT_MS + 60_000 });
+      return r.status === 0 ? r.stdout.toString("utf8") : null; // fail closed on a non-zero exit
+    },
+    read: (name) => box.read(`${BOX_JOB_DIR}/${name}`, REPORT_LIMIT)?.toString("utf8") ?? null,
+    clean: () => isClean(box),
+    take: () => takeBranch(box, { worktree: from.worktree, branch: from.branch, start }),
+    close,
+  };
 }

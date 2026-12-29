@@ -42,7 +42,7 @@ import { runBuild } from "../src/build-run.ts";
 import { APPROVE_TIMEOUT_MS } from "../src/approve-launch.ts";
 import { runApprover } from "../src/approve-run.ts";
 import { loadJobConfig, readChecks } from "../src/auto-merge.ts";
-import { openCheckBox } from "../src/check-box.ts";
+import { gateBox } from "../src/check-box.ts";
 import { changedFiles, runGate } from "../src/gate.ts";
 import { jobSandbox } from "../src/job-sandbox.ts";
 import { realSbx, removeSandboxes } from "../src/sandbox.ts";
@@ -72,6 +72,7 @@ import { IllegalMove, recordVerdict, reopen, transition, type Facts } from "../s
 import { JobExists, createJob, jobDir, jobExists, jobId, listJobs, loadChecks, loadWorktreeConfig, mainRoot, newJob, nextAction, readJob, writeJob } from "../src/store.ts";
 import { stubVerdict } from "../src/stubs.ts";
 import { labelledSurfaces, parseSurfaces } from "../src/surfaces.ts";
+import { agentEnv, worktreeGit } from "../src/worktree-git.ts";
 
 class Usage extends Error {}
 
@@ -270,7 +271,7 @@ async function main(argv: string[]): Promise<number> {
         app: sandboxApp(realSbx(), root, n),
         // Async, so the reviewers run side by side; a failed exit or a timeout is never accepted.
         runClaude: (cargs, prompt, cwd) => new Promise((resolve) => {
-          const child = spawn("claude", cargs, { cwd, stdio: ["pipe", "pipe", "ignore"], timeout: REVIEW_TIMEOUT_MS });
+          const child = spawn("claude", cargs, { cwd, env: agentEnv(), stdio: ["pipe", "pipe", "ignore"], timeout: REVIEW_TIMEOUT_MS });
           const out: Buffer[] = [];
           child.stdout.on("data", (d: Buffer) => out.push(d));
           child.on("error", () => resolve(null));
@@ -304,7 +305,7 @@ async function main(argv: string[]): Promise<number> {
         worktree: (issue) => makeWorktree(root, issue),
         clock: () => new Date(),
         runClaude: (cargs, prompt, cwd) => {
-          const p = spawnSync("claude", cargs, { cwd, input: prompt, encoding: "utf8", timeout: APPROVE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+          const p = spawnSync("claude", cargs, { cwd, env: agentEnv(), input: prompt, encoding: "utf8", timeout: APPROVE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
           return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit
         },
         markReady: (pr) => gh.markPrReady(repo, pr, root),
@@ -329,10 +330,7 @@ async function main(argv: string[]): Promise<number> {
         sync: syncBranch,
         // The checks come from the main checkout, never from the branch they judge. They are the ones the mark was read
         // from, so never null here: without them the merge was refused.
-        gate: (wt, round) => runGate({ checks: checks as Checks, worktree: wt, open: () => {
-          const { spec, from } = jobSandbox(root, n, "gate", { path: wt, branch: nameBranch(root, n), base: chain.base });
-          return openCheckBox(realSbx(), spec, from);
-        }, protectedPaths: config.protectedPaths, base: chain.base, round, phase: "pre-merge" }),
+        gate: (wt, round) => runGate({ checks: checks as Checks, worktree: wt, open: gateBox(root, n, { path: wt, branch: nameBranch(root, n), base: chain.base }), protectedPaths: config.protectedPaths, base: chain.base, round, phase: "pre-merge" }),
         push: pushBranch,
         prMergedAt: (pr) => gh.prMergedAt(repo, pr, root),
         clock: () => new Date(),
@@ -403,7 +401,7 @@ async function main(argv: string[]): Promise<number> {
         if (!wt) throw new Usage("build -> gate needs --worktree <path>: the spine looks at the branch, the PR and the tree itself");
         const file = path.join(root, "factory/jobs", jobId(n), BUILD_FILE);
         const report = fs.existsSync(file) ? parseBuildMd(fs.readFileSync(file, "utf8")) : null;
-        const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: wt, encoding: "utf8" }).stdout.trim();
+        const branch = worktreeGit(wt, "rev-parse", "--abbrev-ref", "HEAD");
         if (branch === "" || branch === "HEAD") throw new Usage(`${wt} is not on a branch (detached HEAD); the PR is looked up by branch`);
         facts.build = { ...observeBranch(wt, branch, n, gh.repoOf(root)), report };
       }

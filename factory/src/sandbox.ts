@@ -11,6 +11,7 @@ import path from "node:path";
 import { z } from "zod";
 
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
+import { messageOf } from "./attempt.ts";
 import type { SandboxConfig } from "./schemas.ts";
 
 export interface SbxResult {
@@ -77,8 +78,8 @@ export interface Sandbox {
   keepRunning: (command: string[]) => void;
   /** Makes a port inside reachable on this machine, and from no other. */
   publish: (port: number, hostPort: number) => void;
-  /** Removes it, with everything in it. */
-  close: () => void;
+  /** Removes it, with everything in it. Returns why it is still there, or null. */
+  close: () => string | null;
 }
 
 // Read from the ends of the machine that matter, and no more: a field that is added is no reason to refuse, one that is gone is.
@@ -124,7 +125,7 @@ export function readiness(sbx: SbxHost, agent: SandboxAgent, template: string): 
   const version = sbx.run(["version"]);
   if (version.status !== 0) return [`Docker Sandboxes (\`sbx\`) does not run here: ${said(version)}. docs/build-agent.md says how to set it up`];
   const problems: string[] = [];
-  const check = (look: () => void) => { try { look(); } catch (e) { problems.push(e instanceof Error ? e.message : String(e)); } };
+  const check = (look: () => void) => { try { look(); } catch (e) { problems.push(messageOf(e)); } };
   check(() => {
     const settings = ask(sbx, ["settings", "ls", "--json"], SettingsList);
     for (const [key, why] of Object.entries(MUST_BE_OFF)) {
@@ -198,7 +199,7 @@ export function openSandbox(sbx: SbxHost, spec: SandboxSpec): Sandbox {
     limitNetwork(sbx, name, [...new Set([...(spec.agent === "claude" ? CLAUDE_HOSTS : []), ...REGISTRY_HOSTS[spec.packageManager.name], ...config.allowHosts])]);
   } catch (e) {
     sbx.run(["rm", "--force", name]);
-    throw new Error(`no sandbox: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+    throw new Error(`no sandbox: ${messageOf(e)}`, { cause: e });
   }
 
   const running: (() => void)[] = [];
@@ -228,7 +229,7 @@ export function openSandbox(sbx: SbxHost, spec: SandboxSpec): Sandbox {
     close: () => {
       for (const end of running.splice(0)) end();
       const r = sbx.run(["rm", "--force", name]);
-      if (r.status !== 0) console.error(`the sandbox ${name} is still there: ${said(r)}; run \`sbx rm --force ${name}\``);
+      return r.status === 0 ? null : `the sandbox ${name} is still there: ${said(r)}; run \`sbx rm --force ${name}\``;
     },
   };
 }
@@ -241,7 +242,7 @@ export function removeSandboxes(sbx: SbxHost, root: string, issue: number): stri
       if (exists(sbx, name)) must(sbx, ["rm", "--force", name]);
       return [];
     } catch (e) {
-      return [`the sandbox ${name} may still be there: ${e instanceof Error ? e.message : String(e)}`];
+      return [`the sandbox ${name} may still be there: ${messageOf(e)}`];
     }
   });
 }

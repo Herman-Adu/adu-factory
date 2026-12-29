@@ -73,11 +73,11 @@ nothing to act on.
 
 `reviewer-ui` and `reviewer-ux` look at the branch's page as well as its diff. The app is the one `worktree.config.json` in
 the main checkout describes (`devServer`, `devServers` or `environment`; README), so a branch cannot change the command
-it is run with. The code is `factory/src/page-run.ts` (starting and stopping) and `factory/src/page.ts` (the rules).
+it is run with. The code is `factory/src/app-box.ts` (the app), `factory/src/page-run.ts` (the browser) and `factory/src/page.ts` (the rules).
 
-- **One app per job, for both reviewers.** The engine starts it in the job's worktree. With a `{port}` placeholder each job gets
-  its own port, so two UI reviews can run at once; with a fixed port the second is refused, naming the holder, and can be
-  run again. An app that a killed run left behind is stopped first: it may serve an older round.
+- **One app per job, for both reviewers.** The engine starts it in a sandbox of its own that holds the job's branch (`docs/build-agent.md`,
+  "The sandbox"), and one port on this machine leads to it: the app's own when that is free here, else another. So two UI reviews can
+  run at once, with a fixed port too. The sandbox a killed run left behind is removed first: it may serve an older round.
 - **A browser each.** Playwright's MCP server, pinned in `page-run.ts` and fetched with `npx`, headless, keeping nothing between
   runs. The first review on a machine downloads the browser (about 440 MB with its headless build); later ones check for it in about a second. On
   Linux, Playwright's system libraries must be there already (`npx playwright install-deps`).
@@ -97,14 +97,12 @@ When the page is not looked at, `## Page` says so and why:
 | The repo starts no app | no browser; the review rests on the diff |
 | The change shows on no page, such as a library function | the reviewer says how it knows; the review rests on the diff |
 | The app's start fails, or it does not come up healthy | no browser; the reviewers get `app.log`. They are told to give CHANGES when the branch is the cause, else ESCALATE. The spine records an APPROVE as ESCALATE: nobody saw the page |
-| The start never got to the branch: the port of a `devServer` in use, or taken by another app when the branch's server died, an address another worktree's environment has, or `environment.status` cannot be read, as with no container engine | the run is refused before any spend; free it and run it again |
+| The start never got to the branch: no safe sandbox to be had, two of the app's own services on one port, an `environment` address that is not on localhost, or an `environment.status` that cannot be read, as with no container engine | the run is refused before any spend; put it right and run it again |
 | The page or the browser fails the reviewer | any verdict but APPROVE counts, and says the page was not looked at. An APPROVE is not accepted; running it again asks that reviewer only |
 | A reviewer says it viewed the page, and its screenshots are missing, unreadable or not at both widths | not accepted; running it again asks that reviewer only |
-| The app does not stop, or something still holds its port | the verdicts stand; the command names it and exits 1 |
+| The app's sandbox cannot be removed | the verdicts stand; the command names it and exits 1 |
 
-A container port that is fixed in the repo's own `start` is the one clash that is not refused: the command fails as a broken build does, and
-nothing but its output tells them apart. The reviewers judge it. `app.log` then also lists what is up in the other worktrees, they are told to
-give ESCALATE for a cause outside the branch, and a person sends the job back. A `start` that takes its ports from the worktree avoids it.
+Containers that `environment.start` runs are inside the job's sandbox, so their ports and names clash with no other job's.
 
 ## From round 2: a reviewer settles its own earlier findings
 

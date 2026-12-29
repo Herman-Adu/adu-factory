@@ -9,11 +9,12 @@ import path from "node:path";
 
 import { readPackageManager, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { loadProjectAgents } from "./addenda.ts";
+import { messageOf } from "./attempt.ts";
 import { BUILD_FILE, PR_FILE, parseBuildMd, parsePrText, type BuildFacts } from "./build.ts";
-import { BOX_JOB_DIR, BOX_WORKTREE, type BuildBox } from "./build-box.ts";
+import { BOX_JOB_DIR, type BuildBox } from "./build-box.ts";
 import { buildArgs, buildPrompt, feedbackFiles, type WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
-import type { Taken } from "./code-box.ts";
+import { WORKSPACE, type Taken } from "./code-box.ts";
 import { protectedViolations } from "./gate.ts";
 import { personFeedback } from "./human.ts";
 import { INPUT_FILE, saveRawResult } from "./intake-result.ts";
@@ -49,8 +50,6 @@ export function acceptBuildRun(run: unknown): { ok: true } | { ok: false; reason
   if (r["is_error"] !== false) return { ok: false, reason: "the run reported is_error" };
   return { ok: true };
 }
-
-const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** The previous report is kept under a name no later round overwrites, so a fresh build.md is always this round's. */
 function archivePrevious(jobDir: string): void {
@@ -94,7 +93,7 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
       if (fs.existsSync(earlierPr)) give(earlierPr);
       const agentsFile = opened.give("agents.json", agentsJson(agent, config));
       const prompt = buildPrompt({
-        issue, round: launched.round, worktree: BOX_WORKTREE, branch: wt.branch, base: wt.base, jobDir: BOX_JOB_DIR, inputFile: give(inputFile),
+        issue, round: launched.round, worktree: WORKSPACE, branch: wt.branch, base: wt.base, jobDir: BOX_JOB_DIR, inputFile: give(inputFile),
         reportFile: `${BOX_JOB_DIR}/${BUILD_FILE}`, prFile: `${BOX_JOB_DIR}/${PR_FILE}`, config, checks,
         setupLog: opened.setupProblem === null ? null : opened.give("setup.log", opened.setupProblem),
         feedback: feedbackFiles(jobDir, launched.round).map(give), personFeedback: personFeedback(jobDir).map(give),
@@ -129,7 +128,11 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
 
     // A push starts the workflows of what is pushed, so a branch that changes a protected path is not pushed at all. The builder was
     // told to stop there, so it is taken as if it had.
-    const touched = report.status === "READY" && taken.ok ? protectedViolations(deps.changed(wt), config.protectedPaths) : [];
+    let touched: string[] = [];
+    let unread: string | null = null; // the run was paid for, so not knowing stops the push and not the record
+    if (report.status === "READY" && taken.ok) {
+      try { touched = protectedViolations(deps.changed(wt), config.protectedPaths); } catch (e) { unread = messageOf(e); }
+    }
     const status = touched.length > 0 ? "BLOCKED" : report.status;
 
     const at = deps.clock();
@@ -156,7 +159,7 @@ export function runBuild(root: string, issue: number, config: Config, checks: Ch
       if (problems.length > 0) problem = problems.join("; ");
       next = transition(next, "needs-human", config, "builder", at, reason === undefined ? {} : { reason });
     } else {
-      refused = publish(opened, taken, wt);
+      refused = unread === null ? publish(opened, taken, wt) : `nothing was pushed: what the branch changes could not be read: ${unread}`;
       if (refused === null) {
         const facts: BuildFacts = { ...deps.observe(wt.path, wt.branch, issue), report };
         refused = refusal(next, "gate", config, { build: facts });

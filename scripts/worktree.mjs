@@ -550,7 +550,7 @@ async function removeTree(root, branch) {
   await stopEnvironmentForRemoval(cfg.environment, path.resolve(tree.path));
   fs.rmSync(path.join(tree.path, LOG_FILE), { force: true }); // our own state must not block removal
   // No --force: a dirty tree is refused, never destroyed.
-  const dirty = git(["-C", tree.path, "status", "--porcelain"], root);
+  const dirty = gitWithoutHooks(tree.path, ["status", "--porcelain"], UNCAPPED).trim(); // a status that writes the index sets one off
   if (dirty) die(`${tree.path} has uncommitted or untracked files; commit or remove them first:
 ${dirty}`);
   // Before anything deletes: on Windows git would follow them out of the worktree.

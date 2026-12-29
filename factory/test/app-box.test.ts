@@ -135,6 +135,20 @@ if (cmd === "status") console.log(JSON.stringify({ up: fs.existsSync("up"), serv
     assert.deepEqual(r.sbx.names(), []);
   });
 
+  it("a stop that cannot remove the sandbox throws and names it, and a start that failed still says why first", async () => {
+    const [port] = (await freePorts(1)) as [number];
+    const r = repo({ devServer: { command: ["node", serves('"x"'), "{port}"], port } });
+    assert.equal((await r.start()).kind, "up");
+    r.sbx.broken = (command) => command.startsWith("rm ");
+    assert.throws(() => r.app.stop(r.log), /factory-7-app-\w+ is still there.*sbx rm --force/);
+    r.sbx.broken = () => false;
+    r.sbx.run(["rm", "--force", r.sbx.names()[0] as string]);
+
+    const unreadable = repo(environment(`if (process.argv[2] !== "stop") { console.error("no container engine"); process.exit(1); }`));
+    unreadable.sbx.broken = (command) => command.startsWith("rm ");
+    await assert.rejects(unreadable.start(), /environment\.start[\s\S]*and then: .*is still there/);
+  });
+
   it("a repo that starts no app needs no browser, no sandbox, and has nothing to stop", async () => {
     const r = repo({});
     assert.deepEqual(await r.start(), { kind: "none" });

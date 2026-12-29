@@ -58,7 +58,7 @@ export interface BuildFacts {
   pushed: boolean;
   /** The open PR for the branch, or null. `closes` is whether its body closes this issue. */
   pr: { number: number; draft: boolean; closes: boolean } | null;
-  /** `git status --porcelain` printed nothing, in the worktree and where the builder worked. */
+  /** `git status --porcelain` printed nothing. Where the builder worked was looked at before the push. */
   treeClean: boolean;
 }
 

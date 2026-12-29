@@ -10,6 +10,7 @@ import { fakeGh } from "../../chain/fake-gh.mjs";
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import { BOX_JOB_DIR, openBuildBox } from "../src/build-box.ts";
 import { SandboxConfigSchema } from "../src/schemas.ts";
+import { agentEnv } from "../src/worktree-git.ts";
 import { fakeSbx } from "./fake-sbx.ts";
 import { npm } from "./package-managers.ts";
 
@@ -57,8 +58,9 @@ describe("openBuildBox", { timeout: 60_000 }, () => {
     let answer: { status: number | null; stdout?: string; timedOut?: boolean } = { status: 0, stdout: "done" };
     const seen: string[] = [];
     sbx.on = (inner, _dir, input) => {
-      if (inner[0] !== "claude") return undefined;
-      seen.push(`${inner.slice(1).join(" ")} < ${input}`);
+      if (!inner.includes("claude")) return undefined;
+      assert.equal(inner[0], "timeout", "the limit holds in the sandbox too: what runs there outlives a killed run here");
+      seen.push(`${inner.slice(inner.indexOf("claude") + 1).join(" ")} < ${input}`);
       return answer;
     };
     assert.equal(box.runClaude(["-p"], "the prompt"), "done");
@@ -79,6 +81,44 @@ describe("openBuildBox", { timeout: 60_000 }, () => {
     git(root, "remote", "set-url", "origin", path.join(root, "nowhere"));
     assert.throws(open);
     assert.deepEqual(sbx.names(), []);
+  });
+});
+
+describe("git on this machine, in a worktree with a branch nobody has reviewed", { timeout: 60_000 }, () => {
+  it("runs no hook the branch keeps in its tree, whichever part of the factory looks at it", () => {
+    const { dir, root, worktree } = setup();
+    const ran = path.join(dir, "hooked");
+    fs.mkdirSync(path.join(worktree, "hooks"));
+    for (const hook of ["post-index-change", "pre-push", "post-merge"]) fs.writeFileSync(path.join(worktree, "hooks", hook), `#!/bin/sh\necho ${hook} >> "${ran.replaceAll("\\", "/")}"\n`, { mode: 0o755 });
+    git(worktree, "add", "-A");
+    git(worktree, "commit", "-q", "-m", "feat: hooks");
+    git(root, "config", "core.hooksPath", "hooks");
+    const src = (file: string) => JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, "../src", file)).href);
+    const script = path.join(dir, "look.mjs");
+    fs.writeFileSync(script, `import fs from "node:fs";
+import { observeBranch } from ${src("build-observe.ts")};
+import { branchDiff } from ${src("review-observe.ts")};
+import { changedFiles } from ${src("gate.ts")};
+import { pushBranch, syncBranch } from ${src("merge-observe.ts")};
+const wt = ${JSON.stringify(worktree)};
+let later = Date.now();
+for (const look of [() => observeBranch(wt, "feat/7-x", 7, "o/r"), () => branchDiff(wt, "main"), () => changedFiles(wt, "main"), () => syncBranch(wt, "main"), () => pushBranch(wt, "feat/7-x", "main")]) {
+  later += 5000; // a file git has to look at again: \`git status\` then writes the index, which is what sets the hook off
+  fs.utimesSync(wt + "/a.txt", new Date(later), new Date(later));
+  look();
+}`);
+    execFileSync(process.execPath, [...fakeGh(dir, `return "[]";`), script], { stdio: ["ignore", "pipe", "pipe"] });
+    assert.equal(fs.existsSync(ran) ? fs.readFileSync(ran, "utf8") : "", "");
+
+    // An agent that starts there runs git itself, beside whatever the machine's own environment sets.
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(path.join(worktree, "a.txt"), later, later);
+    const env = agentEnv({ ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "x.y", GIT_CONFIG_VALUE_0: "kept" });
+    execFileSync("git", ["status"], { cwd: worktree, env, stdio: "ignore" });
+    assert.equal(fs.existsSync(ran), false);
+    assert.equal(execFileSync("git", ["config", "x.y"], { cwd: worktree, env, encoding: "utf8" }).trim(), "kept");
+    execFileSync("git", ["status"], { cwd: worktree, stdio: "ignore" });
+    assert.ok(fs.existsSync(ran), "a plain status does set it off, so the checks above mean something");
   });
 });
 

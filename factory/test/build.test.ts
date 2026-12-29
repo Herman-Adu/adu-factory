@@ -600,6 +600,7 @@ describe("runBuild", () => {
       [(s) => { s.box.clean = () => false; }, /did not commit/],
       [(s) => { s.box.take = () => ({ ok: false, reason: "its history was rewritten" }); }, /rewritten/],
       [(s) => { const { read } = s.box; s.box.read = (n) => (n === "pr-body.md" ? "Closes #7" : read(n)); }, /TITLE: /],
+      [(s) => { s.deps.changed = () => { throw new Error("git printed too much"); }; }, /git printed too much/],
       [(s) => { s.deps.publish = () => { throw new Error("the remote refused it"); }; }, /the remote refused it/],
     ];
     for (const [spoil, why] of cases) {

@@ -14,7 +14,7 @@ reads the report, and records the outcome. The ticket reaches the builder as a f
 
 ## The sandbox
 
-The branch's code never runs on the machine that holds your logins. The builder, the gate's checks and the app of a page review
+No command of the branch runs on the machine that holds your logins. The builder, the gate's checks and the app of a page review
 each run in a [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) of their own (`sbx`, a microVM), made for that one run and
 removed after it. `src/sandbox.ts` is the only file that runs `sbx`; `src/code-box.ts` moves the branch in and out.
 
@@ -31,10 +31,12 @@ removed after it. `src/sandbox.ts` is the only file that runs `sbx`; `src/code-b
 - **The network is a list.** The package registry of the repo's package manager, plus `sandbox.allowHosts`. The builder also reaches
   `api.anthropic.com` and `platform.claude.com`; the checks and the app do not, and their sandbox is not signed in to Claude.
   What the agent's own kit opens beyond that is denied, and the result is read back before the branch goes in.
-- **No sandbox, no run.** When this machine is not set up, or the sandbox is not as asked, `build-run`, `review-run` and `job merge` refuse
-  with the command that puts it right, and `bin/gate` exits 3. Nothing is recorded and nothing falls back to the host.
+- **No sandbox, no run.** When this machine is not set up, or the sandbox is not as asked, `build-run` and `review-run` refuse
+  with the command that puts it right, and `bin/gate` exits 3: nothing is recorded. `job merge` pushes and merges nothing and hands the job to a
+  person (`needs-human`) with the same reason. Nothing falls back to the host.
 
-The reviewers, intake and the approver stay on the host: they have no Bash, and read files only.
+The reviewers, intake and the approver stay on the host: they have no Bash, and read files only. git runs in the job's worktree here too, always with
+hooks and fsmonitor off (`src/worktree-git.ts`): a repo can keep its hooks in the tree, and even `git status` can set one off.
 
 ### In `factory/config.json`
 
@@ -168,8 +170,8 @@ What the runs showed:
 
 - **A defect, found and fixed.** Run #14 finished the code, then was denied `gh pr create`: the
   permission check refuses a multi-line `--body` with a `#` heading, and with prompts off nobody can
-  approve it. The builder now writes the body to the job folder and uses `--body-file`, and checks for a
-  PR with `gh pr view` because `gh pr list` is not allowed. Every run after it opened its draft PR.
+  approve it. The builder then wrote the body to a file and passed that, and every run after it opened its
+  draft PR. Since #189 the builder writes the text only, and the spine opens the PR.
 - **Intake guards the front door.** The protected-path ticket was sent back as NEEDS-INFO twice (the
   path, then the surface label: `.github/` reads as `infra`). It reached the builder only after the
   author said the path was deliberate and relabelled it. Intake cost $0.23 across those three runs.
@@ -210,6 +212,11 @@ reply, a log kept per round. Differences:
 - The builder's sandbox is signed in to Claude, because the builder is Claude. The login itself stays on the host and `sbx` adds it on the way
   out, but code the builder runs can still ask Claude things at your cost while the sandbox is up, and could send what is in the sandbox there.
 - An allowed host is allowed by name. Code in a sandbox can send the branch's own files to any host on the list, the package registry included.
+- **The page of a UI review runs in a browser on this machine.** Its server is in the sandbox; its scripts run in a headless Chromium of the reviewer,
+  with no login and nothing kept. Playwright limits what it requests to the app's origins and says that this is no security boundary: a redirect gets
+  past it, so a page could reach an outside host, or another server on this machine, which the sandbox's list would refuse.
+- A sandbox is removed when its run ends. A run that is killed leaves it, and what runs in it goes on: a builder until its budget or its time limit,
+  which hold in there too. The job's next run of the same kind removes it, and so does the end of the job; `sbx ls` shows it as `factory-<issue>-...`.
 - What the builder did not commit is lost with its sandbox. A run killed partway loses its commits too: they are brought out when it ends.
 - Commits made in a sandbox are not signed: no signing key goes in. A repo whose rules require signed commits cannot take them.
 - The app of a page review must be on localhost. An `environment` whose status gives another host, such as `https://wt7.test`, is refused: a

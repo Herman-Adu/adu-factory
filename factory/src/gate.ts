@@ -1,7 +1,6 @@
 // The deterministic brake. Checks come from the MAIN checkout's checks.json, so
 // a branch cannot edit the checks it is judged by; any change to a protected
 // path fails the gate outright. The checks run the branch's own code, so they run in a sandbox (check-box.ts) and never here.
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -9,6 +8,7 @@ import type { CheckBox } from "./check-box.ts";
 import { globToRegExp } from "./glob.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
 import type { Checks, GateResult } from "./schemas.ts";
+import { rawWorktreeGit } from "./worktree-git.ts";
 
 export function protectedViolations(files: string[], patterns: string[]): string[] {
   const res = patterns.map(globToRegExp);
@@ -25,10 +25,7 @@ export const changedFiles = (worktree: string, base: string): string[] => change
 
 /** The same, against where the branch left any ref. */
 export function changedSince(worktree: string, ref: string): string[] {
-  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `${ref}...HEAD`], {
-    cwd: worktree, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  });
-  return out.split("\0").filter(Boolean);
+  return rawWorktreeGit(worktree, "diff", "--name-only", "--no-renames", "-z", `${ref}...HEAD`).split("\0").filter(Boolean);
 }
 
 const tailOf = (text: string) => text.trimEnd().split(/\r?\n/).slice(-30).join("\n").slice(-2000);

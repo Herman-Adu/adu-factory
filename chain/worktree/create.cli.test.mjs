@@ -117,6 +117,24 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(read(log)).not.toContain("feat-7-x");
   });
 
+  it("removes a worktree without setting off a hook the branch keeps in its tree", () => {
+    configure({});
+    git(repo, "config", "core.hooksPath", "hooks");
+    fs.mkdirSync(inRepo("hooks"));
+    const ran = path.join(base, "hooked.txt");
+    fs.writeFileSync(inRepo("hooks/post-index-change"), `#!/bin/sh\ntouch "${ran.replaceAll("\\", "/")}"\n`, { mode: 0o755 });
+    git(repo, "add", "-f", "hooks");
+    git(repo, "commit", "-q", "-m", "hooks");
+    git(repo, "push", "-q", "origin", "main");
+    expect(create("--no-setup").status).toBe(0);
+    // What a build leaves: a file git has to look at again, after which `git status` writes the index.
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(inTree("hooks/post-index-change"), later, later);
+    fs.rmSync(ran, { force: true }); // from the commit above
+    expect(run("remove", "feat/7-x").status).toBe(0);
+    expect(fs.existsSync(ran)).toBe(false);
+  });
+
   it("refuses a flag it does not know, and makes nothing", () => {
     configure({});
     for (const args of [["--recopi"], ["main", "--recopi"]]) {

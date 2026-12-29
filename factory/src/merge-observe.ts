@@ -1,11 +1,8 @@
 // The git half of `job merge`: bring the branch up to date with the base, and push it. The only place the
 // merge touches git; the rules (merge.ts) take it as injected functions. Nothing is forced, and only the
 // job's own branch is ever pushed.
-import { gitWithoutHooks } from "../../scripts/worktree/git.mjs";
 import type { SyncResult } from "./merge.ts";
-
-/** With no hook: a repo can keep its hooks in the tree, and then a merge or a push here would run the branch's own code. */
-const git = (cwd: string, ...args: string[]): string => gitWithoutHooks(cwd, args, { timeout: 10 * 60_000 }).trim();
+import { worktreeGit as git } from "./worktree-git.ts";
 
 const stderrOf = (e: unknown): string => {
   const err = e as { stderr?: unknown; stdout?: unknown; message?: unknown };
