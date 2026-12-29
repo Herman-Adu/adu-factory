@@ -120,7 +120,7 @@ describe("an installed repo", () => {
     const held = at("factory/jobs/issue-7/gate.lock");
     fs.writeFileSync(held, JSON.stringify({ pid: process.pid }));
     const r = node(target, "factory/bin/gate.ts", "7", target);
-    assert.equal(r.code, 1);
+    assert.equal(r.code, 3, "1 would send the job back to build for checks that never ran");
     assert.match(r.out, /another run holds .*gate\.lock/);
     assert.ok(fs.existsSync(held));
     fs.rmSync(held);
@@ -131,7 +131,7 @@ describe("an installed repo", () => {
   describe("a repo from when the factory had its own worktree engine", () => {
     const OLD = "factory/worktree.json";
     const CONFIG = "worktree.config.json";
-    const RETIRED = ["factory/bin/worktree.ts", "factory/src/worktree.ts", "factory/src/sweep.ts"];
+    const RETIRED = ["factory/bin/worktree.ts", "factory/src/worktree.ts", "factory/src/sweep.ts", "factory/src/guard.ts"];
     const config = () => JSON.parse(fs.readFileSync(at(CONFIG), "utf8")) as Record<string, unknown>;
     const refused = (why: RegExp) => {
       const before = fs.readFileSync(at("factory.lock.json"), "utf8");

@@ -160,8 +160,8 @@ function checkWorktreeConfig(project: string): { retirement: Retirement | null; 
 const { retirement, config: chainConfig } = checkWorktreeConfig(target);
 
 const keepIfPresent = ["factory/config.json", CHECKS, CONVENTIONS];
-/** Shipped before the factory ran on the chain's engine. They would not even load now, and the copy below deletes nothing. */
-const RETIRED = ["factory/bin/worktree.ts", "factory/src/worktree.ts", "factory/src/sweep.ts"];
+/** Shipped once: the factory's own worktree engine, and the guard on the job records from before the sandbox. Nothing uses them, and the copy below deletes nothing. */
+const RETIRED = ["factory/bin/worktree.ts", "factory/src/worktree.ts", "factory/src/sweep.ts", "factory/src/guard.ts"];
 
 // Everything copied must be real files in the pinned commit: a symlink would be copied
 // as a link (or followed) and bring in content the SHA below does not describe. That
