@@ -42,7 +42,7 @@ const hooksOff = (dir) => [
 
 /**
  * That, and the programs the config names for the files a branch picks in its own `.gitattributes`: a filter does nothing (so Git LFS
- * leaves its pointers), and git's own three-way merge stands in for a merge driver. The config is the owner's, but what it names can be a script in the tree.
+ * leaves its pointers), and git's own three-way merge stands in for a merge driver, with a conflict for a file it cannot merge, such as a binary one. The config is the owner's, but what it names can be a script in the tree.
  * A diff program has no such switch: `git diff` takes `--no-ext-diff --no-textconv`.
  * @returns {GitConfig}
  */
@@ -50,7 +50,7 @@ export const programsOff = (dir) => [
   ...hooksOff(dir),
   ...configured(dir, "^filter\\..*\\.(clean|smudge|process)$").map((key) => [key, ""]),
   ...configured(dir, "^filter\\..*\\.required$").map((key) => [key, "false"]),
-  ...configured(dir, "^merge\\..*\\.driver$").map((key) => [key, "git merge-file -q %A %O %B"]),
+  ...configured(dir, "^merge\\..*\\.driver$").map((key) => [key, "git merge-file -q %A %O %B || exit 1"]),
 ];
 
 /**

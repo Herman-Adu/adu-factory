@@ -156,6 +156,22 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(git(tree, "status", "--porcelain") ?? "").toBe("");
   });
 
+  it("checks out what a killed create left without files, with either flag, and never a worktree somebody else made that way", () => {
+    configure({});
+    git(repo, "branch", "feat/7-x");
+    const add = (...lock) => git(repo, "worktree", "add", "-q", "--no-checkout", ...lock, tree, "feat/7-x");
+    for (const flags of [[], ["--no-setup"]]) {
+      add("--lock", "--reason", "worktree.mjs create has not finished its copies");
+      expect(create(...flags).status).toBe(0);
+      expect(git(tree, "status", "--porcelain") ?? "").toBe("");
+      expect(run("remove", "feat/7-x").status).toBe(0);
+    }
+    add();
+    fs.writeFileSync(inTree("tracked.txt"), "a person's work");
+    create("--no-setup");
+    expect(read(inTree("tracked.txt"))).toBe("a person's work");
+  });
+
   it("refuses a flag it does not know, and makes nothing", () => {
     configure({});
     for (const args of [["--recopi"], ["main", "--recopi"]]) {

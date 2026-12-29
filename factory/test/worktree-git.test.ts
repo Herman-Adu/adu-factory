@@ -126,6 +126,21 @@ describe("git on this machine, in a worktree with a branch nobody has reviewed",
     assert.equal(fs.readFileSync(path.join(worktree, "b.txt"), "utf8").replaceAll("\r", ""), lines("main", "branch"));
   });
 
+  it("says a binary file that both sides changed is a conflict, when its merge driver is not run", () => {
+    const { dir, root, worktree } = setup({ ".gitattributes": "*.txt merge=own\n", "a.txt": Buffer.from([0, 1]) });
+    git(worktree, "rm", "-q", "a.txt");
+    fs.writeFileSync(path.join(worktree, "a.txt"), Buffer.from([0, 1, 2]));
+    git(worktree, "add", "-A");
+    git(worktree, "commit", "-q", "-m", "feat: binary");
+    fs.writeFileSync(path.join(root, "a.txt"), Buffer.from([0, 3]));
+    git(root, "commit", "-q", "-am", "chore: binary");
+    git(root, "push", "-q", "origin", "main");
+    git(root, "config", "merge.own.driver", "exit 0");
+    const [, , , synced] = lookAt(dir, worktree) as [unknown, unknown, unknown, { ok: boolean; reason?: string }];
+    assert.equal(synced.ok, false);
+    assert.match(synced.reason ?? "", /CONFLICT.*a\.txt/);
+  });
+
   it("runs no program of the branch that is named like one of ours: Windows looks in the current folder first", { skip: process.platform !== "win32" && "Windows only" }, () => {
     const other = fs.readFileSync(path.join(process.env["SystemRoot"] ?? "C:/Windows", "System32/whoami.exe"));
     const { dir, worktree } = setup({ "git.exe": other, "gh.exe": other, "claude.exe": other });

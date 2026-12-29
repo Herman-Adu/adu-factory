@@ -220,7 +220,7 @@ reply, a log kept per round. Differences:
   which hold in there too. The job's next run of the same kind removes it, and so does the end of the job; `sbx ls` shows it as `factory-<issue>-...`.
 - **Git LFS files stay pointers** in the job's worktree, and nothing brings their content into a sandbox: LFS is a filter, and it takes its server from a file in the branch.
   So a new file that LFS should hold is committed whole, unless the template has git-lfs, and then its content is not uploaded. A worktree a person set up
-  shows its LFS files as changed once a job takes it over, and the job is refused: remove that worktree first.
+  can show its LFS files as changed once a job takes it over, and the job then stops on uncommitted changes: remove that worktree first.
   A merge driver does not run either: git's own merge takes its place, and what that cannot merge goes to `needs-human`.
 - What the builder did not commit is lost with its sandbox. A run killed partway loses its commits too: they are brought out when it ends.
 - Commits made in a sandbox are not signed: no signing key goes in. A repo whose rules require signed commits cannot take them.

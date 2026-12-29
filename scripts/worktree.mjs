@@ -43,7 +43,7 @@ import { askMergeMethod } from "./worktree/merge-method.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { unlinkOutward } from "./worktree/links.mjs";
-import { gitPath, gitWithoutHooks, gitWithoutPrograms } from "./worktree/git.mjs";
+import { gitPath, gitRaw, gitWithoutHooks, gitWithoutPrograms } from "./worktree/git.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { beforePull, installAfterPull } from "./worktree/dependencies.mjs";
 import { holdsCommit, recordedGates, recordGate, reviewedCommit, snapshot, throughBaseMerges } from "./worktree/record.mjs";
@@ -203,9 +203,16 @@ async function create(...args) {
 const filesOnlyMark = (dir) => gitPath(dir, "chain-files-only");
 const isFilesOnly = (dir) => fs.existsSync(filesOnlyMark(dir));
 
+/**
+ * The checkout a --no-setup create still owes, also one that was killed: only in a worktree create itself made, and one with no index,
+ * where nothing was checked out yet. `run` works inside the worktree, where the config that applies to its branch only is seen.
+ */
+function checkOutOwed(root, dir, run) {
+  if (owesCopies(root, dir) && !fs.existsSync(gitPath(dir, "index"))) run(dir, ["reset", "-q", "--hard", "--no-recurse-submodules"], UNCAPPED);
+}
+
 function filesOnly(root, dir) {
-  // From inside the worktree, where the config that applies to its branch only is seen. Without an index nothing was checked out yet.
-  if (!fs.existsSync(gitPath(dir, "index"))) gitWithoutPrograms(dir, ["reset", "-q", "--hard", "--no-recurse-submodules"], UNCAPPED);
+  checkOutOwed(root, dir, gitWithoutPrograms);
   fs.writeFileSync(filesOnlyMark(dir), "");
   unlock(root, dir);
   console.log(dir);
@@ -213,6 +220,7 @@ function filesOnly(root, dir) {
 
 /** `overwrite`: whether a `copy` file replaces the one the worktree has. */
 function setup(cfg, root, dir, { overwrite }) {
+  checkOutOwed(root, dir, gitRaw);
   fs.rmSync(filesOnlyMark(dir), { force: true });
   for (const rel of cfg.copy ?? []) {
     const src = path.join(root, rel);
