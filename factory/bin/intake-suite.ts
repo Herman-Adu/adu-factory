@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { messageOf } from "../src/attempt.ts";
 import { hashAgentsDir, loadAgents } from "../src/agents.ts";
 import { agentsJson, intakeArgs, intakePrompt, lastResult, scoreRun, summarise, type Expect, type RunScore } from "../src/intake-launch.ts";
 import { writeAgentInput } from "../src/intake-result.ts";
@@ -85,4 +86,4 @@ function main(): number {
   return 0;
 }
 
-try { process.exitCode = main(); } catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1; }
+try { process.exitCode = main(); } catch (e) { console.error(messageOf(e)); process.exitCode = 1; }

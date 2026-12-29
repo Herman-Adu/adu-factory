@@ -76,7 +76,7 @@ the main checkout describes (`devServer`, `devServers` or `environment`; README)
 it is run with. The code is `factory/src/app-box.ts` (the app), `factory/src/page-run.ts` (the browser) and `factory/src/page.ts` (the rules).
 
 - **One app per job, for both reviewers.** The engine starts it in a sandbox of its own that holds the job's branch (`docs/build-agent.md`,
-  "The sandbox"), and one port on this machine leads to it: the app's own when that is free here, else another. So two UI reviews can
+  "The sandbox"), and a port on this machine leads to each of its services: the service's own when that is free here, else another. So two UI reviews can
   run at once, with a fixed port too. The sandbox a killed run left behind is removed first: it may serve an older round.
 - **A browser each.** Playwright's MCP server, pinned in `page-run.ts` and fetched with `npx`, headless, keeping nothing between
   runs. The first review on a machine downloads the browser (about 440 MB with its headless build); later ones check for it in about a second. On
@@ -100,7 +100,7 @@ When the page is not looked at, `## Page` says so and why:
 | The start never got to the branch: no safe sandbox to be had, two of the app's own services on one port, an `environment` address that is not on localhost, or an `environment.status` that cannot be read, as with no container engine | the run is refused before any spend; put it right and run it again |
 | The page or the browser fails the reviewer | any verdict but APPROVE counts, and says the page was not looked at. An APPROVE is not accepted; running it again asks that reviewer only |
 | A reviewer says it viewed the page, and its screenshots are missing, unreadable or not at both widths | not accepted; running it again asks that reviewer only |
-| The app's sandbox cannot be removed | the verdicts stand; the command names it and exits 1 |
+| The app's sandbox cannot be removed, or what the app printed cannot be read | the verdicts stand; the command says which and exits 1 |
 
 Containers that `environment.start` runs are inside the job's sandbox, so their ports and names clash with no other job's.
 

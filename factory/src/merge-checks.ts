@@ -8,6 +8,7 @@
 // Why a poll and not GitHub auto-merge: enabling auto-merge is GraphQL-only (`enablePullRequestAutoMerge`;
 // REST has no endpoint), and the factory keeps GraphQL to the one call REST cannot make. v2's `job merge`
 // calls `gh pr merge` straight after the gate and does not wait; ours waits, and fails closed.
+import { messageOf } from "./attempt.ts";
 import { checksReader, type ChecksVerdict, type GhReader } from "../../scripts/worktree/checks.mjs";
 import { checksLimitMs, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import type { MergeDeps } from "./merge.ts";
@@ -59,7 +60,7 @@ export function waitForChecks(deps: ChecksDeps, timeoutMs = CHECKS_TIMEOUT_MS, i
       failedReads = 0;
     } catch (e) {
       failedReads += 1;
-      if (failedReads >= MAX_FAILED_READS || deps.now() >= deadline) return { ok: false, reason: `could not read the checks: ${e instanceof Error ? e.message : String(e)}` };
+      if (failedReads >= MAX_FAILED_READS || deps.now() >= deadline) return { ok: false, reason: `could not read the checks: ${messageOf(e)}` };
       deps.sleep(intervalMs);
       continue;
     }
@@ -67,7 +68,7 @@ export function waitForChecks(deps: ChecksDeps, timeoutMs = CHECKS_TIMEOUT_MS, i
     if (v.state === "fail" || (v.state === "cancelled" && deps.rerun === undefined)) return { ok: false, reason: `the required checks did not pass: ${v.reason}` };
     if (v.state === "cancelled" && !rerunDone) {
       rerunDone = true;
-      try { deps.rerun?.(v.names); } catch (e) { return { ok: false, reason: `could not re-run the cancelled check: ${e instanceof Error ? e.message : String(e)}` }; }
+      try { deps.rerun?.(v.names); } catch (e) { return { ok: false, reason: `could not re-run the cancelled check: ${messageOf(e)}` }; }
     }
     // After the one re-run a cancelled read may be the old attempt, so it waits like a pending check until the cap.
     if (deps.now() >= deadline) {

@@ -2,6 +2,7 @@
 //
 // Runs the MAIN checkout's checks.json on the job's branch, in a sandbox, and records
 // the result on the job. Exit 0 pass, 1 fail, 2 usage, 3 the checks did not run: nothing is recorded.
+import { messageOf } from "../src/attempt.ts";
 import { gateBox } from "../src/check-box.ts";
 import { runGate, withGateLock, writeGateReport } from "../src/gate.ts";
 import { recordGate } from "../src/stages.ts";
@@ -44,7 +45,7 @@ if (!/^[0-9]+$/.test(issueArg ?? "") || !worktree || (phase !== "pre-review" && 
     console.log(result.passed ? "gate: passed" : "gate: failed");
     process.exitCode = result.passed ? 0 : 1;
   } catch (e) {
-    console.error(`gate: the checks did not run, nothing recorded: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`gate: the checks did not run, nothing recorded: ${messageOf(e)}`);
     process.exitCode = 3;
   }
 }

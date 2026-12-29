@@ -43,7 +43,7 @@ import { askMergeMethod } from "./worktree/merge-method.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { unlinkOutward } from "./worktree/links.mjs";
-import { gitPath, gitWithoutHooks } from "./worktree/git.mjs";
+import { gitPath, gitWithoutHooks, gitWithoutPrograms } from "./worktree/git.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { beforePull, installAfterPull } from "./worktree/dependencies.mjs";
 import { holdsCommit, recordedGates, recordGate, reviewedCommit, snapshot, throughBaseMerges } from "./worktree/record.mjs";
@@ -155,8 +155,8 @@ async function create(...args) {
   if (noDiffIssue(root, number)) die(`#${number} is labelled \`${NO_DIFF_LABEL}\`: its result goes on the issue, so it gets no worktree. If it does change the repo, take the label off and re-run`, 3);
   const dir = worktreeDir(root, branch);
   const bare = parsed.values["no-setup"];
-  // A repo can keep its hooks in the tree, and then a checkout runs the branch's own.
-  const addTree = (args) => (bare ? gitWithoutHooks(root, args, UNCAPPED) : git(args, root, UNCAPPED));
+  // A repo can keep its hooks and filters in the tree, and then a checkout runs the branch's own.
+  const addTree = (args) => (bare ? gitWithoutPrograms(root, args, UNCAPPED) : git(args, root, UNCAPPED));
   const ready = (at, options) => (bare ? filesOnly(root, at) : setup(cfg, root, at, options));
 
   const trees = listTrees(root);
@@ -550,14 +550,16 @@ async function removeTree(root, branch) {
   await stopEnvironmentForRemoval(cfg.environment, path.resolve(tree.path));
   fs.rmSync(path.join(tree.path, LOG_FILE), { force: true }); // our own state must not block removal
   // No --force: a dirty tree is refused, never destroyed.
-  const dirty = gitWithoutHooks(tree.path, ["status", "--porcelain"], UNCAPPED).trim(); // a status that writes the index sets one off
+  // Its hooks and filters can be the branch's own, and a status sets them off. A person's tree needs its filters: they made the files it has.
+  const quietGit = isFilesOnly(tree.path) ? gitWithoutPrograms : gitWithoutHooks;
+  const dirty = quietGit(tree.path, ["status", "--porcelain"], UNCAPPED).trim();
   if (dirty) die(`${tree.path} has uncommitted or untracked files; commit or remove them first:
 ${dirty}`);
   // Before anything deletes: on Windows git would follow them out of the worktree.
   unlinkOutward(tree.path, (link) => console.error(`worktree: unlinked ${link}, which leads out of the worktree; what it leads to is kept`));
   unlock(root, tree.path);
   try {
-    gitWithoutHooks(root, ["worktree", "remove", tree.path], { hooksOf: tree.path, ...UNCAPPED });
+    quietGit(root, ["worktree", "remove", tree.path], { of: tree.path, ...UNCAPPED });
   } catch (e) {
     // On Windows git can unregister the tree and then fail to delete a directory a
     // just-killed dev server still holds. Once unregistered, finish the delete with retries.

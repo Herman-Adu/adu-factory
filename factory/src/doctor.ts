@@ -2,6 +2,7 @@
 // returns a finding (ok, warn or fail, with the one-line fix). Nothing here writes, and nothing here
 // calls the network: `gh` and the filesystem reach a check only through `Probe`, so a test hands it
 // a fake. `bin/doctor.ts` builds the real probe.
+import { messageOf } from "./attempt.ts";
 import { MANAGER_TOOLS, ownWords, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { requiredSources, type RequiredSource } from "../../scripts/worktree/checks.mjs";
 import { NO_DIFF_LABEL } from "../../scripts/worktree/lib.mjs";
@@ -54,7 +55,7 @@ function parseJson(text: string | null): unknown {
   }
 }
 
-export const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0] as string;
+export const reason = (e: unknown) => (messageOf(e)).split("\n")[0] as string;
 
 /** The lock, parsed once for the checks that read it. */
 export function readLock(probe: Probe): Lock | null {

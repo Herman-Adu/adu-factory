@@ -183,7 +183,7 @@ function limitNetwork(sbx: SbxHost, name: string, wanted: string[]): void {
 
 const exists = (sbx: SbxHost, name: string): boolean => ask(sbx, ["ls", "--json"], z.array(z.object({ name: z.string() }))).some((s) => s.name === name);
 
-/** Makes an empty sandbox, in place of one an earlier run of the same job left. Throws, with none left behind, when it is not as asked. */
+/** Makes an empty sandbox, in place of one an earlier run of the same job left. Throws when it is not as asked, having removed what it made. */
 export function openSandbox(sbx: SbxHost, spec: SandboxSpec): Sandbox {
   const { config } = spec;
   if (config === undefined) throw new Error('the branch\'s code runs in a sandbox only, and there is no "sandbox" in factory/config.json; docs/build-agent.md says what goes in it');

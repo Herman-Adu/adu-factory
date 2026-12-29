@@ -19,9 +19,9 @@ import { openSandbox, type Sandbox, type SbxHost } from "./sandbox.ts";
 import { loadWorktreeConfig } from "./store.ts";
 
 export interface AppRunner {
-  /** Starts the branch's app, with what it prints going to `log`. Throws when it could not be started at all, with nothing left running. */
+  /** Starts the branch's app, with what it prints going to `log`. Throws when it could not be started at all, and says so when its sandbox is still there. */
   start: (wt: WorktreeInfo, log: string) => Promise<App>;
-  /** Removes it and adds what its servers printed to `log`. Throws when it is still there. */
+  /** Removes it and adds what its servers printed to `log`. Throws when either did not work, saying which. */
   stop: (log: string) => void;
 }
 

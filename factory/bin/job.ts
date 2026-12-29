@@ -33,6 +33,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 
+import { messageOf } from "../src/attempt.ts";
 import { BUILD_FILE, parseBuildMd } from "../src/build.ts";
 import { observeBranch, publishBranch } from "../src/build-observe.ts";
 import { sandboxApp } from "../src/app-box.ts";
@@ -271,7 +272,7 @@ async function main(argv: string[]): Promise<number> {
         app: sandboxApp(realSbx(), root, n),
         // Async, so the reviewers run side by side; a failed exit or a timeout is never accepted.
         runClaude: (cargs, prompt, cwd) => new Promise((resolve) => {
-          const child = spawn("claude", cargs, { cwd, env: agentEnv(), stdio: ["pipe", "pipe", "ignore"], timeout: REVIEW_TIMEOUT_MS });
+          const child = spawn("claude", cargs, { cwd, env: agentEnv(cwd), stdio: ["pipe", "pipe", "ignore"], timeout: REVIEW_TIMEOUT_MS });
           const out: Buffer[] = [];
           child.stdout.on("data", (d: Buffer) => out.push(d));
           child.on("error", () => resolve(null));
@@ -305,7 +306,7 @@ async function main(argv: string[]): Promise<number> {
         worktree: (issue) => makeWorktree(root, issue),
         clock: () => new Date(),
         runClaude: (cargs, prompt, cwd) => {
-          const p = spawnSync("claude", cargs, { cwd, env: agentEnv(), input: prompt, encoding: "utf8", timeout: APPROVE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+          const p = spawnSync("claude", cargs, { cwd, env: agentEnv(cwd), input: prompt, encoding: "utf8", timeout: APPROVE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
           return p.error || p.status !== 0 ? null : p.stdout; // fail closed on a non-zero exit
         },
         markReady: (pr) => gh.markPrReady(repo, pr, root),
@@ -514,7 +515,7 @@ try {
     console.error(`job: ${e.message}`);
     process.exitCode = 3;
   } else {
-    console.error(`job: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`job: ${messageOf(e)}`);
     process.exitCode = 1;
   }
 }

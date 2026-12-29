@@ -8,7 +8,7 @@ import type { CheckBox } from "./check-box.ts";
 import { globToRegExp } from "./glob.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
 import type { Checks, GateResult } from "./schemas.ts";
-import { rawWorktreeGit } from "./worktree-git.ts";
+import { worktreeDiff } from "./worktree-git.ts";
 
 export function protectedViolations(files: string[], patterns: string[]): string[] {
   const res = patterns.map(globToRegExp);
@@ -25,7 +25,7 @@ export const changedFiles = (worktree: string, base: string): string[] => change
 
 /** The same, against where the branch left any ref. */
 export function changedSince(worktree: string, ref: string): string[] {
-  return rawWorktreeGit(worktree, "diff", "--name-only", "--no-renames", "-z", `${ref}...HEAD`).split("\0").filter(Boolean);
+  return worktreeDiff(worktree, "--name-only", "--no-renames", "-z", `${ref}...HEAD`).split("\0").filter(Boolean);
 }
 
 const tailOf = (text: string) => text.trimEnd().split(/\r?\n/).slice(-30).join("\n").slice(-2000);

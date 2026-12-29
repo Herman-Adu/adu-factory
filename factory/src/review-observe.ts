@@ -1,6 +1,6 @@
 // What git says the branch changed. The only place the review run touches git; the rest takes it as text.
 import { changedSince } from "./gate.ts";
-import { rawWorktreeGit as git } from "./worktree-git.ts";
+import { worktreeDiff, worktreeGit as git } from "./worktree-git.ts";
 
 /** What a branch changed: the diff the agents read, and every path it touches (a moved file's old path too). */
 export interface BranchDiff { patch: string; files: string[] }
@@ -14,5 +14,5 @@ export function branchDiff(worktree: string, base: string): BranchDiff {
   } catch {
     /* no remote-tracking ref: the local base is all there is */
   }
-  return { patch: git(worktree, "diff", `${ref}...HEAD`), files: changedSince(worktree, ref) };
+  return { patch: worktreeDiff(worktree, `${ref}...HEAD`), files: changedSince(worktree, ref) };
 }

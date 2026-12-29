@@ -73,7 +73,7 @@ export function bringIn(box: Sandbox, from: BranchIn): BroughtIn {
   return { start, setupProblem: setUp(box, from.postSetup) };
 }
 
-/** A sandbox with the branch in it. Throws, with none left behind, when there is none to be had. `close` says so when it stays. */
+/** A sandbox with the branch in it. Throws when there is none to be had, having removed what it made. A removal that fails is printed. */
 export function openWithBranch(sbx: SbxHost, spec: SandboxSpec, from: BranchIn): BroughtIn & { box: Sandbox; close: () => void } {
   const box = openSandbox(sbx, spec);
   const close = (): void => {

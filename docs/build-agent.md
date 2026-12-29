@@ -25,7 +25,7 @@ removed after it. `src/sandbox.ts` is the only file that runs `sbx`; `src/code-b
   the ticket, its last report and PR text, the last gate report and reviews, and what a person wrote.
 - **What comes out:** for the builder, commits on its one branch, `build.md` and `pr-body.md`. git checks every object, the branch must
   still hold the commit that went in (no rewritten history), and the worktree is only moved forward, with hooks off. For the gate, each
-  check's exit code and output. For the app, one published port on this machine's own address.
+  check's exit code and output. For the app, one published port on this machine's own address for each port its services have.
 - **No GitHub login is in it.** The host pushes the branch, only that one and never forced, and opens or updates the PR. A branch that
   changes a protected path is not pushed at all, because a push would run a workflow it changed: the job goes to `needs-human`.
 - **The network is a list.** The package registry of the repo's package manager, plus `sandbox.allowHosts`. The builder also reaches
@@ -36,7 +36,8 @@ removed after it. `src/sandbox.ts` is the only file that runs `sbx`; `src/code-b
   person (`needs-human`) with the same reason. Nothing falls back to the host.
 
 The reviewers, intake and the approver stay on the host: they have no Bash, and read files only. git runs in the job's worktree here too, always with
-hooks and fsmonitor off (`src/worktree-git.ts`): a repo can keep its hooks in the tree, and even `git status` can set one off.
+hooks, filters and diff and merge programs off (`src/worktree-git.ts`): a repo can keep those in the tree, and even `git status` can set one off.
+On Windows a program is never looked for in the current folder, where the branch could have put a `git.exe`.
 
 ### In `factory/config.json`
 
@@ -217,6 +218,8 @@ reply, a log kept per round. Differences:
   past it, so a page could reach an outside host, or another server on this machine, which the sandbox's list would refuse.
 - A sandbox is removed when its run ends. A run that is killed leaves it, and what runs in it goes on: a builder until its budget or its time limit,
   which hold in there too. The job's next run of the same kind removes it, and so does the end of the job; `sbx ls` shows it as `factory-<issue>-...`.
+- **Git LFS files stay pointers** in the job's worktree, and nothing brings their content into a sandbox: LFS is a filter, and it takes its server from a file in the branch.
+  A merge driver does not run either: where git alone cannot merge the base in, the job goes to `needs-human`.
 - What the builder did not commit is lost with its sandbox. A run killed partway loses its commits too: they are brought out when it ends.
 - Commits made in a sandbox are not signed: no signing key goes in. A repo whose rules require signed commits cannot take them.
 - The app of a page review must be on localhost. An `environment` whose status gives another host, such as `https://wt7.test`, is refused: a
