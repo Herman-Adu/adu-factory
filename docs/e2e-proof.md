@@ -377,7 +377,7 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - it stopped at `approve`, waiting for a person, as it should: the fixture marks no check as the tests. `job merge` was not part of this run
 - cost: #107 $1.75, of it the builder $0.48 and $0.27 (20 turns each), eight reviews $0.77, intake $0.09, the approver $0.15. The operator session $0.64, not in `job summary`
 - wall time: 12:35:47 to 12:42:52, the operator session included. The gate stage took 36 s and 33 s, though its two checks run for under a second each: the rest is the sandbox and the step between stages
-- afterwards: no sandbox was left. The job's record is kept in `factory/jobs/parked/`, as for #105: the scripts of the fixture's committed install cannot read it
+- afterwards: no sandbox was left. The job's record is kept in `factory/jobs/parked/`, as for #105: the scripts of the fixture's committed install cannot read it. A person's `finish` merged fixture#108 the same day
 - finding: the builder was refused four combined commands (three in round 1, one in round 2), such as one that starts the server and calls it with `curl`. Its command list is the one it had on the host. It worked around each and said in `build.md` what it had not run
 
 ## Findings

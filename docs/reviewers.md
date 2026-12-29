@@ -166,11 +166,20 @@ Launched with `--max-turns 30` (40 with a page to look at) and `--max-budget-usd
 or `error_max_budget_usd`, which `acceptReview` rejects.
 
 **The page adds turns.** Thirty live reviews with a small page to look at on 2026-12-27 (`sonnet`, throwaway repos; `docs/e2e-proof.md`, "#146") took 9 to 20
-turns and $0.030 to $0.085 each. Their cap of 40 is twice the largest. A page with many states will need more: a review that hits the cap
-is not recorded, so measure again on the first real page.
+turns and $0.030 to $0.085 each. A page with many states will need more: a review that hits the cap is not recorded, so measure again on the
+first real page. In a whole job (fixture #107, 2026-12-29, risk low, so `sonnet`, a page with no controls):
+
+| Reviewer | Round 1 | Round 2 |
+| --- | --- | --- |
+| `reviewer-ui` (page) | 19 turns, $0.119 | 20 turns, $0.085 |
+| `reviewer-ux` (page) | 16 turns, $0.108 | 22 turns, $0.133 |
+| `reviewer-spec` | 10 turns, $0.077 | 7 turns, $0.064 |
+| `reviewer-standards` | 14 turns, $0.099 | 12 turns, $0.083 |
+
+The page cap of 40 is 1.8 times the largest of these 34 page reviews (22 turns), and none came near it, so it stays.
 
 **Partly measured.** `docs/e2e-proof.md` ("Model tier for the proof") has the cost per reviewer from the live
-proof; the largest was $0.223. Turns are recorded for the #146 reviews only, only one comparison between tiers is (S3 in the same file), and the caps have not been
+proof; the largest was $0.223. Turns are recorded for the #146 and #189 reviews only, only one comparison between tiers is (S3 in the same file), and the caps have not been
 re-set from those runs: they are a ceiling chosen to stop a runaway, as the builder's are. Run the on-demand
 suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this section and
 re-set the caps to about twice the largest run observed:
