@@ -250,15 +250,21 @@ export async function finish(issue, env, { waiver } = {}) {
   step("gate", `${reviewed.value.reason}${via}`);
 
   // 6. Merge, pinned to the cleared head: GitHub refuses if it moved. The title is read now: the owner may
-  // have corrected a rejected one while the checks ran, and the squash commit must carry the corrected title.
+  // have corrected a rejected one while the checks ran, and the commit on the base must carry the corrected title.
+  let method;
+  try {
+    method = await env.mergeMethod(sha);
+  } catch (e) {
+    throw new Stop(`could not tell how to merge PR #${pr.number}, so it was not merged (${failure(e)})`, `fix that, then ${again}`);
+  }
   let mergeSha;
   try {
     const title = env.api([`repos/{owner}/{repo}/pulls/${pr.number}`]).title;
-    mergeSha = env.merge(pr.number, title, sha);
+    mergeSha = env.merge(pr.number, title, sha, method);
   } catch (e) {
     throw new Stop(`GitHub refused the merge (${failure(e)})`, `if ${base} moved, ${again} brings the branch up to date and tries again`);
   }
-  step("merge", `squashed as ${short(mergeSha)}`);
+  step("merge", `${method === "merge" ? "merged" : "squashed"} as ${short(mergeSha)}`);
 
   return teardown(env, { issue, branch, tree, pr, mergeSha, cleared: sha });
 }

@@ -43,7 +43,7 @@ import { loadJobConfig, readChecks } from "../src/auto-merge.ts";
 import { runGate } from "../src/gate.ts";
 import { cleanupJob } from "../src/cleanup.ts";
 import { gitCleanupDeps } from "../src/cleanup-observe.ts";
-import { createWorktree, nameBranch } from "../src/engine.ts";
+import { createWorktree, mergeMethodOf, nameBranch } from "../src/engine.ts";
 import { mergeLine, reconcileJob, runMerge } from "../src/merge.ts";
 import { checksWait, sleepSync } from "../src/merge-checks.ts";
 import { pushBranch, syncBranch } from "../src/merge-observe.ts";
@@ -333,6 +333,7 @@ async function main(argv: string[]): Promise<number> {
         clock: () => new Date(),
         markReady: (pr) => gh.markPrReady(repo, pr, root),
         ...checksWait({ gh: gh.checksGh(root), repo, chain, rerun: (sha, contexts) => gh.rerunCancelled(repo, sha, contexts, root), sleep: sleepSync, now: () => Date.now() }),
+        mergeMethod: (head) => mergeMethodOf(root, chain, head),
         mergePr: (pr, method, sha) => gh.mergePr(repo, pr, method, sha, root),
         postComment: (pr, body) => gh.postComment(repo, pr, body, root),
         closeIssue: (issue) => gh.closeIssue(repo, issue, root),

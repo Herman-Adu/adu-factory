@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import { fakeGh } from "../../chain/fake-gh.mjs";
 import { tempDir } from "../../chain/test-fixtures.mjs";
-import { createWorktree } from "../src/engine.ts";
+import { createWorktree, mergeMethodOf } from "../src/engine.ts";
 
 describe("createWorktree", { timeout: 120_000 }, () => {
   it("sets up a job's worktree again without a builder's edit to a copied file, which no diff shows", () => {
@@ -29,5 +29,28 @@ describe("createWorktree", { timeout: 120_000 }, () => {
 
     assert.equal(path.resolve(createWorktree(root, "feat/7-x")), wt);
     assert.equal(fs.readFileSync(path.join(wt, "local.env"), "utf8"), "main");
+  });
+});
+
+describe("mergeMethodOf", { timeout: 120_000 }, () => {
+  it("is the answer of the repo's command, throws when there is none to use, and is null without the setting", () => {
+    const dir = fs.realpathSync.native(tempDir("engine-method-"));
+    const root = path.join(dir, "repo");
+    const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    git(dir, "init", "-q", "--bare", "-b", "main", "origin.git");
+    git(dir, "clone", "-q", path.join(dir, "origin.git"), root);
+    git(root, "checkout", "-q", "-B", "main");
+    const mergeMethodCommand = ["node", "method.mjs"];
+    fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, mergeMethodCommand, verify: { steps: ["test"] } }));
+    fs.writeFileSync(path.join(root, "method.mjs"), `console.log("merge");`);
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "init");
+    git(root, "push", "-q", "origin", "main");
+    const head = git(root, "rev-parse", "HEAD");
+
+    assert.equal(mergeMethodOf(root, { mergeMethodCommand }, head), "merge");
+    fs.writeFileSync(path.join(root, "method.mjs"), `console.log("rebase");`);
+    assert.throws(() => mergeMethodOf(root, { mergeMethodCommand }, head), /it printed: rebase/);
+    assert.equal(mergeMethodOf(root, { mergeMethodCommand: null }, head), null);
   });
 });

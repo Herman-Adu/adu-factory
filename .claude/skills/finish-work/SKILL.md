@@ -1,6 +1,6 @@
 ---
 name: finish-work
-description: "Land an open PR: mark it ready, wait for the checks and the review gate, merge (squash), tear down the worktree and local branch, sync main. Station 5, the mirror of start-work."
+description: "Land an open PR: mark it ready, wait for the checks and the review gate, merge (squash, unless the repo chooses per PR), tear down the worktree and local branch, sync main. Station 5, the mirror of start-work."
 argument-hint: "<issue-number>"
 disable-model-invocation: true
 ---
@@ -16,7 +16,8 @@ node scripts/worktree.mjs finish <issue>
 ```
 
 It owns every rule: where it may run, which PR it lands, the checks, the review
-gate, the squash merge pinned to the cleared SHA, teardown, the sync and, when
+gate, the merge pinned to the cleared SHA (a squash, unless the repo's
+`mergeMethodCommand` answers `merge`), teardown, the sync and, when
 that changed the lockfile or an earlier install did not finish, an install in the
 main checkout. It
 prints one line per step, waits quietly, and prints the rung block last. Its

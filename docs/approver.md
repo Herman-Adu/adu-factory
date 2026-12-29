@@ -86,12 +86,14 @@ on with a check marked as the tests, and the job has a PR. Then:
    replaces an earlier failure; a `skipped` run never replaces one that ran. A draft's run and the ready PR's that
    came in together have no order: both must finish, and neither may fail; one that was
    cancelled does not count beside the other.
-7. Merge through the REST API with `config.mergeMethod` (`squash` by default), only if the PR head is the
+7. Merge through the REST API, as the repo's `mergeMethodCommand` answers for this head when `worktree.config.json` has one
+   (README, "Merge or squash, for each PR") and else with `config.mergeMethod` (`squash` by default), only if the PR head is the
    commit that was gated: GitHub answers 409 if it moved.
 8. Only when GitHub reports the PR merged: `merging -> merged`, and the issue is closed.
 
 A conflict, a failing gate, a failed push, a PR that cannot be readied, a required check that fails, never
-reports or times out (nothing is merged on a red or missing check), a merge GitHub refuses (a moved head, a
+reports or times out (nothing is merged on a red or missing check), a `mergeMethodCommand` that
+gives no usable answer, a merge GitHub refuses (a moved head, a
 branch rule) or a merge it does not confirm moves the job to `needs-human` with the
 reason in the history and on the PR. If the PR is already merged, nothing is run: it is only recorded.
 The command exits 3 when the job went to `needs-human`.

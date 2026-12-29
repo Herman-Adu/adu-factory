@@ -44,6 +44,8 @@ export interface MergeDeps extends Clock {
   awaitChecks: (of: { pr: number; base: string; sha: string; fromDraft: boolean }) => ChecksResult;
   /** The longest `awaitChecks` takes. */
   checksMs: number;
+  /** The repo's own answer for the PR with this head (engine.ts, `mergeMethodOf`), or null when only the config decides. Throws when it gives none. */
+  mergeMethod: (head: string) => "merge" | "squash" | null;
   /** Merges through the API, only if the PR head is still `sha`. Throws when GitHub refuses. */
   mergePr: (pr: number, method: Config["mergeMethod"], sha: string) => void;
   postComment: (pr: number, body: string) => void;
@@ -181,7 +183,9 @@ export function runMerge(root: string, issue: number, config: JobConfig, deps: M
     let checks: ChecksResult;
     try { checks = deps.awaitChecks({ pr, base: wt.base, sha: synced.head, fromDraft }); } catch (e) { return toHuman(`could not wait for the required checks on PR #${pr}: ${e instanceof Error ? e.message : String(e)}`); }
     if (!checks.ok) return toHuman(`PR #${pr} was not merged: ${checks.reason}`);
-    try { deps.mergePr(pr, config.mergeMethod, synced.head); } catch (e) { return toHuman(`GitHub refused the merge: ${e instanceof Error ? e.message : String(e)}`); }
+    let method: Config["mergeMethod"];
+    try { method = deps.mergeMethod(synced.head) ?? config.mergeMethod; } catch (e) { return toHuman(`could not tell how to merge PR #${pr}, so it was not merged: ${e instanceof Error ? e.message : String(e)}`); }
+    try { deps.mergePr(pr, method, synced.head); } catch (e) { return toHuman(`GitHub refused the merge: ${e instanceof Error ? e.message : String(e)}`); }
 
     // `merged` only once the host says so, not when our request returned.
     let confirmedMergedAt: string | null = null;

@@ -30,6 +30,8 @@ export interface ChainConfig {
   requiredChecks: string[];
   /** How long a merge waits for its checks; null leaves `finish` and `job merge` their own limits. */
   checksTimeoutMinutes: number | null;
+  /** Prints `merge` or `squash` for a PR; null when the repo has no such command. */
+  mergeMethodCommand: string[] | null;
   verify: { steps: string[]; env: Record<string, string> };
 }
 /** How long to wait for the checks, in ms: the config's limit, or the caller's own. */

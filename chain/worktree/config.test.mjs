@@ -35,6 +35,7 @@ describe("parseConfig", () => {
       review: "copilot",
       requiredChecks: ["verify", "conventions"],
       checksTimeoutMinutes: null,
+      mergeMethodCommand: null,
       verify: { steps: ["test"], env: {} },
     });
   });
@@ -51,13 +52,15 @@ describe("parseConfig", () => {
         env: { CONTENT_SOURCE: "local" },
       },
     };
-    expect(parseConfig(adu)).toEqual({ ...adu, devServers: null, environment: null, review: "copilot", requiredChecks: ["verify", "conventions"], checksTimeoutMinutes: null });
+    expect(parseConfig(adu)).toEqual({ ...adu, devServers: null, environment: null, review: "copilot", requiredChecks: ["verify", "conventions"], checksTimeoutMinutes: null, mergeMethodCommand: null });
   });
 
   it.each([
     [{ base: "-x" }, /base/],
     [{ copy: "a" }, /copy/],
     [{ postSetup: [["npm"], "ci"] }, /postSetup/],
+    [{ mergeMethodCommand: "node method.mjs" }, /"mergeMethodCommand" must be a command array/],
+    [{ mergeMethodCommand: [] }, /"mergeMethodCommand" must be a command array/],
     [{ devServer: { command: ["x"], port: "3000" } }, /devServer/],
     [{ devServer: { command: ["x"], port: 3000, health: "healthz" } }, /devServer/],
     [{ verify: { steps: ["test"], env: { A: 1 } } }, /verify\.env/],
@@ -78,6 +81,12 @@ describe("parseConfig", () => {
 
   it("accepts colon-named scripts, which npm uses for namespacing", () => {
     expect(parseConfig({ schemaVersion: 1, verify: { steps: ["skills:check"] } }).verify.steps).toEqual(["skills:check"]);
+  });
+});
+
+describe("parseConfig merge method command", () => {
+  it("is kept as written", () => {
+    expect(parseConfig({ schemaVersion: 1, mergeMethodCommand: ["node", "x.mjs"], verify: { steps: ["test"] } }).mergeMethodCommand).toEqual(["node", "x.mjs"]);
   });
 });
 
