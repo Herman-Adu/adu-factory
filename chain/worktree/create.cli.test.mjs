@@ -165,6 +165,16 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
       expect(create(...flags).status).toBe(0);
       expect(git(tree, "status", "--porcelain") ?? "").toBe("");
       expect(run("remove", "feat/7-x").status).toBe(0);
+
+      // Killed half-way, and somebody changed a file since: what is there stays, what is not comes.
+      add("--lock", "--reason", "worktree.mjs create has not finished its copies");
+      fs.writeFileSync(inTree("tracked.txt"), "changed since");
+      expect(create(...flags).status).toBe(0);
+      expect(read(inTree("tracked.txt"))).toBe("changed since");
+      expect(git(tree, "ls-files", "--deleted") ?? "").toBe("");
+      expect(run("remove", "feat/7-x").stderr).toContain("uncommitted");
+      git(tree, "checkout", "-q", "--", "tracked.txt");
+      expect(run("remove", "feat/7-x").status).toBe(0);
     }
     add();
     fs.writeFileSync(inTree("tracked.txt"), "a person's work");
