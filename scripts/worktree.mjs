@@ -204,15 +204,14 @@ const filesOnlyMark = (dir) => gitPath(dir, "chain-files-only");
 const isFilesOnly = (dir) => fs.existsSync(filesOnlyMark(dir));
 
 /**
- * The files a create still owes, only in a worktree it made itself: all of them after `worktree add --no-checkout`, the rest after a kill.
- * A file that is there is left as it is. A git killed in the middle can leave its `index.lock`; git then refuses, and names it.
+ * The checkout that `worktree add --no-checkout` left out, or a kill cut off: git writes the index last, so without one it is not done.
+ * Only in a worktree create itself made, and only over nothing: a file that is there can be cut off, or somebody's work.
  * `run` works inside the worktree, where the config that applies to its branch only is seen.
  */
 function checkOutOwed(root, dir, run) {
-  if (!owesCopies(root, dir)) return;
-  if (!fs.existsSync(gitPath(dir, "index"))) run(dir, ["read-tree", "HEAD"], UNCAPPED);
-  const gone = run(dir, ["ls-files", "--deleted", "-z"], UNCAPPED);
-  if (gone) run(dir, ["checkout-index", "--index", "-z", "--stdin"], { input: gone, ...UNCAPPED });
+  if (!owesCopies(root, dir) || fs.existsSync(gitPath(dir, "index"))) return;
+  if (fs.readdirSync(dir).some((name) => name !== ".git")) die(`the checkout of ${dir} was cut off, and what is there may not be whole. Save what you need of it, then move or delete that folder and re-run create`);
+  run(dir, ["reset", "-q", "--hard", "--no-recurse-submodules"], UNCAPPED);
 }
 
 function filesOnly(root, dir) {

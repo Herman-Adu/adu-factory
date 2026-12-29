@@ -166,20 +166,37 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
       expect(git(tree, "status", "--porcelain") ?? "").toBe("");
       expect(run("remove", "feat/7-x").status).toBe(0);
 
-      // Killed half-way, and somebody changed a file since: what is there stays, what is not comes.
+      // Killed half-way: a file there can be cut off, or somebody's work since. It says what to do, and doing that is enough.
       add("--lock", "--reason", "worktree.mjs create has not finished its copies");
       fs.writeFileSync(inTree("tracked.txt"), "changed since");
-      expect(create(...flags).status).toBe(0);
+      const refused = create(...flags);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain("move or delete that folder");
       expect(read(inTree("tracked.txt"))).toBe("changed since");
-      expect(git(tree, "ls-files", "--deleted") ?? "").toBe("");
-      expect(run("remove", "feat/7-x").stderr).toContain("uncommitted");
-      git(tree, "checkout", "-q", "--", "tracked.txt");
+      fs.rmSync(tree, { recursive: true });
+      expect(create(...flags).status).toBe(0);
+      expect(git(tree, "status", "--porcelain") ?? "").toBe("");
       expect(run("remove", "feat/7-x").status).toBe(0);
     }
     add();
     fs.writeFileSync(inTree("tracked.txt"), "a person's work");
     create("--no-setup");
     expect(read(inTree("tracked.txt"))).toBe("a person's work");
+  });
+
+  it("with --no-setup checks out what git itself would: only the part of the tree a sparse checkout asks for", () => {
+    configure({});
+    for (const dir of ["wanted", "other"]) {
+      fs.mkdirSync(inRepo(dir));
+      fs.writeFileSync(inRepo(`${dir}/x.txt`), "x");
+    }
+    git(repo, "add", "-f", "wanted", "other");
+    git(repo, "commit", "-q", "-m", "two folders");
+    git(repo, "push", "-q", "origin", "main");
+    git(repo, "sparse-checkout", "set", "wanted");
+    expect(create("--no-setup").status).toBe(0);
+    expect(fs.existsSync(inTree("wanted/x.txt"))).toBe(true);
+    expect(fs.existsSync(inTree("other"))).toBe(false);
   });
 
   it("refuses a flag it does not know, and makes nothing", () => {
