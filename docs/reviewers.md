@@ -179,8 +179,8 @@ first real page. In a whole job (fixture #107, 2026-12-29, risk low, so `sonnet`
 The page cap of 40 is 1.8 times the largest of these 34 page reviews (22 turns), and none came near it, so it stays.
 
 **Partly measured.** `docs/e2e-proof.md` ("Model tier for the proof") has the cost per reviewer from the live
-proof; the largest was $0.223. Turns are recorded for the #146 and #189 reviews only, only one comparison between tiers is (S3 in the same file), and the caps have not been
-re-set from those runs: they are a ceiling chosen to stop a runaway, as the builder's are. Run the on-demand
+proof; the largest was $0.223. Turns are recorded for the #146 and #189 reviews only, only one comparison between tiers is (S3 in the same file), and the other caps, 30 turns and $2, have not been
+set from those runs: they are a ceiling chosen to stop a runaway, as the builder's are. Run the on-demand
 suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this section and
 re-set the caps to about twice the largest run observed:
 
@@ -212,7 +212,7 @@ is a refusal before any spend.
 - If the diff adds an exclusive surface while another job with that surface is running, both run on. The queue
   starts no third one, and the gate before a merge runs on the merged base.
 - Settling earlier findings has been shown live once, for a finding that was fixed and for a note left open (`docs/e2e-proof.md`, "#189"). A blocking one left open under an APPROVE is unit-tested only.
-- Turns per review are not recorded on the job, the cost by tier barely is, and the caps are not set from measurements (above).
+- Turns per review are not recorded on the job, the cost by tier barely is, and only the page cap of 40 turns has been checked against measurements (above).
 - A finding can name a line that is not in the file: reviewers are told to give the file's own number, and two reviews after that still gave the diff's. Nothing checks it.
 - The engine knows another app on the port for a stranger only once the branch's own command has ended. A command that lives on without its
   port is believed: a watcher that waits for a change, or one that is still starting when another app takes the port.
