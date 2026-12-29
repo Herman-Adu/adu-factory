@@ -161,28 +161,32 @@ enough to judge it); they are **not** justified by measured cost, which is below
 
 ## Caps and cost
 
-Launched with `--max-turns 30` (40 with a page to look at) and `--max-budget-usd 2` (`REVIEW_MAX_TURNS`, `PAGE_REVIEW_MAX_TURNS`, `REVIEW_MAX_BUDGET_USD` in
+Launched with `--max-turns 30` (60 with a page to look at) and `--max-budget-usd 2` (`REVIEW_MAX_TURNS`, `PAGE_REVIEW_MAX_TURNS`, `REVIEW_MAX_BUDGET_USD` in
 `factory/src/review-launch.ts`), and a 15 minute timeout. A cap hit ends the run with `error_max_turns`
 or `error_max_budget_usd`, which `acceptReview` rejects.
 
 **The page adds turns.** Thirty live reviews with a small page to look at on 2026-12-27 (`sonnet`, throwaway repos; `docs/e2e-proof.md`, "#146") took 9 to 20
-turns and $0.030 to $0.085 each. A page with many states will need more: a review that hits the cap is not recorded, so measure again on the
-first real page. In a whole job (fixture #107, 2026-12-29, risk low, so `sonnet`, a page with no controls):
+turns and $0.030 to $0.085 each. In two whole jobs on the fixture (2026-12-29, risk low, so `sonnet`), the first on a page with no controls, the
+second on the same page with three parts that open:
 
-| Reviewer | Round 1 | Round 2 |
-| --- | --- | --- |
-| `reviewer-ui` (page) | 19 turns, $0.119 | 20 turns, $0.085 |
-| `reviewer-ux` (page) | 16 turns, $0.108 | 22 turns, $0.133 |
-| `reviewer-spec` | 10 turns, $0.077 | 7 turns, $0.064 |
-| `reviewer-standards` | 14 turns, $0.099 | 12 turns, $0.083 |
+| Reviewer | #107, round 1 | #107, round 2 | #109 |
+| --- | --- | --- | --- |
+| `reviewer-ui` (page) | 19 turns, $0.119 | 20 turns, $0.085 | 29 turns, $0.177 |
+| `reviewer-ux` (page) | 16 turns, $0.108 | 22 turns, $0.133 | 27 turns, $0.146 |
+| `reviewer-spec` | 10 turns, $0.077 | 7 turns, $0.064 | 12 turns, $0.093 |
+| `reviewer-standards` | 14 turns, $0.099 | 12 turns, $0.083 | 12 turns, $0.089 |
 
-The page cap of 40 is 1.8 times the largest of these 34 page reviews (22 turns), and none came near it, so it stays.
+**The page cap is 60 since #232.** It was 40, 1.4 times the largest of these 36 page reviews (29 turns). The page with controls came with
+seven more turns, and a review that hits the cap is not recorded, so its cost is lost. 60 is about twice the largest, the rule the builder's turn cap follows
+(`docs/build-agent.md`, "Caps"). A page with many states will need more: measure again on the first real one.
+
+**The cap without a page stays at 30.** It is 1.8 times the largest of the 55 such reviews in the fixture's job records (17 turns, `reviewer-standards` on #30).
 
 **Partly measured.** `docs/e2e-proof.md` ("Model tier for the proof") has the cost per reviewer from the live
-proof; the largest was $0.223. Turns are recorded for the #146 and #189 reviews only, only one comparison between tiers is (S3 in the same file), and the other caps, 30 turns and $2, have not been
-set from those runs: they are a ceiling chosen to stop a runaway, as the builder's are. Run the on-demand
-suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this section and
-re-set the caps to about twice the largest run observed:
+proof; the largest of any job since is $0.243 (`reviewer-standards` on #98). A review's turns are in the job folder's `review-<lens>-raw.json`. Only one
+comparison between tiers is recorded (S3 in the same file). The budget cap of $2 is not set from the runs, eight times the largest: it is a ceiling
+chosen to stop a runaway. To measure again, run the on-demand suite on a job in `review`, then write the observed turns and cost per reviewer and tier
+in this section and re-set the caps to about twice the largest run observed:
 
 ```
 REVIEW_LIVE_ISSUE=<n> node factory/live/review.live.ts
@@ -212,7 +216,7 @@ is a refusal before any spend.
 - If the diff adds an exclusive surface while another job with that surface is running, both run on. The queue
   starts no third one, and the gate before a merge runs on the merged base.
 - Settling earlier findings has been shown live once, for a finding that was fixed and for a note left open (`docs/e2e-proof.md`, "#189"). A blocking one left open under an APPROVE is unit-tested only.
-- Turns per review are not recorded on the job, the cost by tier barely is, and only the page cap of 40 turns has been checked against measurements (above).
+- Turns per review are not in `job.json`, only in the raw result beside it, and the cost by tier is barely measured.
 - A finding can name a line that is not in the file: reviewers are told to give the file's own number, and two reviews after that still gave the diff's. Nothing checks it.
 - The engine knows another app on the port for a stranger only once the branch's own command has ended. A command that lives on without its
   port is believed: a watcher that waits for a change, or one that is still starting when another app takes the port.

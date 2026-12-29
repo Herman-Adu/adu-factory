@@ -126,10 +126,10 @@ shows.
 
 **How they were set (2026-12-15).** Seven live builder runs on `Herman-Adu/factory-fixture` (below).
 The most turns in one run was 28 (#20 round 2) and the most spend was $0.276 (#14, 20 turns), two
-different runs. Each cap is about twice its own maximum: 60 turns, $0.60. They were 80
+different runs. Each cap was about twice its own maximum: 60 turns, $0.60. They were 80
 and $6 before, a guess made with no run behind it. The fixture's tickets are small (one function and
 a test), so re-measure on a larger repo before trusting the caps there: a cap hit leaves the job in
-`build`, which is safe, only wasteful.
+`build`, which is safe, only wasteful. The largest spend since is $0.478 (#107), so the budget cap is no longer twice the largest run: #250.
 
 ## Live runs
 

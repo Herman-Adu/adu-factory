@@ -5,7 +5,7 @@ below is a recorded run. A run that only passes after a hand-edit of a job (`job
 stage) is a **fail**, and so is any hand-typed `job` command: the operator types `/factory ...` only.
 
 Every run spends money. Estimate from the measured runs (`docs/build-agent.md`): intake about $0.07,
-builder about $0.20, plus reviewers and the approver, so budget roughly $1 to $2 a job (measured: $0.52 to $0.75 for a clean contract job, $12.41 for all 23 jobs of the proof; see **Runs**). S1 to S7 are
+builder about $0.20 (up to $0.48 on a ticket that changes a page), plus reviewers and the approver, so budget roughly $1 to $2 a job (measured: $0.52 to $0.75 for a clean contract job, $12.41 for all 23 jobs of the proof; see **Runs**). S1 to S7 are
 nine jobs and S8 to S11b add five more (S9, S11a and S11b stop at intake, about $0.07 each; S10 builds twice),
 so budget $15 to $20 for the whole table. `job summary` prints the real figure; it is the API-equivalent cost of the
 factory's agents, not a bill.
@@ -380,9 +380,29 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - afterwards: no sandbox was left. The job's record is kept in `factory/jobs/parked/`, as for #105: the scripts of the fixture's committed install cannot read it. A person's `finish` merged fixture#108 the same day
 - finding: the builder was refused four combined commands (three in round 1, one in round 2), such as one that starts the server and calls it with `curl`. Its command list is the one it had on the host. It worked around each and said in `build.md` what it had not run
 
+### #232 a job that changes a page, on the committed install, merged by the factory (2026-12-29)
+- template sha / fixture sha / autoMerge: `807f27a` / `factory-fixture@259d28e` / `true`. The install, `sandbox` and `devServer` came in with fixture#110, reviewed and merged like any other; `doctor` all `ok`. This is #189's merged code, with the fixes its code review made after the run above
+- before the run: `dev start` on a new worktree of the fixture answered 200, the tree stayed clean, and `dev stop` ended it (fixture#104)
+- ticket: #109 "the status page explains each service": a line that counts the services that are up, and a `<details>` for each. It did not say what it was meant to prove
+- result: **PASS**, from the queue to a merge by `job merge` (PR fixture#111, merge `factory-fixture@f48f166`), one round, every review and the approver APPROVE. The launch was that of #203, twice; no command that changes a job was typed by hand and neither operator session was refused a tool call
+- stages reached, rounds, verdicts: queued 14:00:55, intake, needs-info 14:01:15, intake 14:02:16, build, gate 14:04:07, review 14:04:41, approve 14:05:48, merging 14:06:18, merged 14:07:08, one round. Intake NEEDS-INFO, then PROCEED; builder PROCEED; gate passed before the review and before the merge; `reviewer-spec`, `reviewer-standards`, `reviewer-ui`, `reviewer-ux` and the approver APPROVE
+- the first launch stopped at intake, as it should: the ticket was labelled `surface:ui` only and also gives the page's text. The question named both surfaces and the label to add (#116): "Intake read this ticket as touching `ui`, `content`; the job is marked `ui`. Add `surface:content`, or say why it does not apply." The agent that ran this added the label and replied as the ticket's author; the second launch took the job on from there
+- the page: `reviewer-ui` and `reviewer-ux` each name two screenshots at 1280x800 and two at 390x844 under `## Page`. Both opened two of the services by keyboard at the desktop width, and all three by click at the phone width
+- sandboxes, from `sbx ls` every few seconds: one for the builder, one for the gate, one for the app, and one more for the gate inside `job merge`, each gone before the next. None was left
+- the worktree was clean after the review: `job merge` refuses one that is not, and cleanup keeps one with uncommitted or untracked files. This one was merged and removed
+- `merged` and `finishedAt` are 14:07:08.000Z, equal to GitHub's `merged_at` (#144); the queue label was removed at 14:07:11Z (#145); #109 is closed (#154)
+- turns: `reviewer-ui` 29 and `reviewer-ux` 27, against 22 at most before. The cap of 40 was too close, so it is 60 now (`docs/reviewers.md`, "Caps and cost")
+- cost: #109 $1.28, of it intake $0.18 for two runs, the builder $0.46 (19 turns), the four reviews $0.51, the approver $0.13 (10 turns). The two operator sessions $0.66, not in `job summary`
+- wall time: 14:00:55 to 14:07:08, with 62 s between intake's question and the job's return to intake. The gate stage took 34 s, the reviews 67 s, the merge 49 s
+- finding: the builder had no browser and said so; it checked three criteria by reading its own CSS (#233)
+- finding: the builder was refused three combined commands, as in round 1 of #107: two that looked for a browser outside the repo, one that wrote a script to the job folder and ran it. It made the change another way; the browser cache stayed unread, so `build.md` says that it does not know whether a browser is there
+- finding: the builder's $0.46 here and $0.48 on #107 are near its budget cap of $0.60, which was twice the largest run when it was set. Filed as #250
+- finding on the page, from both page reviewers: a badge's `status` or `alert` role keeps "Slow" and "Down" out of the name of its summary. Not in the ticket's scope; filed as fixture#112
+- source: `job.json` and the raw results of #109, the two operator session logs, and GitHub PR fixture#111 with the timeline of fixture issue #109
+
 ## Findings
 
-One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27; #189, 2026-12-29).
+One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27; #189 and #232, 2026-12-29).
 
 - **#137 (fixed, `118221a`).** A sync push on a draft PR cancelled the real `ready_for_review` run, so the merge was refused on correct code. `ci.yml` keeps draft state in the group name and `waitForChecks` re-runs a `cancelled` required check once. CI layer proved live on #77; the re-run layer is unit-tested only. `ci.yml` itself is not in `chain-manifest.mjs`, so the installer does not ship it.
 - **#139 (fixed).** The skill stated verdicts it had not read; `job report` prints only recorded lines. Proved live on #83, #78, #86 and #91.
@@ -391,11 +411,11 @@ One line each. Open means the issue is open at the time of writing (2026-12-24; 
 - **#154 (fixed, `467e4d2`, PR #155).** `job merge` printed `, #n closed` when the close had failed. The line for a close that succeeded was read live on #97; a failing close is unit-tested only.
 - **#156 (fixed, PR #168; shown live on #97 and #98).** `runIntake` stamped the intake verdict and the stage move with the time before the agent ran. It now reads a required `clock` after the agent returns, so a comment posted while intake ran no longer counts as a reply.
 - **#157 (fixed, `2987af8`, PR #169; a refactor, unit-tested).** Merge-path cleanup from the same reviews: one `Clock` shape, one `attempt` helper, and the job read-back that the already-merged failing-close test of #154 was missing.
-- **#146 (fixed; shown live on #107).** `reviewer-ui` and `reviewer-ux` read the diff only. They now look at the running page: proved in live reviews, and in a fixture job with #189.
+- **#146 (fixed; shown live on #107 and #109).** `reviewer-ui` and `reviewer-ux` read the diff only. They now look at the running page: proved in live reviews, and in fixture jobs with #189 and #232.
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
 - **#135 (open).** The job does not record the worktree and branch, so cleanup works from guesses (the leftovers of #33, #34 and #72).
 - **#136 (open).** The leftovers of #125's dashboard parity work.
-- **#116 (open).** Intake's surface-mismatch question should name both surfaces (#27). It does since #192, and names the label to add; a definition per surface for the agent is still open.
+- **#116 (open).** Intake's surface-mismatch question should name both surfaces (#27). It does since #192, and names the label to add (shown live on #109); a definition per surface for the agent is still open.
 - **#114 (closed).** Recording S1; superseded by this document.
 - **#119, #120, #121, #122 with #115, #123, #134, #140 (fixed).** The merge race (not shown by a lock log), reconcile at any stage, a BLOCKED build's PR, cleanup on finish, the builder's `git fetch` and `git merge`, the reject label, the installer's doctor.
 - **#150 (fixed, PR #191).** The approver's always-escalate list. Shown live on #98 for a new dependency; the other entries are not.
@@ -403,6 +423,9 @@ One line each. Open means the issue is open at the time of writing (2026-12-24; 
 - **#204 (open).** The approver's turn cap is 1.4 times the largest live run, not the documented two.
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **Gap: S10 is not proved live** after #42 and #91; it is unit-tested (`stages.ts`). S3 (CHANGES to round 2) was not provoked on #29 and #86, and came by itself on #107 (#189), whose merge was not part of the run.
+- **#250 (open).** The builder's budget cap is 1.3 times the largest live run, not the documented two.
+- **#233 (open).** The builder does not look at the page it builds; on #109 it checked three criteria from its CSS.
+- **fixture#112 (open; the fixture's page, not the factory).** A service's status is missing from its summary's name.
 - **Gap: `job summary` has no per-agent split and cannot count a job whose record a person deleted** (#91's $0.13 left the total after an `rm` of its folder; no factory code removes a record). Retire a waiting job with `job reject`, not `rm`. Not filed.
 - **Gap: an approved job nobody wants cannot be ended by a command** (#105): `job reject` refuses a job in `approve`, and only the approver's ESCALATE moves one from there to `needs-human`. Filed as #237 (open).
 - **Gap: no `needs-info` label is applied while a job waits** (v2 applies one). An owner decision, not filed.
