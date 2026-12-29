@@ -21,7 +21,8 @@ removed after it. `src/sandbox.ts` is the only file that runs `sbx`; `src/code-b
 - **No host path is in it.** It is made without a folder, so nothing is mounted, and the spine checks that before anything goes in. `sbx`'s
   clone mode is not used: it mounts the whole main checkout for reading, ignored files, `.env` and `factory/jobs/` included.
 - **What goes in:** the branch and `origin/<base>`, as a git bundle of what is committed; the files `sandbox.envFiles` names; then the repo's
-  `postSetup` is run there, from the main checkout's `worktree.config.json`. `copy` files do not go in. The builder also gets copies of
+  `postSetup` is run there, from the main checkout's `worktree.config.json`. The branch is a plain clone there, not a linked worktree, so a setup command
+  that looks for the main checkout has to do without one. `copy` files do not go in. The builder also gets copies of
   the ticket, its last report and PR text, the last gate report and reviews, and what a person wrote.
 - **What comes out:** for the builder, commits on its one branch, `build.md` and `pr-body.md`. git checks every object, the branch must
   still hold the commit that went in (no rewritten history), and the worktree is only moved forward, with hooks off. For the gate, each
@@ -50,7 +51,7 @@ On Windows a program is never looked for in the current folder, where the branch
 | `template` | the saved Docker Sandboxes template, with the repo's Node in it. Required |
 | `allowHosts` | more hosts, as `host:port`; `*.` or `**.` in front takes subdomains. A bare wildcard, or one for a top-level domain, is refused |
 | `envFiles` | files git ignores, such as a test `.env`, to copy from the main checkout. The branch's code can read them, so never a real secret |
-| `memory` | for each sandbox, `4g` when left out |
+| `memory` | for each sandbox, `4g` when left out. The gate of a pnpm monorepo with a frontend and a CMS used 5.7 GB, so it needs `8g`, and `concurrency` 1 on a machine without that much to spare twice |
 
 A config without `sandbox` still loads, and nothing that runs the branch's code starts. An install does not overwrite an existing config, so add
 it by hand after an upgrade; `doctor` fails until it is there.
@@ -83,7 +84,8 @@ it by hand after an upgrade; `doctor` fails until it is there.
    sbx rm --force factory-template
    ```
 
-   A repo on another package manager, or with a browser in its tests, puts that in its template as well.
+   A repo on another package manager, or with a browser in its tests, puts that in its template as well: for pnpm, let the sandbox reach
+   `registry.npmjs.org:443` too, and end the root command with `npm install -g pnpm@<the version in packageManager>`.
 4. `node factory/bin/doctor.ts` says whether the machine is ready (`sandbox`).
 
 ## What the spine decides
@@ -119,27 +121,27 @@ against what git and GitHub say before a job moves.
 
 ## Caps
 
-Launched with `--max-turns 60` and `--max-budget-usd 1` (`BUILD_MAX_TURNS`, `BUILD_MAX_BUDGET_USD` in
+Launched with `--max-turns 60` and `--max-budget-usd 1.5` (`BUILD_MAX_TURNS`, `BUILD_MAX_BUDGET_USD` in
 `factory/src/build-launch.ts`). A cap hit ends the run with `error_max_turns` or
 `error_max_budget_usd`, which `acceptBuildRun` rejects, as the intake probe in `docs/probes/caps.md`
 shows.
 
 **The rule: about twice the largest live run.** Measured on 2026-12-29 over the 29 builder runs in the fixture's job records
-(`build-raw*.json`) and the seven under "Live runs" below, which have no record there:
+(`build-raw*.json`), the seven under "Live runs" below, which have no record there, and the first job in a pnpm monorepo (#200):
 
 | Cap | Largest run | Next largest | Cap over largest |
 | --- | --- | --- | --- |
-| 60 turns | 30 (#31 round 2, $0.204) | 29 (#68 round 2) | 2.0 |
-| $1 | $0.478 (#107 round 1, 20 turns) | $0.456 (#109, 19 turns) | 2.1 |
+| 60 turns | 30 (#31 round 2, $0.204, and the monorepo job) | 29 (#68 round 2) | 2.0 |
+| $1.50 | $0.741 (the monorepo job, 30 turns) | $0.478 (#107 round 1, 20 turns) | 2.0 |
 
-None of these runs hit a cap. The two dearest runs are the first builds of the two tickets that change a page; the dearest of the others is $0.327 (#68 round 2).
+None of these runs hit a cap. In the fixture the two dearest runs are the first builds of the two tickets that change a page; the dearest of the others is $0.327 (#68 round 2).
 
 **Before.** The caps were 80 turns and $6, a guess made with no run behind it. On 2026-12-15 the first seven runs set them to 60 turns and
 $0.60, from a largest of 28 turns (#20 round 2) and $0.276 (#14). The budget cap became $1 with #250, when #107 had
-brought $0.60 down to 1.3 times the largest run.
+brought $0.60 down to 1.3 times the largest run, and $1.50 with #200, when the monorepo job had brought $1 down to 1.35 times. That job's 30 turns include five commands its Bash rules refused.
 
-The fixture's tickets are small (one function or one page, and its test), so re-measure on a larger repo before trusting the caps there: a cap hit
-leaves the job in `build` until a person starts it again, which is safe, only wasteful.
+The fixture's tickets are small (one function or one page, and its test), and the monorepo is measured on one job that changed three documents, so measure
+again on its first code tickets. A cap hit leaves the job in `build` until a person starts it again, which is safe, only wasteful.
 
 ## Live runs
 
@@ -155,7 +157,7 @@ draft PR. Run it from a checkout of the repo that hosts the job, not from this o
 and cost for each run. Intake costs $0.05 to $0.09 a run on top.
 
 The proof repo is `Herman-Adu/factory-fixture`, re-installed at a template commit from PR #104, squashed as `95d9fba`; the fixture's PRs are #13,
-#17 and #23. The factory serves many repos, so it is proved on one made for that, never on a product repo.
+#17 and #23. The factory serves many repos, so it is proved on one made for that. The first job in a product repo came after that proof (#200, `docs/e2e-proof.md`).
 
 | Ticket | Case | Round | Outcome | Turns | Cost |
 | --- | --- | --- | --- | --- | --- |

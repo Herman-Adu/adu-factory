@@ -1,11 +1,11 @@
 # End-to-end proof on factory-fixture (#99)
 
-The pipeline is proved whole, on `Herman-Adu/factory-fixture`, never on a product repo. Each scenario
+The pipeline is proved whole, on `Herman-Adu/factory-fixture`. The one run in a product repo came after that proof, and is the last under **Runs** (#200). Each scenario
 below is a recorded run. A run that only passes after a hand-edit of a job (`job.json`, a lock, a
 stage) is a **fail**, and so is any hand-typed `job` command: the operator types `/factory ...` only.
 
 Every run spends money. Estimate from the measured runs (`docs/build-agent.md`): intake about $0.07,
-builder about $0.20 (up to $0.48 on a ticket that changes a page), plus reviewers and the approver, so budget roughly $1 to $2 a job (measured: $0.52 to $0.75 for a clean contract job, $12.41 for all 23 jobs of the proof; see **Runs**). S1 to S7 are
+builder about $0.20 (up to $0.48 on a ticket that changes a page, and $0.74 on the one job in a monorepo), plus reviewers and the approver, so budget roughly $1 to $2 a job (measured: $0.52 to $0.75 for a clean contract job, $12.41 for all 23 jobs of the proof; see **Runs**). S1 to S7 are
 nine jobs and S8 to S11b add five more (S9, S11a and S11b stop at intake, about $0.07 each; S10 builds twice),
 so budget $15 to $20 for the whole table. `job summary` prints the real figure; it is the API-equivalent cost of the
 factory's agents, not a bill.
@@ -400,9 +400,26 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - finding on the page, from both page reviewers: a badge's `status` or `alert` role keeps "Slow" and "Down" out of the name of its summary. Not in the ticket's scope; filed as fixture#112
 - source: `job.json` and the raw results of #109, the two operator session logs, and GitHub PR fixture#111 with the timeline of fixture issue #109
 
+### #200 the first job in a product repo, a pnpm monorepo (2026-12-29)
+- The repo is private, so its name, its tickets and its pull requests are not given here. It has a frontend and a CMS backend, and a push to its `main` deploys staging
+- template sha / autoMerge: `7606d83` / `false`. The install, `sandbox`, the checks and an approver addendum came in with a pull request there, merged by a person. `doctor`: one `FAIL`, `ci-contract`, a false one (#223)
+- the sandbox: Node 24.24.0 and pnpm 11.21.0, 8 GB, `allowHosts` and `envFiles` empty
+- ticket: three passages of documentation that say something the repo's workflow does not do. A brief with acceptance criteria was added before the run
+- result: **PASS from the queue to a ready PR**, in one round, every review and the approver APPROVE. The launch was that of #203, once; the operator session was refused no tool call, and nobody typed a `job` command on the way. The close after the merge is not part of the pass: `job reconcile` was typed, where the operator should have run `/factory run`, as the S2 scenario says
+- stages reached: queued 17:16:04, intake 17:16:08, build 17:16:28, gate 17:22:52, review 17:27:14, approve 17:27:39, approved 17:28:08. A person merged on GitHub at 17:39:38, after its required check, and the merge closed the issue. `job reconcile` then recorded the merge, took the queue label off and removed the worktree. No branch was left. Staging deployed
+- the change was read by the agent that ran this, against the ticket and the workflow it describes, before the merge. Intake found a fourth wrong passage that the brief had missed, and the builder corrected it
+- cost: $1.15, of it intake $0.08 (5 turns), the builder $0.74 (30 turns), two reviews $0.18 (8 and 9 turns), the approver $0.14 (11 turns). The operator session $0.62, not in `job summary`
+- wall time: 12 minutes to the approval. The builder itself ran 2.4 minutes of the 6.4 of its stage. The gate stage took 4.4 minutes, 91 s of it the four checks. Each sandbox does the repo's install again, 143 to 148 s with its start when measured on its own before the run
+- finding: the builder was refused five commands: a Python script to make its edits, and four checks written with `${PIPESTATUS[0]}`. It used the Edit tool and ran the checks plainly, and said so in `build.md`. The same kind of refusal as on #107 and #109
+- finding: the builder's $0.74 was near its budget cap of $1. It is $1.50 now (`docs/build-agent.md`, "Caps")
+- finding: the repo's first `postSetup` command refused to run in a plain clone, so no job could have been set up. Fixed there; `docs/build-agent.md` now says what a setup command meets
+- finding: the installer fails on a retired file that the lock lists. Filed as #253
+- finding, from review: a branch can change the `verify` script that judges it. Filed as #254; that repo protects the path in its own config
+- not shown: a code change, a page, a second round, a merge by the factory. The app there does not start unattended yet, which a page review needs
+
 ## Findings
 
-One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27; #189, #232 and #250, 2026-12-29).
+One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27; #189, #232, #250, #253 and #254, 2026-12-29).
 
 - **#137 (fixed, `118221a`).** A sync push on a draft PR cancelled the real `ready_for_review` run, so the merge was refused on correct code. `ci.yml` keeps draft state in the group name and `waitForChecks` re-runs a `cancelled` required check once. CI layer proved live on #77; the re-run layer is unit-tested only. `ci.yml` itself is not in `chain-manifest.mjs`, so the installer does not ship it.
 - **#139 (fixed).** The skill stated verdicts it had not read; `job report` prints only recorded lines. Proved live on #83, #78, #86 and #91.
@@ -423,7 +440,9 @@ One line each. Open means the issue is open at the time of writing (2026-12-24; 
 - **#204 (open).** The approver's turn cap is 1.4 times the largest live run, not the documented two.
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **Gap: S10 is not proved live** after #42 and #91; it is unit-tested (`stages.ts`). S3 (CHANGES to round 2) was not provoked on #29 and #86, and came by itself on #107 (#189), whose merge was not part of the run.
-- **#250 (fixed).** The builder's budget cap was 1.3 times the largest live run, not the documented two. It is $1 now (`docs/build-agent.md`, "Caps").
+- **#250 (fixed).** The builder's budget cap was 1.3 times the largest live run, not the documented two. It became $1, and $1.50 with #200 (`docs/build-agent.md`, "Caps").
+- **#253 (open).** An upgrade fails when a file it retires is still in the target's lock (#200).
+- **#254 (open).** A branch can change the `verify` script that judges it, unless the repo protects the path (#200).
 - **#233 (open).** The builder does not look at the page it builds; on #109 it checked three criteria from its CSS.
 - **fixture#112 (open; the fixture's page, not the factory).** A service's status is missing from its summary's name.
 - **Gap: `job summary` has no per-agent split and cannot count a job whose record a person deleted** (#91's $0.13 left the total after an `rm` of its folder; no factory code removes a record). Retire a waiting job with `job reject`, not `rm`. Not filed.
