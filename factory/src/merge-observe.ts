@@ -1,12 +1,8 @@
 // The git half of `job merge`: bring the branch up to date with the base, and push it. The only place the
 // merge touches git; the rules (merge.ts) take it as injected functions. Nothing is forced, and only the
 // job's own branch is ever pushed.
-import { execFileSync } from "node:child_process";
-
 import type { SyncResult } from "./merge.ts";
-
-const git = (cwd: string, ...args: string[]): string =>
-  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+import { worktreeGit as git } from "./worktree-git.ts";
 
 const stderrOf = (e: unknown): string => {
   const err = e as { stderr?: unknown; stdout?: unknown; message?: unknown };

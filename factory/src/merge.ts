@@ -15,7 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { attempt } from "./attempt.ts";
+import { attempt, messageOf } from "./attempt.ts";
 import type { MergeAnswer } from "../../scripts/worktree/merge-method.mjs";
 import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
@@ -124,7 +124,7 @@ export function runMerge(root: string, issue: number, config: JobConfig, deps: M
       deps.sleep(MERGE_LOCK_POLL_MS);
       waited += MERGE_LOCK_POLL_MS;
     }
-    // Held to the end: a `bin/gate` run beside this merge would write its report under this one's guard, and its job over this one's.
+    // Held to the end: a `bin/gate` run beside this merge would take the place of its gate's sandbox, and write its job over this one's.
     const gating = acquireLock(gateLockFile(jobDir), now);
     if (gating !== null) return { ok: false, reason: gating };
     gateLock = gateLockFile(jobDir);
@@ -142,7 +142,7 @@ export function runMerge(root: string, issue: number, config: JobConfig, deps: M
 
     // Already merged on the host (a person got there first, or an earlier run died after the merge): only record it.
     let priorMergedAt: string | null;
-    try { priorMergedAt = deps.prMergedAt(pr); } catch (e) { return { ok: false, reason: `could not ask GitHub whether PR #${pr} is merged: ${e instanceof Error ? e.message : String(e)}` }; }
+    try { priorMergedAt = deps.prMergedAt(pr); } catch (e) { return { ok: false, reason: `could not ask GitHub whether PR #${pr} is merged: ${messageOf(e)}` }; }
     if (priorMergedAt !== null) {
       const recorded = job.stage === "approve" || (job.gate?.passed === true && job.gate.phase === "pre-merge" && job.gate.round === job.round);
       if (recorded) {
@@ -163,30 +163,30 @@ export function runMerge(root: string, issue: number, config: JobConfig, deps: M
     }
 
     let wt: WorktreeInfo;
-    try { wt = deps.worktree(issue); } catch (e) { return toHuman(`no worktree to merge from: ${e instanceof Error ? e.message : String(e)}`); }
+    try { wt = deps.worktree(issue); } catch (e) { return toHuman(`no worktree to merge from: ${messageOf(e)}`); }
 
     let synced: SyncResult;
-    try { synced = deps.sync(wt.path, wt.base); } catch (e) { return toHuman(`could not bring the branch up to date with ${wt.base}: ${e instanceof Error ? e.message : String(e)}`); }
+    try { synced = deps.sync(wt.path, wt.base); } catch (e) { return toHuman(`could not bring the branch up to date with ${wt.base}: ${messageOf(e)}`); }
     if (!synced.ok) return toHuman(`the branch does not merge cleanly with ${wt.base}: ${synced.reason}`);
 
     // The gate judges the branch as it will land, after the sync. Its result is on the job before anything is pushed.
     let gate: GateResult;
-    try { gate = deps.gate(wt.path, job.round); } catch (e) { return toHuman(`the pre-merge gate could not run: ${e instanceof Error ? e.message : String(e)}`); }
+    try { gate = deps.gate(wt.path, job.round); } catch (e) { return toHuman(`the pre-merge gate could not run: ${messageOf(e)}`); }
     job = recordGate(job, gate, deps.clock());
     writeJob(root, job);
     writeGateReport(jobDir, gate); // the next build reads it: job.gate is cleared by then
     if (!gate.passed) return toHuman(`the pre-merge gate failed.\n\n${gateReport(gate)}`);
 
-    try { deps.push(wt.path, wt.branch, wt.base); } catch (e) { return toHuman(`could not push ${wt.branch}: ${e instanceof Error ? e.message : String(e)}`); }
+    try { deps.push(wt.path, wt.branch, wt.base); } catch (e) { return toHuman(`could not push ${wt.branch}: ${messageOf(e)}`); }
     let fromDraft: boolean;
-    try { fromDraft = deps.markReady(pr); } catch (e) { return toHuman(`could not mark PR #${pr} ready: ${e instanceof Error ? e.message : String(e)}`); }
+    try { fromDraft = deps.markReady(pr); } catch (e) { return toHuman(`could not mark PR #${pr} ready: ${messageOf(e)}`); }
     // CI that skips drafts starts only now that the PR is ready: merging before it reports is refused, and on red or missing it must not happen.
     let checks: ChecksResult;
-    try { checks = deps.awaitChecks({ pr, base: wt.base, sha: synced.head, fromDraft }); } catch (e) { return toHuman(`could not wait for the required checks on PR #${pr}: ${e instanceof Error ? e.message : String(e)}`); }
+    try { checks = deps.awaitChecks({ pr, base: wt.base, sha: synced.head, fromDraft }); } catch (e) { return toHuman(`could not wait for the required checks on PR #${pr}: ${messageOf(e)}`); }
     if (!checks.ok) return toHuman(`PR #${pr} was not merged: ${checks.reason}`);
     let method: Config["mergeMethod"];
-    try { method = deps.mergeMethod(synced.head) ?? config.mergeMethod; } catch (e) { return toHuman(`could not tell how to merge PR #${pr}, so it was not merged: ${e instanceof Error ? e.message : String(e)}`); }
-    try { deps.mergePr(pr, method, synced.head); } catch (e) { return toHuman(`GitHub refused the merge: ${e instanceof Error ? e.message : String(e)}`); }
+    try { method = deps.mergeMethod(synced.head) ?? config.mergeMethod; } catch (e) { return toHuman(`could not tell how to merge PR #${pr}, so it was not merged: ${messageOf(e)}`); }
+    try { deps.mergePr(pr, method, synced.head); } catch (e) { return toHuman(`GitHub refused the merge: ${messageOf(e)}`); }
 
     // `merged` only once the host says so, not when our request returned.
     let confirmedMergedAt: string | null = null;

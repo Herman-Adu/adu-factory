@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { messageOf } from "./attempt.ts";
 import type { Decision, IntakeResult } from "./intake-result.ts";
 import { jobId } from "./store.ts";
 import { surfaceLabel } from "./surfaces.ts";
@@ -85,7 +86,7 @@ export function postIntakeComment(
   try {
     post(body);
   } catch (e) {
-    throw new Error(`the intake comment was not confirmed posted; delete ${marker}, then run "job intake-post ${issue}" to retry: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`the intake comment was not confirmed posted; delete ${marker}, then run "job intake-post ${issue}" to retry: ${messageOf(e)}`);
   }
   return { posted: true };
 }

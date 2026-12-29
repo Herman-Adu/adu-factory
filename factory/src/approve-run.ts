@@ -9,7 +9,7 @@ import path from "node:path";
 import { loadProjectAgents } from "./addenda.ts";
 import { acceptApproval, decideApproval, decisionFile, escalationComment, renderDecision } from "./approve.ts";
 import { approveArgs, approvePrompt } from "./approve-launch.ts";
-import { attempt } from "./attempt.ts";
+import { attempt, messageOf } from "./attempt.ts";
 import { BUILD_FILE } from "./build.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
@@ -83,7 +83,7 @@ export function runApprover(root: string, issue: number, config: JobConfig, deps
     if (!fs.existsSync(diffFile)) return { ok: false, reason: `missing ${reviewDir(launched.round)}/${DIFF_FILE}: the review run writes the diff the approver reads` };
 
     let wt: WorktreeInfo;
-    try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${e instanceof Error ? e.message : String(e)}` }; }
+    try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${messageOf(e)}` }; }
 
     const roundDir = path.join(jobDir, reviewDir(launched.round));
     fs.mkdirSync(roundDir, { recursive: true });

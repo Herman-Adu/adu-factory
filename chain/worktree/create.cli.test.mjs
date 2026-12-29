@@ -79,14 +79,124 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(read(inTree("missing.env"))).toBe("new");
   });
 
-  it("with --recopy copies over an edited file: the factory's jobs must not see a builder's edit that no diff shows", () => {
-    configure({ copy: ["edited.env"] });
-    fs.writeFileSync(inRepo("edited.env"), "main");
-    expect(create("--recopy").status).toBe(0);
-    fs.writeFileSync(inTree("edited.env"), "mine");
+  it("with --no-setup runs nothing the branch could have written, and copies nothing: a factory job's code runs in a sandbox", () => {
+    const setup = path.join(base, "setup.mjs");
+    fs.writeFileSync(setup, `import fs from "node:fs"; fs.writeFileSync("ran.txt", "");`);
+    configure({ copy: ["local.env"], postSetup: [["node", setup]] });
+    fs.writeFileSync(inRepo("local.env"), "main");
+    // A repo may keep its hooks in the tree, where a branch can change them.
+    git(repo, "config", "core.hooksPath", "hooks");
+    fs.mkdirSync(inRepo("hooks"));
+    fs.writeFileSync(inRepo("hooks/post-checkout"), "#!/bin/sh\ntouch hooked.txt\n", { mode: 0o755 });
+    git(repo, "add", "-f", "hooks");
+    git(repo, "commit", "-q", "-m", "hooks");
+    git(repo, "push", "-q", "origin", "main");
 
-    expect(create("--recopy").status).toBe(0);
-    expect(read(inTree("edited.env"))).toBe("main");
+    const first = create("--no-setup");
+    expect(first.status).toBe(0);
+    expect(path.resolve(lastLine(first))).toBe(tree);
+    expect(create("--no-setup").status).toBe(0);
+    fs.rmSync(tree, { recursive: true });
+    expect(create("--no-setup").status).toBe(0);
+    for (const made of ["local.env", "ran.txt", "hooked.txt"]) expect(fs.existsSync(inTree(made))).toBe(false);
+
+    // A person who takes it over gets the setup.
+    expect(create().status).toBe(0);
+    for (const made of ["local.env", "ran.txt"]) expect(fs.existsSync(inTree(made))).toBe(true);
+  });
+
+  it("runs none of the repo's environment commands in a --no-setup worktree: the branch may have changed what they start", () => {
+    const env = path.join(base, "env.mjs");
+    const log = path.join(base, "env.log");
+    fs.writeFileSync(env, `import fs from "node:fs"; fs.appendFileSync(${JSON.stringify(log)}, process.argv[2] + " in " + process.cwd() + "\\n"); console.log(JSON.stringify({ up: true, services: [] }));`);
+    configure({ environment: { start: ["node", env, "start"], stop: ["node", env, "stop"], status: ["node", env, "status"] } });
+    expect(create("--no-setup").status).toBe(0);
+    expect(run("env", "start", repo).status).toBe(0); // asks the other worktrees what they have up
+    expect(run("remove", "feat/7-x").status).toBe(0);
+    expect(fs.existsSync(tree)).toBe(false);
+    expect(read(log)).not.toContain("feat-7-x");
+  });
+
+  it("removes a worktree without setting off a hook or the fsmonitor the branch keeps in its tree", () => {
+    configure({});
+    git(repo, "config", "core.hooksPath", "hooks");
+    git(repo, "config", "core.fsmonitor", "./hooks/fsmonitor");
+    fs.mkdirSync(inRepo("hooks"));
+    const ran = path.join(base, "hooked.txt");
+    for (const hook of ["post-index-change", "fsmonitor"]) fs.writeFileSync(inRepo(`hooks/${hook}`), `#!/bin/sh\ntouch "${ran.replaceAll("\\", "/")}"\n`, { mode: 0o755 });
+    git(repo, "add", "-f", "hooks");
+    git(repo, "commit", "-q", "-m", "hooks");
+    git(repo, "push", "-q", "origin", "main");
+    expect(create("--no-setup").status).toBe(0);
+    // What a build leaves: a file git has to look at again, after which `git status` writes the index.
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(inTree("hooks/post-index-change"), later, later);
+    fs.rmSync(ran, { force: true }); // from the commit above
+    expect(run("remove", "feat/7-x").status).toBe(0);
+    expect(fs.existsSync(ran)).toBe(false);
+  });
+
+  it("checks an existing branch out with --no-setup without its filters, also those the config has for such a branch only", () => {
+    configure({});
+    const ran = path.join(base, "filtered.txt");
+    fs.writeFileSync(path.join(base, "branch.config"), `[filter "own"]\n\tsmudge = "sh ./filter.sh"\n`);
+    git(repo, "checkout", "-q", "-b", "feat/7-x");
+    fs.writeFileSync(inRepo("filter.sh"), `echo ran > "${ran.replaceAll("\\", "/")}"\ncat\n`);
+    fs.writeFileSync(inRepo("z.txt"), "z\n");
+    fs.writeFileSync(inRepo(".gitattributes"), "z.txt filter=own\n");
+    git(repo, "add", "-f", "filter.sh", "z.txt", ".gitattributes");
+    git(repo, "commit", "-q", "-m", "filter");
+    git(repo, "checkout", "-q", "main");
+    git(repo, "config", "includeIf.onbranch:feat/**.path", path.join(base, "branch.config").replaceAll("\\", "/"));
+    git(repo, "worktree", "add", "-q", "--no-checkout", tree, "feat/7-x");
+    fs.rmSync(tree, { recursive: true }); // git still has it on record, and create makes it again
+    expect(create("--no-setup").status).toBe(0);
+    expect(read(inTree("z.txt")).trim()).toBe("z");
+    expect(fs.existsSync(ran)).toBe(false);
+    expect(git(tree, "status", "--porcelain") ?? "").toBe("");
+  });
+
+  it("checks out what a killed create left without files, with either flag, and never a worktree somebody else made that way", () => {
+    configure({});
+    git(repo, "branch", "feat/7-x");
+    const add = (...lock) => git(repo, "worktree", "add", "-q", "--no-checkout", ...lock, tree, "feat/7-x");
+    for (const flags of [[], ["--no-setup"]]) {
+      add("--lock", "--reason", "worktree.mjs create has not finished its copies");
+      expect(create(...flags).status).toBe(0);
+      expect(git(tree, "status", "--porcelain") ?? "").toBe("");
+      expect(run("remove", "feat/7-x").status).toBe(0);
+
+      // Killed half-way: a file there can be cut off, or somebody's work since. It says what to do, and doing that is enough.
+      add("--lock", "--reason", "worktree.mjs create has not finished its copies");
+      fs.writeFileSync(inTree("tracked.txt"), "changed since");
+      const refused = create(...flags);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain("then delete that folder and re-run create");
+      expect(read(inTree("tracked.txt"))).toBe("changed since");
+      fs.rmSync(tree, { recursive: true });
+      expect(create(...flags).status).toBe(0);
+      expect(git(tree, "status", "--porcelain") ?? "").toBe("");
+      expect(run("remove", "feat/7-x").status).toBe(0);
+    }
+    add();
+    fs.writeFileSync(inTree("tracked.txt"), "a person's work");
+    create("--no-setup");
+    expect(read(inTree("tracked.txt"))).toBe("a person's work");
+  });
+
+  it("with --no-setup checks out what git itself would: only the part of the tree a sparse checkout asks for", () => {
+    configure({});
+    for (const dir of ["wanted", "other"]) {
+      fs.mkdirSync(inRepo(dir));
+      fs.writeFileSync(inRepo(`${dir}/x.txt`), "x");
+    }
+    git(repo, "add", "-f", "wanted", "other");
+    git(repo, "commit", "-q", "-m", "two folders");
+    git(repo, "push", "-q", "origin", "main");
+    git(repo, "sparse-checkout", "set", "wanted");
+    expect(create("--no-setup").status).toBe(0);
+    expect(fs.existsSync(inTree("wanted/x.txt"))).toBe(true);
+    expect(fs.existsSync(inTree("other"))).toBe(false);
   });
 
   it("refuses a flag it does not know, and makes nothing", () => {

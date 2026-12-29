@@ -1,10 +1,13 @@
 // bin/gate <issue> <worktree> [--phase pre-review|pre-merge]
 //
-// Runs the MAIN checkout's checks.json inside the job's worktree and records
-// the result on the job. Exit 0 pass, 1 fail, 2 usage.
+// Runs the MAIN checkout's checks.json on the job's branch, in a sandbox, and records
+// the result on the job. Exit 0 pass, 1 fail, 2 usage, 3 the checks did not run: nothing is recorded.
+import { messageOf } from "../src/attempt.ts";
+import { gateBox } from "../src/check-box.ts";
 import { runGate, withGateLock, writeGateReport } from "../src/gate.ts";
 import { recordGate } from "../src/stages.ts";
 import { jobDir, jobId, loadChecks, loadConfig, loadWorktreeConfig, mainRoot, readJob, writeJob } from "../src/store.ts";
+import { worktreeGit } from "../src/worktree-git.ts";
 
 const [issueArg, worktree, ...rest] = process.argv.slice(2);
 const pi = rest.indexOf("--phase");
@@ -21,12 +24,14 @@ if (!/^[0-9]+$/.test(issueArg ?? "") || !worktree || (phase !== "pre-review" && 
     readJob(root, id); // no job, no folder to lock
     const result = withGateLock(dir, () => {
       const job = readJob(root, id);
+      const { base } = loadWorktreeConfig(root);
+      const wt = { path: worktree, branch: worktreeGit(worktree, "symbolic-ref", "--short", "HEAD"), base };
       const r = runGate({
         checks: loadChecks(root),
         worktree,
-        jobDir: dir,
+        open: gateBox(root, job.issue, wt),
         protectedPaths: loadConfig(root).protectedPaths,
-        base: loadWorktreeConfig(root).base,
+        base,
         round: job.round,
         phase,
       });
@@ -40,7 +45,7 @@ if (!/^[0-9]+$/.test(issueArg ?? "") || !worktree || (phase !== "pre-review" && 
     console.log(result.passed ? "gate: passed" : "gate: failed");
     process.exitCode = result.passed ? 0 : 1;
   } catch (e) {
-    console.error(`gate: ${e instanceof Error ? e.message : String(e)}`);
-    process.exitCode = 1;
+    console.error(`gate: the checks did not run, nothing recorded: ${messageOf(e)}`);
+    process.exitCode = 3;
   }
 }

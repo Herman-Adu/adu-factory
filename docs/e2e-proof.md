@@ -99,7 +99,7 @@ them is a separate change in `Herman-Adu/factory-fixture`.
   the fixture. A pass is still both jobs `merged`.
   The builder is now allowed to run the conflict round (#123: `git fetch origin`, `git merge origin/<base>`,
   a plain push; force push, hard reset and any other merge stay denied). **Re-proved live (2026-12-17, #68):** merge commit `factory-fixture@f5859fa` with two parents, a plain push, no force push.
-- **S10 and S3 cannot be forced by a ticket** (three attempts, $1.59: #29, #86, #91). The builder is told the protected paths and returns ESCALATE (recorded as BLOCKED) in round 1, as #42 did, which is S6a again; a ticket that needs a protected path is refused by intake before build (#91), which v2 does not do; a careful builder and two reviewers do not produce a reviewer CHANGES (#29, #86). The scenario rows say "not provoked"; do not call a run that lands there a pass.
+- **S10 and S3 cannot be forced by a ticket** (three attempts, $1.59: #29, #86, #91). The builder is told the protected paths and returns ESCALATE (recorded as BLOCKED) in round 1, as #42 did, which is S6a again; a ticket that needs a protected path is refused by intake before build (#91), which v2 does not do; a careful builder and two reviewers did not produce a reviewer CHANGES on #29 and #86; one came by itself on #107 ("#189" below). The scenario rows say "not provoked"; do not call a run that lands there a pass.
 
 ## After the proof: the fixture stays public
 
@@ -122,7 +122,7 @@ included Actions usage. On what was read, neither earlier concern (rulesets, Act
 | --- | --- | --- | --- | --- |
 | S1 happy path | #26, #27 | `autoMerge: true` | `/factory run` | both jobs reach `merged` in one session; intake, build, gate, every routed reviewer, approver and merge each appear in `job show` history |
 | S2 autoMerge off | #28 (stale: its function exists), run on #78 | `autoMerge: false` | `/factory run`, merge the PR on GitHub, `/factory run` | after the first run the PR is ready and the queue says `merge PR #n, then run job reconcile`; after your merge the second run reconciles and the issue closes (re-prove after #120: the merge closes the issue, so the job must be planned from the job, not the open list) |
-| S3 CHANGES | #29, #86 | `autoMerge: true` | `/factory run` | a reviewer returns CHANGES, round 2 builds, then APPROVE and merge. **Not provoked in two attempts (#29, #86, $1.46):** a ticket cannot force a reviewer CHANGES, because a strong builder reading the whole ticket meets what a reviewer would object to. Record "not provoked", never a pass; the round-2 path is covered by unit tests (`stages.ts`) and by conflict and S6a feedback rounds, not by a reviewer |
+| S3 CHANGES | #29, #86 | `autoMerge: true` | `/factory run` | a reviewer returns CHANGES, round 2 builds, then APPROVE and merge. **Not provoked in two attempts (#29, #86, $1.46):** a ticket cannot force a reviewer CHANGES, because a strong builder reading the whole ticket meets what a reviewer would object to. Record "not provoked", never a pass; the round-2 path is covered by unit tests (`stages.ts`) and by conflict and S6a feedback rounds. A reviewer's CHANGES led to a round 2 on #107, outside this scenario and not merged by the factory ("#189" below) |
 | S4 kill and resume | #33, #34 | `autoMerge: true` | `/factory run`; close the terminal mid-step (after both jobs left `queued`); open a new session, `/factory run` | every job resumes from the stage recorded before the kill (compare `job list` before and after) and ends `merged`; a dead lock is taken over |
 | S5 needs-info | #30 | any | `/factory run`; `/factory` with your answer; `/factory run 30` | intake parks the job in `needs-info`, the answer is posted on the issue by the spine, the job resumes and proceeds |
 | S6a feedback | #31 | any | `/factory run`; `/factory` with feedback on #31; `/factory run 31` | builder returns ESCALATE (recorded as BLOCKED; protected path), job in `needs-human`, and S10's first attempt (#42) ended the same way; the feedback is saved as `feedback-<k>.md` and a new round starts |
@@ -358,7 +358,7 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - finding, fixed with #146: on Windows a port held on `127.0.0.1`, `::1` or `0.0.0.0` alone read as free, and the health check was then answered by the other server
 - finding, fixed with #146: in the third run the server that could not start was taken to be up, because the run beside it had been given the same port once the first had died. Both reviewers saw that the page was not the branch's and gave CHANGES. `dev start` now refuses when its command has ended and another app answers; the clash is a test (`chain/worktree/servers.stranger.cli.test.mjs`), and it came up again by itself in the fourth run: refused after 16 s with nothing spent, and a new run of the case then went through
 - finding, open: three findings gave a line's place in the diff instead of its number in the file, two of them after all reviewers had been told which
-- open: a fixture job that changes a page. It needs a page and a `devServer` in the fixture and a re-install of the template with #146 in it
+- a fixture job that changes a page was still open then; it ran with #189, below
 
 ### #203 an unattended `/factory run` with no extra flag (2026-12-27)
 - what ran: the branch of #203 installed into the fixture's working tree and not committed; the install's `doctor` said `ok factory-allow`, and `FAIL auto-merge` for the reason below. One ticket, #105 `compact(items)`. `printf '/factory run' | claude -p --output-format stream-json --verbose`, Claude Code 2.1.358, no `--allowedTools`, in the main checkout, a folder that was already trusted
@@ -369,9 +369,20 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - wall time: 16:38:56 to the last review at 16:41:15, then the approver
 - afterwards: PR #106 was closed by hand and not merged. `job reject` refuses a job in `approve`, so an approved job nobody wants has no command that ends it. The fixture went back to its committed install, whose older scripts cannot read this job's record (schema 5), so the record is kept in `factory/jobs/parked/`
 
+### #189 a whole job in sandboxes, with a page to look at (2026-12-29)
+- what ran: the branch of #189 installed into the fixture's working tree and not committed, with a `sandbox` part in `factory/config.json` and a `devServer` (`node src/page-server.ts {port}`) in `worktree.config.json`. One ticket, #107 "a status page and a server for it" (`surface:ui`). The launch was that of #203: `/factory run` on stdin, no extra flag. The code review's fixes came after this run. After them each of the three sandboxes was opened again on this machine, with a small real build, outside a job
+- result: **PASS**, from the queue to a ready PR (fixture#108) in two rounds, unattended, with nothing typed after the launch. The builder, the gate's checks and the app each ran in a Docker Sandbox; the spine pushed both rounds and opened the PR, and GitHub's own `verify` and `conventions` passed on it
+- round 1: `reviewer-standards` gave CHANGES (a URL split by hand, `src/page-server.ts:8`), the other three APPROVE. Round 2: the builder fixed it and added a test, and the reviewer, given its own finding back, answered "fixed" (#149); `reviewer-ux` answered "still open" to its own round 1 note, which does not block; all four APPROVE, then the approver
+- the page: `reviewer-ui` and `reviewer-ux` opened it in both rounds and left a screenshot at 1280 and at 390 px each time. The app answered them from its sandbox at `http://localhost:3000`
+- it stopped at `approve`, waiting for a person, as it should: the fixture marks no check as the tests. `job merge` was not part of this run
+- cost: #107 $1.75, of it the builder $0.48 and $0.27 (20 turns each), eight reviews $0.77, intake $0.09, the approver $0.15. The operator session $0.64, not in `job summary`
+- wall time: 12:35:47 to 12:42:52, the operator session included. The gate stage took 36 s and 33 s, though its two checks run for under a second each: the rest is the sandbox and the step between stages
+- afterwards: no sandbox was left. The job's record is kept in `factory/jobs/parked/`, as for #105: the scripts of the fixture's committed install cannot read it. A person's `finish` merged fixture#108 the same day
+- finding: the builder was refused four combined commands (three in round 1, one in round 2), such as one that starts the server and calls it with `curl`. Its command list is the one it had on the host. It worked around each and said in `build.md` what it had not run
+
 ## Findings
 
-One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27).
+One line each. Open means the issue is open at the time of writing (2026-12-24; #203 and the gap found with it, 2026-12-27; #189, 2026-12-29).
 
 - **#137 (fixed, `118221a`).** A sync push on a draft PR cancelled the real `ready_for_review` run, so the merge was refused on correct code. `ci.yml` keeps draft state in the group name and `waitForChecks` re-runs a `cancelled` required check once. CI layer proved live on #77; the re-run layer is unit-tested only. `ci.yml` itself is not in `chain-manifest.mjs`, so the installer does not ship it.
 - **#139 (fixed).** The skill stated verdicts it had not read; `job report` prints only recorded lines. Proved live on #83, #78, #86 and #91.
@@ -380,7 +391,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-24; 
 - **#154 (fixed, `467e4d2`, PR #155).** `job merge` printed `, #n closed` when the close had failed. The line for a close that succeeded was read live on #97; a failing close is unit-tested only.
 - **#156 (fixed, PR #168; shown live on #97 and #98).** `runIntake` stamped the intake verdict and the stage move with the time before the agent ran. It now reads a required `clock` after the agent returns, so a comment posted while intake ran no longer counts as a reply.
 - **#157 (fixed, `2987af8`, PR #169; a refactor, unit-tested).** Merge-path cleanup from the same reviews: one `Clock` shape, one `attempt` helper, and the job read-back that the already-merged failing-close test of #154 was missing.
-- **#146 (built; the fixture run is open).** `reviewer-ui` and `reviewer-ux` read the diff only. They now look at the running page: proved in live reviews, not yet in a fixture job.
+- **#146 (fixed; shown live on #107).** `reviewer-ui` and `reviewer-ux` read the diff only. They now look at the running page: proved in live reviews, and in a fixture job with #189.
 - **#133 (open).** A base conflict goes to `needs-human` instead of back to the builder on its own (#33, #68).
 - **#135 (open).** The job does not record the worktree and branch, so cleanup works from guesses (the leftovers of #33, #34 and #72).
 - **#136 (open).** The leftovers of #125's dashboard parity work.
@@ -391,8 +402,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-24; 
 - **#203 (fixed; shown live on #105).** An unattended `/factory run` stopped after its first step: the skill's tool grant ends with the turn. Install now puts the same commands in the project's `permissions.allow`. The folder has to be trusted.
 - **#204 (open).** The approver's turn cap is 1.4 times the largest live run, not the documented two.
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
-- **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
-- **Gap: no fixture job has had a page to look at** (#146).
+- **Gap: S10 is not proved live** after #42 and #91; it is unit-tested (`stages.ts`). S3 (CHANGES to round 2) was not provoked on #29 and #86, and came by itself on #107 (#189), whose merge was not part of the run.
 - **Gap: `job summary` has no per-agent split and cannot count a job whose record a person deleted** (#91's $0.13 left the total after an `rm` of its folder; no factory code removes a record). Retire a waiting job with `job reject`, not `rm`. Not filed.
 - **Gap: an approved job nobody wants cannot be ended by a command** (#105): `job reject` refuses a job in `approve`, and only the approver's ESCALATE moves one from there to `needs-human`. Filed as #237 (open).
 - **Gap: no `needs-info` label is applied while a job waits** (v2 applies one). An owner decision, not filed.

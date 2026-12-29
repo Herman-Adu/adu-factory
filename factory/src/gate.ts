@@ -1,14 +1,14 @@
 // The deterministic brake. Checks come from the MAIN checkout's checks.json, so
 // a branch cannot edit the checks it is judged by; any change to a protected
-// path fails the gate outright.
-import { execFileSync, spawnSync } from "node:child_process";
+// path fails the gate outright. The checks run the branch's own code, so they run in a sandbox (check-box.ts) and never here.
 import fs from "node:fs";
 import path from "node:path";
 
+import type { CheckBox } from "./check-box.ts";
 import { globToRegExp } from "./glob.ts";
-import { guardRecords } from "./guard.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
 import type { Checks, GateResult } from "./schemas.ts";
+import { worktreeDiff } from "./worktree-git.ts";
 
 export function protectedViolations(files: string[], patterns: string[]): string[] {
   const res = patterns.map(globToRegExp);
@@ -25,19 +25,17 @@ export const changedFiles = (worktree: string, base: string): string[] => change
 
 /** The same, against where the branch left any ref. */
 export function changedSince(worktree: string, ref: string): string[] {
-  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `${ref}...HEAD`], {
-    cwd: worktree, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  });
-  return out.split("\0").filter(Boolean);
+  return worktreeDiff(worktree, "--name-only", "--no-renames", "-z", `${ref}...HEAD`).split("\0").filter(Boolean);
 }
 
 const tailOf = (text: string) => text.trimEnd().split(/\r?\n/).slice(-30).join("\n").slice(-2000);
 
 export interface RunOptions {
   checks: Checks;
+  /** Where git reads what the branch changed. Nothing of it is run there. */
   worktree: string;
-  /** The job's folder: the checks run the branch's own code, which must not write the records later agents trust. */
-  jobDir: string;
+  /** Makes the place the checks run in. Throws when it cannot: then there is no result, and no other place is tried. */
+  open: () => CheckBox;
   protectedPaths: string[];
   base: string;
   round: number;
@@ -49,8 +47,8 @@ export interface RunOptions {
 export const gateLockFile = (jobDir: string): string => path.join(jobDir, "gate.lock");
 
 /**
- * One gate per job at a time, held until its report is written: that report is a forged record to another gate
- * whose checks are still running. Throws when another gate holds it.
+ * One gate per job at a time, held until its report is written: a second one would take the place of the first one's sandbox, and
+ * write its report over that one's. Throws when another gate holds it.
  */
 export function withGateLock<T>(jobDir: string, run: () => T): T {
   const file = gateLockFile(jobDir);
@@ -67,29 +65,18 @@ export function runGate(opts: RunOptions): GateResult {
   const now = opts.now ?? (() => new Date());
   const violations = protectedViolations(changedFiles(opts.worktree, opts.base), opts.protectedPaths);
 
-  const restoreRecords = guardRecords(opts.jobDir);
-  const results: GateResult["results"] = opts.checks.checks.map((c) => {
-    const started = Date.now();
-    const r = spawnSync(c.command, {
-      cwd: opts.worktree, shell: true, encoding: "utf8", timeout: c.timeoutSeconds * 1000,
-      maxBuffer: 32 * 1024 * 1024, windowsHide: true,
-    });
-    const timedOut = r.error !== undefined && "code" in r.error && r.error.code === "ETIMEDOUT";
-    return {
-      name: c.name,
-      exitCode: r.status,
-      durationMs: Date.now() - started,
-      timedOut,
-      tail: tailOf(`${r.stdout ?? ""}${r.stderr ?? ""}`),
-    };
-  });
-
-  const touched = restoreRecords();
-  if (touched.length > 0) {
-    results.push({
-      name: "job records", exitCode: 1, durationMs: 0, timedOut: false,
-      tail: `a check changed records in the job folder that are not the branch's own (${touched.join(", ")}); they were put back, and any version it wrote is kept as tampered-<n>-<name>`,
-    });
+  const box = opts.open();
+  let results: GateResult["results"];
+  try {
+    results = box.setupProblem !== null
+      ? [{ name: "setup", exitCode: 1, durationMs: 0, timedOut: false, tail: tailOf(box.setupProblem) }]
+      : opts.checks.checks.map((c) => {
+        const started = Date.now();
+        const { exitCode, output, timedOut } = box.run(c.command, c.timeoutSeconds);
+        return { name: c.name, exitCode, durationMs: Date.now() - started, timedOut, tail: tailOf(output) };
+      });
+  } finally {
+    box.close();
   }
 
   return {

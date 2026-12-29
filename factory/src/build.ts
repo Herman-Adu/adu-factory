@@ -6,6 +6,8 @@ export type BuildStatus = "READY" | "BLOCKED";
 
 /** The job folder file the builder writes. */
 export const BUILD_FILE = "build.md";
+/** The job folder file it writes the pull request's title and body to: the host opens the PR. */
+export const PR_FILE = "pr-body.md";
 
 export type ParsedBuild = { ok: true; status: BuildStatus; summary: string[] } | { ok: false; reason: string };
 
@@ -39,6 +41,15 @@ export function parseBuildMd(text: string): ParsedBuild {
   return { ok: true, status, summary };
 }
 
+/** The first line is `TITLE: <title>`, the rest is the body. A body that does not close the issue gets the line that does. */
+export function parsePrText(text: string, issue: number): { ok: true; title: string; body: string } | { ok: false; reason: string } {
+  const [first = "", ...rest] = text.replace(/\r\n/g, "\n").split("\n");
+  const title = /^TITLE: +(\S.*?) *$/.exec(first)?.[1];
+  if (title === undefined || title.length > 200) return { ok: false, reason: `${PR_FILE} must start with "TITLE: " and a title of at most 200 characters (first line: ${JSON.stringify(first.slice(0, 60))})` };
+  const body = rest.join("\n").trim();
+  return { ok: true, title, body: closesIssue(body, issue) ? body : `Closes #${issue}\n\n${body}`.trim() };
+}
+
 /** What the caller saw in the world. The spine never guesses these. */
 export interface BuildFacts {
   /** build.md as written for this round, or null when there is none. */
@@ -47,7 +58,7 @@ export interface BuildFacts {
   pushed: boolean;
   /** The open PR for the branch, or null. `closes` is whether its body closes this issue. */
   pr: { number: number; draft: boolean; closes: boolean } | null;
-  /** `git status --porcelain` printed nothing. */
+  /** `git status --porcelain` printed nothing. Where the builder worked was looked at before the push. */
   treeClean: boolean;
 }
 

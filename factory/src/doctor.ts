@@ -2,6 +2,7 @@
 // returns a finding (ok, warn or fail, with the one-line fix). Nothing here writes, and nothing here
 // calls the network: `gh` and the filesystem reach a check only through `Probe`, so a test hands it
 // a fake. `bin/doctor.ts` builds the real probe.
+import { messageOf } from "./attempt.ts";
 import { MANAGER_TOOLS, ownWords, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { requiredSources, type RequiredSource } from "../../scripts/worktree/checks.mjs";
 import { NO_DIFF_LABEL } from "../../scripts/worktree/lib.mjs";
@@ -11,7 +12,7 @@ import { hashText } from "./agents.ts";
 import { autoMergeProblem } from "./auto-merge.ts";
 import { FACTORY_ALLOW } from "./chain-manifest.mjs";
 import { installsAndVerifies, positional } from "./ci-commands.ts";
-import { ChecksSchema, FactoryLockSchema, type Config, type FactoryLock } from "./schemas.ts";
+import { ChecksSchema, FactoryLockSchema, type Config, type SandboxConfig, type FactoryLock } from "./schemas.ts";
 
 export type Level = "ok" | "warn" | "fail";
 export interface Finding {
@@ -27,6 +28,8 @@ export interface Finding {
 export interface Probe {
   /** Text of a file under the target, or null when it is absent. */
   read: (rel: string) => string | null;
+  /** What stops a safe sandbox from this template on this machine; none when nothing does. */
+  sandbox: (template: string) => string[];
   /** Names in a directory under the target; none when it is absent. */
   list: (rel: string) => string[];
   /** `gh api <path>`; throws when the call fails. */
@@ -52,7 +55,7 @@ function parseJson(text: string | null): unknown {
   }
 }
 
-export const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0] as string;
+export const reason = (e: unknown) => (messageOf(e)).split("\n")[0] as string;
 
 /** The lock, parsed once for the checks that read it. */
 export function readLock(probe: Probe): Lock | null {
@@ -333,7 +336,7 @@ export const runCommands = (autoMerge: boolean): string[] => [
   ...["queue", "list", "create 1", "resume 1", "report 1", "advance 1 intake", "advance 1 build", "advance 1 review", "advance 1 needs-human", "intake-run 1", "build-run 1", "review-run 1", "approve-run 1", ...(autoMerge ? ["merge 1"] : []), "reconcile 1"].map((c) => `node factory/bin/job.ts ${c}`),
   "node factory/bin/gate.ts 1 ../worktrees/feat-1-x",
   "node scripts/worktree.mjs name 1",
-  "node scripts/worktree.mjs create feat/1-x --recopy",
+  "node scripts/worktree.mjs create feat/1-x --no-setup",
 ];
 
 /** A `*` is any text, everything else is itself. */
@@ -474,12 +477,22 @@ export function checkMergeMethodCommand(repo: Raw, rules: Raw[], branch: string)
     : fail(name, `worktree.config.json has a mergeMethodCommand, which may answer merge or squash, but ${refusals.join("; ")}`, "allow both there, or take mergeMethodCommand out");
 }
 
+/**
+ * Where the branch's code runs. Without it in the config every build and gate is refused, so that is a fail; a machine that is not ready
+ * is a warn, because the repo can be right and the jobs run on another one.
+ */
+export function checkSandbox(probe: Probe, config: SandboxConfig | undefined): Finding {
+  if (config === undefined) return fail("sandbox", "factory/config.json has no `sandbox`, so no build, gate or page review can start", 'add `"sandbox": { "template": "<name>:<tag>" }`; docs/build-agent.md of the template says how to make one');
+  const problems = probe.sandbox(config.template);
+  return problems.length === 0 ? ok("sandbox", `this machine can run jobs in ${config.template}`) : warn("sandbox", `this machine would refuse every build and gate: ${problems.join("; ")}`, "do that on the machine that runs the factory, then re-run the doctor");
+}
+
 /** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash; with `autoMerge` on, not knowing who may bypass the checks is a fail. */
-export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod" | "autoMerge">): Finding[] {
+export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "waitingLabels" | "mergeMethod" | "autoMerge" | "sandbox">): Finding[] {
   const lock = readLock(probe);
   const { finding: packageManager, pm } = checkPackageManager(probe);
   const { finding: chainConfig, chain } = checkChainConfig(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkFactoryAllow(probe, config.autoMerge), checkIgnore(probe)];
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkFactoryAllow(probe, config.autoMerge), checkSandbox(probe, config.sandbox), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding, unread = warn) => {
     if (probe.repo === null) return out.push(unread(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {

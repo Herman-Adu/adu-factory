@@ -9,7 +9,7 @@ import path from "node:path";
 
 import { loadProjectAgents } from "./addenda.ts";
 import type { Agent } from "./agents.ts";
-import { attempt } from "./attempt.ts";
+import { attempt, messageOf } from "./attempt.ts";
 import { BUILD_FILE } from "./build.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
@@ -19,7 +19,8 @@ import { agentsJson, lastResult } from "./intake-launch.ts";
 import { launchAgent } from "./launch.ts";
 import { acquireLock } from "./lock.ts";
 import { PAGE_TOOLS, readScreenshots, renderPage, type App, type Screenshot } from "./page.ts";
-import { browserConfig, type AppRunner } from "./page-run.ts";
+import type { AppRunner } from "./app-box.ts";
+import { browserConfig } from "./page-run.ts";
 import { APP_LOG, DIFF_FILE, acceptReview, decideReview, earlierFile, earlierFindings, lensOf, nextAfterReview, pageFolder, renderEarlier, renderReview, reviewDir, reviewFile, type EarlierFinding } from "./review.ts";
 import { reviewArgs, reviewPrompt } from "./review-launch.ts";
 import type { BranchDiff } from "./review-observe.ts";
@@ -93,9 +94,9 @@ export async function runReviews(root: string, issue: number, config: Config, de
     if (!fs.existsSync(inputFile)) return { ok: false, reason: `${inputFile} is missing: the ticket the reviewers read is written by the intake run` };
 
     let wt: WorktreeInfo;
-    try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${e instanceof Error ? e.message : String(e)}` }; }
+    try { wt = deps.worktree(issue); } catch (e) { return { ok: false, reason: `no worktree: ${messageOf(e)}` }; }
     let diff: BranchDiff;
-    try { diff = deps.diff(wt.path, wt.base); } catch (e) { return { ok: false, reason: `no diff: ${e instanceof Error ? e.message : String(e)}` }; }
+    try { diff = deps.diff(wt.path, wt.base); } catch (e) { return { ok: false, reason: `no diff: ${messageOf(e)}` }; }
     if (diff.patch.trim() === "") return { ok: false, reason: `the branch has no diff against ${wt.base}: there is nothing to review` };
 
     // The diff has its say here, once: everything after this goes by the job as chosen, never by the labels alone.
@@ -120,7 +121,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
     for (const name of todo) {
       try {
         earlier.set(name, earlierFindings(launched, name, (file) => JSON.parse(fs.readFileSync(path.join(jobDir, file), "utf8")) as unknown));
-      } catch (e) { return { ok: false, reason: `cannot read an earlier review of ${name}: ${e instanceof Error ? e.message : String(e)}` }; }
+      } catch (e) { return { ok: false, reason: `cannot read an earlier review of ${name}: ${messageOf(e)}` }; }
     }
 
     // The version gate is checked once for the whole round: it decides whether any reviewer may start.
@@ -144,10 +145,10 @@ export async function runReviews(root: string, issue: number, config: Config, de
       feedback: personFeedback(jobDir),
     };
     if (todo.some(looks)) {
-      try { app = deps.app.start(wt.path, appLog); } catch (e) { return { ok: false, reason: `the branch's app could not be started: ${e instanceof Error ? e.message : String(e)}` }; }
+      try { app = await deps.app.start(wt, appLog); } catch (e) { return { ok: false, reason: `the branch's app could not be started: ${messageOf(e)}` }; }
     }
     const problems: string[] = [];
-    const stopApp = () => { if (app.kind !== "none") attempt(problems, "the branch's app may still be up", () => deps.app.stop(wt.path, appLog)); };
+    const stopApp = () => { if (app.kind !== "none") attempt(problems, "the branch's app was not put away cleanly", () => deps.app.stop(appLog)); };
     let runs: { name: string; run: unknown; rawFile: string; page: Look | null }[] | null = null;
     try {
       if (!moved()) {
@@ -163,7 +164,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
       }
     } catch (e) {
       stopApp();
-      throw problems.length === 0 ? e : new Error([e instanceof Error ? e.message : String(e), ...problems].join("; "), { cause: e });
+      throw problems.length === 0 ? e : new Error([messageOf(e), ...problems].join("; "), { cause: e });
     }
     stopApp();
     if (runs === null) return { ok: false, reason: ["the job changed while its app was started; nothing was launched", ...problems].join("; ") };
@@ -205,7 +206,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
       const rawFile = path.basename(saveRawResult(jobDir, run, `review-${lensOf(name)}`));
       let page: Look | null = null;
       if (folder !== null) {
-        try { page = { taken: keepScreenshots(folder, problems) }; } catch (e) { page = { unreadable: `its screenshots could not be read: ${e instanceof Error ? e.message : String(e)}` }; }
+        try { page = { taken: keepScreenshots(folder, problems) }; } catch (e) { page = { unreadable: `its screenshots could not be read: ${messageOf(e)}` }; }
       }
       return { name, run, rawFile, page };
     }

@@ -10,6 +10,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { messageOf } from "../src/attempt.ts";
+
 const args = process.argv.slice(2);
 const afterMerge = args.includes("--after-merge");
 const sandbox = path.resolve(args[0] ?? "");
@@ -49,7 +51,7 @@ function mustOk(o: Out, what: string): Out {
 }
 
 function worktree(branch: string): string {
-  const out = mustOk(run(process.execPath, [path.join(sandbox, "scripts/worktree.mjs"), "create", branch, "--recopy"]), `worktree create ${branch}`);
+  const out = mustOk(run(process.execPath, [path.join(sandbox, "scripts/worktree.mjs"), "create", branch, "--no-setup"]), `worktree create ${branch}`);
   return out.stdout.trim().split(/\r?\n/).at(-1) as string;
 }
 
@@ -176,7 +178,7 @@ function partTwo(): void {
 try {
   if (afterMerge) partTwo(); else partOne();
 } catch (e) {
-  check("script ran to completion", false, e instanceof Error ? e.message : String(e));
+  check("script ran to completion", false, messageOf(e));
 }
 
 const failed = results.filter((r) => !r.ok).length;

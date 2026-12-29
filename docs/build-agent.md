@@ -7,9 +7,84 @@ The builder turns a job in `build` into a draft PR. The agent is `factory/agents
 node factory/bin/job.ts build-run <issue>
 ```
 
-The spine makes the worktree through the chain's engine, `scripts/worktree.mjs` (`name`, then `create`), launches the
-builder in it, reads the report, and records the outcome. The ticket reaches the builder as a file
-(`intake-input.json`, written by the intake run), never in the prompt, and the agent treats it as data.
+The spine makes the worktree through the chain's engine, `scripts/worktree.mjs` (`name`, then `create --no-setup`), launches the
+builder in a sandbox with the branch in it, brings its commits back, checks them, pushes the branch and opens the draft PR,
+reads the report, and records the outcome. The ticket reaches the builder as a file
+(a copy of `intake-input.json`, written by the intake run), never in the prompt, and the agent treats it as data.
+
+## The sandbox
+
+No command of the branch runs on the machine that holds your logins. The builder, the gate's checks and the app of a page review
+each run in a [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) of their own (`sbx`, a microVM), made for that one run and
+removed after it. `src/sandbox.ts` is the only file that runs `sbx`; `src/code-box.ts` moves the branch in and out.
+
+- **No host path is in it.** It is made without a folder, so nothing is mounted, and the spine checks that before anything goes in. `sbx`'s
+  clone mode is not used: it mounts the whole main checkout for reading, ignored files, `.env` and `factory/jobs/` included.
+- **What goes in:** the branch and `origin/<base>`, as a git bundle of what is committed; the files `sandbox.envFiles` names; then the repo's
+  `postSetup` is run there, from the main checkout's `worktree.config.json`. `copy` files do not go in. The builder also gets copies of
+  the ticket, its last report and PR text, the last gate report and reviews, and what a person wrote.
+- **What comes out:** for the builder, commits on its one branch, `build.md` and `pr-body.md`. git checks every object, the branch must
+  still hold the commit that went in (no rewritten history), and the worktree is only moved forward, with hooks off. For the gate, each
+  check's exit code and output. For the app, one published port on this machine's own address for each port its services have.
+- **No GitHub login is in it.** The host pushes the branch, only that one and never forced, and opens or updates the PR. A branch that
+  changes a protected path is not pushed at all, because a push would run a workflow it changed: the job goes to `needs-human`.
+- **The network is a list.** The package registry of the repo's package manager, plus `sandbox.allowHosts`. The builder also reaches
+  `api.anthropic.com` and `platform.claude.com`; the checks and the app do not, and their sandbox is not signed in to Claude.
+  What the agent's own kit opens beyond that is denied, and the result is read back before the branch goes in.
+- **No sandbox, no run.** When this machine is not set up, or the sandbox is not as asked, `build-run` and `review-run` refuse
+  with the command that puts it right, and `bin/gate` exits 3: nothing is recorded. `job merge` pushes and merges nothing and hands the job to a
+  person (`needs-human`) with the same reason. Nothing falls back to the host.
+
+The reviewers, intake and the approver stay on the host: they have no Bash, and read files only. git runs in the job's worktree here too, always with
+hooks, filters and diff and merge programs off (`src/worktree-git.ts`): a repo can keep those in the tree, and even `git status` can set one off.
+On Windows a program is never looked for in the current folder, where the branch could have put a `git.exe`.
+
+### In `factory/config.json`
+
+```json
+"sandbox": { "template": "adu-factory-node26:v1", "allowHosts": [], "envFiles": [], "memory": "4g" }
+```
+
+| Key | What it is |
+| --- | --- |
+| `template` | the saved Docker Sandboxes template, with the repo's Node in it. Required |
+| `allowHosts` | more hosts, as `host:port`; `*.` or `**.` in front takes subdomains. A bare wildcard, or one for a top-level domain, is refused |
+| `envFiles` | files git ignores, such as a test `.env`, to copy from the main checkout. The branch's code can read them, so never a real secret |
+| `memory` | for each sandbox, `4g` when left out |
+
+A config without `sandbox` still loads, and nothing that runs the branch's code starts. An install does not overwrite an existing config, so add
+it by hand after an upgrade; `doctor` fails until it is there.
+
+### Set up the machine, once
+
+1. Install Docker Sandboxes and run `sbx login`. Sign in to Claude before step 2, which closes the browser to it: `sbx run claude` in an empty
+   folder, `/login` there, then `sbx rm` that sandbox. A sandbox made after that is signed in by itself. With an API key it is `sbx secret set anthropic`.
+2. Close what is open by default. These hold for every sandbox on the machine, your own too, so the factory never changes them: it names the command.
+
+   ```bash
+   sbx policy reset                                    # choose deny-all; in a script, follow it with `sbx policy init deny-all`
+   sbx settings set ssh.agentForwardingEnabled false   # or code inside can use your SSH keys
+   sbx settings set browser.enabled false              # or code inside can open addresses in your browser
+   sbx daemon restart
+   ```
+
+   A host that the machine's own policy allows is open to every sandbox, whatever shorter list one has. Keep no other login in `sbx secret ls --global`. To undo it: `sbx policy reset` and choose balanced, `sbx settings unset <key>`.
+3. Make the template: Docker's own Claude template with the Node of your `.nvmrc`, here 26.15.0. It is used by all three sandboxes.
+
+   ```bash
+   sbx create --name factory-template --skills off --static-mcp none claude
+   sbx policy allow network --sandbox factory-template "nodejs.org:443,deb.debian.org:80"
+   sbx exec -u root factory-template sh -c '
+     until apt-get -o DPkg::Lock::Timeout=60 update; do sleep 2; done
+     apt-get -o DPkg::Lock::Timeout=60 install -y libatomic1 xz-utils
+     curl -fsSL https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz | tar -xJ -C /usr/local --strip-components=1'
+   sbx stop factory-template
+   sbx template save factory-template adu-factory-node26:v1
+   sbx rm --force factory-template
+   ```
+
+   A repo on another package manager, or with a browser in its tests, puts that in its template as well.
+4. `node factory/bin/doctor.ts` says whether the machine is ready (`sandbox`).
 
 ## What the spine decides
 
@@ -22,24 +97,23 @@ against what git and GitHub say before a job moves.
   the builder's READY recorded for this round, `build.md` says READY, the remote branch equals the
   worktree HEAD, an open PR exists for the branch, it is a draft, its body closes the issue, and
   `git status --porcelain` is empty. A refusal lists every reason, not only the first.
+- The spine publishes a READY, so it checks first: the commits could be taken, nothing was left uncommitted in the sandbox, no protected path
+  is changed, and `pr-body.md` starts with a `TITLE:` line. When the PR text does not close the issue, that line is added.
 - `STATUS: BLOCKED` moves the job to `needs-human`.
 - The verdict is recorded on `job.json` as `PROCEED` (READY) or `ESCALATE` (BLOCKED), with `costUsd`
   and `raw` (the saved `build-raw.json`), so the schema did not change.
 - A run that hit a cap, errored, or left no valid `build.md` records nothing and leaves the job in
-  `build`. The previous `build.md` is renamed to `build.prev-<k>.md` before each run, so a report
+  `build`. The commits it made and the files it wrote are kept, on this machine only. The previous `build.md` is renamed to `build.prev-<k>.md` before each run, so a report
   found afterwards is always from this run.
-- A protected-path change fails the gate (`protectedViolations`, unchanged). The builder is told the
+- A protected-path change is never pushed by a build, and fails the gate (`protectedViolations`). The builder is told the
   protected patterns by name in its prompt and ordered to stop as BLOCKED.
 - `bin/gate` now also writes `round-<n>-gate.md`, and the pre-merge gate `round-<n>-gate-pre-merge.md`, because `job.gate` is cleared when a job returns to
   build. The prompt lists the last gate report, the builder's last report, and the reviews of the last round that had
   any, each from whatever round left it: a round that failed the pre-review gate has no reviews, so round 3 still gets round 1's.
   A run repeated in the same round gets its last report too. Any round's prompt lists what a person wrote with `job feedback`.
-- A run in which the builder changes or deletes a record in the job folder, or makes up a feedback file, a gate
-  report or a review, records nothing: the records are put back and what it wrote is kept as
-  `tampered-<n>-<name>`. The records are listed in `src/guard.ts`. `job.json` is not one of them, and neither
-  are the builder's own reports (`build.md`, `build.prev-<k>.md`). The gate runs the branch's own tests, so it
-  keeps the same guard, before review and before a merge: a check that touches a record fails it as `job records`. One gate runs per job at a time
-  (`gate.lock`, which `job merge` holds for the whole merge).
+- No code of the branch can reach a record in the job folder, `job.json` included, so there is nothing to put back: a run that is killed
+  partway leaves every record as it was (`factory/test/build.test.ts`). The guard that compared and restored them, `src/guard.ts`, is
+  removed for that reason. One gate runs per job at a time (`gate.lock`, which `job merge` holds for the whole merge).
 - `job advance <n> gate --worktree <path>` applies the same rule from the command line; without
   `--worktree` it is refused, because the spine looks at the world itself.
 
@@ -97,8 +171,8 @@ What the runs showed:
 
 - **A defect, found and fixed.** Run #14 finished the code, then was denied `gh pr create`: the
   permission check refuses a multi-line `--body` with a `#` heading, and with prompts off nobody can
-  approve it. The builder now writes the body to the job folder and uses `--body-file`, and checks for a
-  PR with `gh pr view` because `gh pr list` is not allowed. Every run after it opened its draft PR.
+  approve it. The builder then wrote the body to a file and passed that, and every run after it opened its
+  draft PR. Since #189 the builder writes the text only, and the spine opens the PR.
 - **Intake guards the front door.** The protected-path ticket was sent back as NEEDS-INFO twice (the
   path, then the surface label: `.github/` reads as `infra`). It reached the builder only after the
   author said the path was deliberate and relabelled it. Intake cost $0.23 across those three runs.
@@ -117,13 +191,14 @@ What the runs showed:
 
 v2's builder (`.claude/agents/builder.md`, `factory/bin/gate`) is matched on: read the repo's
 instructions first, follow its idioms, simplest change, run the repo's checks, verify each criterion
-with evidence, stage explicit paths, push only its branch, draft PR that closes the issue, never ready
+with evidence, stage explicit paths, only its branch is pushed, draft PR that closes the issue, never ready
 and never merge, protected paths mean BLOCKED, one report whose first line is the status, a one-line
 reply, a log kept per round. Differences:
 
 - v2 attaches a `Stop` hook that runs the checks when the builder tries to finish. Ours cannot: the
   launch is `--restricted`, which ignores settings files. Instead the checks are listed in the prompt,
   and the gate runs them again right after. The builder still learns of a failure, one stage later.
+- v2's builder runs on the host with your logins, pushes and opens the PR itself. Ours runs in a sandbox with neither; the spine does both.
 - v2 gates `build.md` by trusting it. Ours also checks the branch, PR, draft state, closing line and
   tree itself, and ties the READY to the round.
 - v2 resumes the same builder with a message each round. Ours starts a fresh run per round and hands
@@ -135,15 +210,25 @@ reply, a log kept per round. Differences:
 
 ## Known limits
 
-- The guard on the job folder's records runs when the builder ends, and when the gate's checks do. If the whole
-  run is killed first, or a check leaves a process behind that writes later, a changed file stays and the next run takes it as genuine. `job.json` is not guarded either. Closing both needs a
-  builder that cannot write to the job folder beyond its report.
-- The Bash allowlist narrows `git` and `gh` to the builder's own branch, but `node` and the repo's own
-  package manager (`npm` and `npx`, or `pnpm`, or `yarn`) stay open because the builder must run the repo's checks. No
-  other package manager is allowed, so the doctor fails a `factory/checks.json` that names one. They can run arbitrary code inside the
-  worktree. The `--restricted` launch and the gate (protected paths, branch, PR, clean tree) are the
-  backstop, not the allowlist alone.
-- A protected-path edit is caught by the gate after the run, not stopped mid-run.
+- The builder's sandbox is signed in to Claude, because the builder is Claude. The login itself stays on the host and `sbx` adds it on the way
+  out, but code the builder runs can still ask Claude things at your cost while the sandbox is up, and could send what is in the sandbox there.
+- An allowed host is allowed by name. Code in a sandbox can send the branch's own files to any host on the list, the package registry included.
+- **The page of a UI review runs in a browser on this machine.** Its server is in the sandbox; its scripts run in a headless Chromium of the reviewer,
+  with no login and nothing kept. Playwright limits what it requests to the app's origins and says that this is no security boundary: a redirect gets
+  past it, so a page could reach an outside host, or another server on this machine, which the sandbox's list would refuse.
+- A sandbox is removed when its run ends. A run that is killed leaves it, and what runs in it goes on: a builder until its budget or its time limit,
+  which hold in there too. The job's next run of the same kind removes it, and so does the end of the job; `sbx ls` shows it as `factory-<issue>-...`.
+- **Git LFS files stay pointers** in the job's worktree, and nothing brings their content into a sandbox: LFS is a filter, and it takes its server from a file in the branch.
+  So a new file that LFS should hold is committed whole, unless the template has git-lfs, and then its content is not uploaded. A worktree a person set up
+  can show its LFS files as changed once a job takes it over, and the job then stops on uncommitted changes: remove that worktree first.
+  A merge driver does not run either: git's own merge takes its place, and what that cannot merge goes to `needs-human`.
+- What the builder did not commit is lost with its sandbox. A run killed partway loses its commits too: they are brought out when it ends.
+- Commits made in a sandbox are not signed: no signing key goes in. A repo whose rules require signed commits cannot take them.
+- The app of a page review must be on localhost. An `environment` whose status gives another host, such as `https://wt7.test`, is refused: a
+  sandbox's own names mean nothing to the browser here. An `environment` that starts containers needs their registry in `allowHosts`.
+- The Bash rules keep the builder to its job, and are no wall: `node` and the repo's own package manager run any code. The wall is the sandbox. No
+  other package manager is allowed, so the doctor fails a `factory/checks.json` that names one.
+- A protected-path edit is caught after the run, not stopped mid-run.
 - The caps come from seven runs on small tickets (one function and a test); see Caps.
 - `node factory/bin/agent.ts json` reads the main checkout, as a job does, so it prints an agent change only after merge
   (`check` reads the checkout it is run from).

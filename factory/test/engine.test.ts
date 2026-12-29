@@ -10,25 +10,29 @@ import { tempDir } from "../../chain/test-fixtures.mjs";
 import { createWorktree, mergeMethodOf } from "../src/engine.ts";
 
 describe("createWorktree", { timeout: 120_000 }, () => {
-  it("sets up a job's worktree again without a builder's edit to a copied file, which no diff shows", () => {
+  it("writes a job's branch to disk and runs nothing of it: no setup and no hook, and no ignored file of the main checkout goes in", () => {
     const dir = fs.realpathSync.native(tempDir("engine-test-"));
     const root = path.join(dir, "repo");
-    const wt = path.join(dir, "worktrees", "feat-7-x");
     const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: root, stdio: "ignore" });
-    fs.mkdirSync(root);
+    fs.mkdirSync(path.join(root, "hooks"), { recursive: true });
     git("init", "-q", "-b", "main");
-    fs.writeFileSync(path.join(root, ".gitignore"), "local.env\n");
-    fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, copy: ["local.env"], verify: { steps: ["test"] } }));
+    fs.writeFileSync(path.join(root, ".gitignore"), "*.env\nran-*\n");
+    fs.writeFileSync(path.join(root, "setup.mjs"), `import fs from "node:fs"; fs.writeFileSync("ran-setup", "");`);
+    fs.writeFileSync(path.join(root, "hooks/post-checkout"), "#!/bin/sh\ntouch ran-hook\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, copy: ["local.env"], postSetup: [["node", "setup.mjs"]], verify: { steps: ["test"] } }));
     git("add", "-A");
     git("commit", "-q", "-m", "init");
-    git("worktree", "add", "-q", "-b", "feat/7-x", wt);
+    git("init", "-q", "--bare", "-b", "main", "../origin.git");
+    git("remote", "add", "origin", "../origin.git");
+    git("push", "-q", "origin", "main");
+    git("config", "core.hooksPath", "hooks");
     fs.writeFileSync(path.join(root, "local.env"), "main");
-    fs.writeFileSync(path.join(wt, "local.env"), "the builder's");
-
     process.env["NODE_OPTIONS"] = fakeGh(dir, `return JSON.stringify({ number: 7, labels: [] });`).join(" "); // no network
 
-    assert.equal(path.resolve(createWorktree(root, "feat/7-x")), wt);
-    assert.equal(fs.readFileSync(path.join(wt, "local.env"), "utf8"), "main");
+    for (const _run of ["makes it", "finds it"]) {
+      const wt = createWorktree(root, "feat/7-x");
+      assert.deepEqual(fs.readdirSync(wt).filter((f) => f !== ".git").sort(), [".gitignore", "hooks", "setup.mjs", "worktree.config.json"]);
+    }
   });
 });
 

@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { messageOf } from "../src/attempt.ts";
 import { addendaDrift, loadProjectAgents, pinAddenda, readAddenda } from "../src/addenda.ts";
 import { agentDrift, cliAgents } from "../src/agents.ts";
 import { FactoryLockSchema } from "../src/schemas.ts";
@@ -66,6 +67,6 @@ function main(): number {
 try {
   process.exitCode = main();
 } catch (e) {
-  console.error(e instanceof Error ? e.message : String(e));
+  console.error(messageOf(e));
   process.exitCode = 1;
 }

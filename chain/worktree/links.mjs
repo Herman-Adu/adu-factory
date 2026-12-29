@@ -27,7 +27,7 @@ function leadsOut(link, root) {
 }
 
 /** The tracked files that are not on disk, by git's own spelling. */
-const missing = (root) => gitWithoutHooks(root, ["ls-files", "--deleted", "-z"]).split("\0").filter(Boolean);
+const missing = (git, root) => git(root, ["ls-files", "--deleted", "-z"]).split("\0").filter(Boolean);
 
 /**
  * Take the links that lead out of the clean worktree `dir` away, never what they lead to. What is on disk decides, not
@@ -36,13 +36,14 @@ const missing = (root) => gitWithoutHooks(root, ["ls-files", "--deleted", "-z"])
  * taken away or a file cannot be put back: nothing may delete the worktree then.
  * @param {string} dir
  * @param {(rel: string) => void} onGone gets each link that is gone, relative to `dir`, also when this throws
+ * @param {typeof gitWithoutHooks} [git] what runs git there: `gitWithoutPrograms` when nobody has reviewed the branch
  */
-export function unlinkOutward(dir, onGone) {
+export function unlinkOutward(dir, onGone, git = gitWithoutHooks) {
   const root = fs.realpathSync.native(dir);
   const links = linksUnder(root).filter((link) => leadsOut(link, root));
   if (!links.length) return;
   const nameOf = (link) => path.relative(root, link).split(path.sep).join("/");
-  const before = new Set(missing(root)); // git was told not to look at these, or the worktree would not be clean
+  const before = new Set(missing(git, root)); // git was told not to look at these, or the worktree would not be clean
   const taken = [];
   let stuck = null;
   for (const link of links) {
@@ -57,10 +58,10 @@ export function unlinkOutward(dir, onGone) {
   try {
     // Also when a link is stuck, or the next run would find a worktree with changes. Nothing is written through that link:
     // what is missing behind it was missing before.
-    const went = missing(root).filter((file) => !before.has(file));
+    const went = missing(git, root).filter((file) => !before.has(file));
     try {
       // `--index` notes the new files' sizes, which line endings can change, or git would see a change.
-      if (went.length) gitWithoutHooks(root, ["checkout-index", "--index", "-z", "--stdin"], { input: went.join("\0") });
+      if (went.length) git(root, ["checkout-index", "--index", "-z", "--stdin"], { input: went.join("\0") });
     } catch (e) {
       throw new Error(`the files git tracks there could not be put back (${failure(e)}), so the worktree is kept${stuck ? `; ${stuck.message}` : ""}`);
     }

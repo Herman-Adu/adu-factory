@@ -5,7 +5,7 @@ import { PAGE_TOOLS, appLines, type App } from "./page.ts";
 import { reviewJsonSchema } from "./review.ts";
 import type { Risk } from "./schemas.ts";
 
-/** The runaway guards. Provisional until a live run is measured: see docs/reviewers.md. */
+/** The runaway guards, not set from the measured runs: see docs/reviewers.md. */
 export const REVIEW_MAX_TURNS = 30;
 /** For a reviewer with a page to look at, which spends turns on the browser: twice the largest of the first live runs. */
 export const PAGE_REVIEW_MAX_TURNS = 40;

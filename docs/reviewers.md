@@ -73,11 +73,11 @@ nothing to act on.
 
 `reviewer-ui` and `reviewer-ux` look at the branch's page as well as its diff. The app is the one `worktree.config.json` in
 the main checkout describes (`devServer`, `devServers` or `environment`; README), so a branch cannot change the command
-it is run with. The code is `factory/src/page-run.ts` (starting and stopping) and `factory/src/page.ts` (the rules).
+it is run with. The code is `factory/src/app-box.ts` (the app), `factory/src/page-run.ts` (the browser) and `factory/src/page.ts` (the rules).
 
-- **One app per job, for both reviewers.** The engine starts it in the job's worktree. With a `{port}` placeholder each job gets
-  its own port, so two UI reviews can run at once; with a fixed port the second is refused, naming the holder, and can be
-  run again. An app that a killed run left behind is stopped first: it may serve an older round.
+- **One app per job, for both reviewers.** The engine starts it in a sandbox of its own that holds the job's branch (`docs/build-agent.md`,
+  "The sandbox"), and a port on this machine leads to each of its services: the service's own when that is free here, else another. So two UI reviews can
+  run at once, with a fixed port too. The sandbox a killed run left behind is removed first: it may serve an older round.
 - **A browser each.** Playwright's MCP server, pinned in `page-run.ts` and fetched with `npx`, headless, keeping nothing between
   runs. The first review on a machine downloads the browser (about 440 MB with its headless build); later ones check for it in about a second. On
   Linux, Playwright's system libraries must be there already (`npx playwright install-deps`).
@@ -97,14 +97,12 @@ When the page is not looked at, `## Page` says so and why:
 | The repo starts no app | no browser; the review rests on the diff |
 | The change shows on no page, such as a library function | the reviewer says how it knows; the review rests on the diff |
 | The app's start fails, or it does not come up healthy | no browser; the reviewers get `app.log`. They are told to give CHANGES when the branch is the cause, else ESCALATE. The spine records an APPROVE as ESCALATE: nobody saw the page |
-| The start never got to the branch: the port of a `devServer` in use, or taken by another app when the branch's server died, an address another worktree's environment has, or `environment.status` cannot be read, as with no container engine | the run is refused before any spend; free it and run it again |
+| The start never got to the branch: no safe sandbox to be had, two of the app's own services on one port, an `environment` address that is not on localhost, or an `environment.status` that cannot be read, as with no container engine | the run is refused before any spend; put it right and run it again |
 | The page or the browser fails the reviewer | any verdict but APPROVE counts, and says the page was not looked at. An APPROVE is not accepted; running it again asks that reviewer only |
 | A reviewer says it viewed the page, and its screenshots are missing, unreadable or not at both widths | not accepted; running it again asks that reviewer only |
-| The app does not stop, or something still holds its port | the verdicts stand; the command names it and exits 1 |
+| The app's sandbox cannot be removed, or what the app printed cannot be read | the verdicts stand; the command says which and exits 1 |
 
-A container port that is fixed in the repo's own `start` is the one clash that is not refused: the command fails as a broken build does, and
-nothing but its output tells them apart. The reviewers judge it. `app.log` then also lists what is up in the other worktrees, they are told to
-give ESCALATE for a cause outside the branch, and a person sends the job back. A `start` that takes its ports from the worktree avoids it.
+Containers that `environment.start` runs are inside the job's sandbox, so their ports and names clash with no other job's.
 
 ## From round 2: a reviewer settles its own earlier findings
 
@@ -128,9 +126,8 @@ not settled yet. Like the ticket and the diff, they are handed over as paths and
 - **A person can overrule a finding.** What they write with `job feedback` (`feedback-<k>.md`) is named in
   every reviewer's prompt, and a reviewer may answer `withdrawn` because of it. Resuming the job without
   saying so settles nothing. The builder is given the same files, so it does not fix what a person accepted.
-- **The builder cannot quietly rewrite the record.** A build run that changes or deletes what the reviewers
-  go by (the ticket, a feedback file, a stored review, or a gate report, diff or decision), or makes up a feedback file or a review,
-  is refused and the record is put back (`src/guard.ts`). The limit of this is in `docs/build-agent.md`, "Known limits".
+- **The builder cannot rewrite the record.** It works in a sandbox on copies of the ticket, the feedback, the gate reports
+  and the reviews, and only its own report and PR text are taken back (`docs/build-agent.md`, "The sandbox").
 - `review-<lens>.md` gains `## Earlier findings`, one line each (`fixed`, `withdrawn`, `still open,
   blocking` or `still open, note`), so the next builder and the approver see what is left.
 
@@ -169,12 +166,21 @@ Launched with `--max-turns 30` (40 with a page to look at) and `--max-budget-usd
 or `error_max_budget_usd`, which `acceptReview` rejects.
 
 **The page adds turns.** Thirty live reviews with a small page to look at on 2026-12-27 (`sonnet`, throwaway repos; `docs/e2e-proof.md`, "#146") took 9 to 20
-turns and $0.030 to $0.085 each. Their cap of 40 is twice the largest. A page with many states will need more: a review that hits the cap
-is not recorded, so measure again on the first real page.
+turns and $0.030 to $0.085 each. A page with many states will need more: a review that hits the cap is not recorded, so measure again on the
+first real page. In a whole job (fixture #107, 2026-12-29, risk low, so `sonnet`, a page with no controls):
+
+| Reviewer | Round 1 | Round 2 |
+| --- | --- | --- |
+| `reviewer-ui` (page) | 19 turns, $0.119 | 20 turns, $0.085 |
+| `reviewer-ux` (page) | 16 turns, $0.108 | 22 turns, $0.133 |
+| `reviewer-spec` | 10 turns, $0.077 | 7 turns, $0.064 |
+| `reviewer-standards` | 14 turns, $0.099 | 12 turns, $0.083 |
+
+The page cap of 40 is 1.8 times the largest of these 34 page reviews (22 turns), and none came near it, so it stays.
 
 **Partly measured.** `docs/e2e-proof.md` ("Model tier for the proof") has the cost per reviewer from the live
-proof; the largest was $0.223. Turns are recorded for the #146 reviews only, only one comparison between tiers is (S3 in the same file), and the caps have not been
-re-set from those runs: they are a ceiling chosen to stop a runaway, as the builder's are. Run the on-demand
+proof; the largest was $0.223. Turns are recorded for the #146 and #189 reviews only, only one comparison between tiers is (S3 in the same file), and the other caps, 30 turns and $2, have not been
+set from those runs: they are a ceiling chosen to stop a runaway, as the builder's are. Run the on-demand
 suite on a job in `review`, then write the observed turns and cost per reviewer and tier in this section and
 re-set the caps to about twice the largest run observed:
 
@@ -205,8 +211,8 @@ is a refusal before any spend.
 - The path map is only as good as its patterns, and no live run has added a reviewer from a diff yet: it is unit-tested.
 - If the diff adds an exclusive surface while another job with that surface is running, both run on. The queue
   starts no third one, and the gate before a merge runs on the merged base.
-- Settling earlier findings is unit-tested only: live reviewers have given CHANGES (`docs/e2e-proof.md`, "#146"), but no job has gone on to a round 2 from one (S3).
-- Turns per review are not recorded on the job, the cost by tier barely is, and the caps are not set from measurements (above).
+- Settling earlier findings has been shown live once, for a finding that was fixed and for a note left open (`docs/e2e-proof.md`, "#189"). A blocking one left open under an APPROVE is unit-tested only.
+- Turns per review are not recorded on the job, the cost by tier barely is, and only the page cap of 40 turns has been checked against measurements (above).
 - A finding can name a line that is not in the file: reviewers are told to give the file's own number, and two reviews after that still gave the diff's. Nothing checks it.
 - The engine knows another app on the port for a stranger only once the branch's own command has ended. A command that lives on without its
   port is believed: a watcher that waits for a change, or one that is still starting when another app takes the port.
