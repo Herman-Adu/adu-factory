@@ -372,7 +372,7 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 ### #189 a whole job in sandboxes, with a page to look at (2026-12-29)
 - what ran: the branch of #189 installed into the fixture's working tree and not committed, with a `sandbox` part in `factory/config.json` and a `devServer` (`node src/page-server.ts {port}`) in `worktree.config.json`. One ticket, #107 "a status page and a server for it" (`surface:ui`). The launch was that of #203: `/factory run` on stdin, no extra flag. The code review's fixes came after this run; the final code opened each of the three sandboxes again, with a small real build, outside a job
 - result: **PASS**, from the queue to a ready PR (fixture#108) in two rounds, unattended, with nothing typed after the launch. The builder, the gate's checks and the app each ran in a Docker Sandbox; the spine pushed both rounds and opened the PR, and GitHub's own `verify` and `conventions` passed on it
-- round 1: `reviewer-standards` gave CHANGES (a URL split by hand, `src/page-server.ts:8`), the other three APPROVE. Round 2: the builder fixed it and added a test; all four APPROVE, then the approver
+- round 1: `reviewer-standards` gave CHANGES (a URL split by hand, `src/page-server.ts:8`), the other three APPROVE. Round 2: the builder fixed it and added a test, and the reviewer, given its own finding back, answered "fixed" (#149); all four APPROVE, then the approver
 - the page: `reviewer-ui` and `reviewer-ux` opened it in both rounds and left a screenshot at 1280 and at 390 px each time. The app answered them from its sandbox at `http://localhost:3000`
 - it stopped at `approve`, waiting for a person, as it should: the fixture marks no check as the tests. `job merge` was not part of this run
 - cost: #107 $1.75, of it the builder $0.48 and $0.27 (20 turns each), eight reviews $0.77, intake $0.09, the approver $0.15. The operator session $0.64, not in `job summary`
@@ -402,7 +402,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-24; 
 - **#203 (fixed; shown live on #105).** An unattended `/factory run` stopped after its first step: the skill's tool grant ends with the turn. Install now puts the same commands in the project's `permissions.allow`. The folder has to be trusted.
 - **#204 (open).** The approver's turn cap is 1.4 times the largest live run, not the documented two.
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
-- **Gap: S3 and S10 are not proved live** after #29, #86, #42 and #91; they are unit-tested (`stages.ts`).
+- **Gap: S10 is not proved live** after #42 and #91; it is unit-tested (`stages.ts`). S3 (CHANGES to round 2) was not provoked on #29 and #86, and came by itself on #107 (#189), whose merge was not part of the run.
 - **Gap: `job summary` has no per-agent split and cannot count a job whose record a person deleted** (#91's $0.13 left the total after an `rm` of its folder; no factory code removes a record). Retire a waiting job with `job reject`, not `rm`. Not filed.
 - **Gap: an approved job nobody wants cannot be ended by a command** (#105): `job reject` refuses a job in `approve`, and only the approver's ESCALATE moves one from there to `needs-human`. Filed as #237 (open).
 - **Gap: no `needs-info` label is applied while a job waits** (v2 applies one). An owner decision, not filed.

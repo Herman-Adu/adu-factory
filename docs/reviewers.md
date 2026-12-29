@@ -202,7 +202,7 @@ is a refusal before any spend.
 - The path map is only as good as its patterns, and no live run has added a reviewer from a diff yet: it is unit-tested.
 - If the diff adds an exclusive surface while another job with that surface is running, both run on. The queue
   starts no third one, and the gate before a merge runs on the merged base.
-- Settling earlier findings is unit-tested only: live reviewers have given CHANGES (`docs/e2e-proof.md`, "#146"), but no job has gone on to a round 2 from one (S3).
+- Settling earlier findings has been shown live once, for a finding that was fixed (`docs/e2e-proof.md`, "#189"). One left open under an APPROVE is unit-tested only.
 - Turns per review are not recorded on the job, the cost by tier barely is, and the caps are not set from measurements (above).
 - A finding can name a line that is not in the file: reviewers are told to give the file's own number, and two reviews after that still gave the diff's. Nothing checks it.
 - The engine knows another app on the port for a stranger only once the branch's own command has ended. A command that lives on without its

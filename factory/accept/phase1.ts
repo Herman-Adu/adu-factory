@@ -10,6 +10,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { messageOf } from "../src/attempt.ts";
+
 const args = process.argv.slice(2);
 const afterMerge = args.includes("--after-merge");
 const sandbox = path.resolve(args[0] ?? "");
@@ -176,7 +178,7 @@ function partTwo(): void {
 try {
   if (afterMerge) partTwo(); else partOne();
 } catch (e) {
-  check("script ran to completion", false, e instanceof Error ? e.message : String(e));
+  check("script ran to completion", false, messageOf(e));
 }
 
 const failed = results.filter((r) => !r.ok).length;

@@ -98,13 +98,32 @@ describe("git on this machine, in a worktree with a branch nobody has reviewed",
       const [, diff, , synced] = lookAt(dir, worktree) as [unknown, { patch: string }, unknown, { ok: boolean }];
       assert.equal(ranIn(dir), "");
       assert.match(diff.patch, /^\+branch$/m);
-      // A driver that is not run decides nothing: what git cannot merge by itself is a conflict, for a person.
+      // git's own merge takes the driver's place: what it cannot merge is a conflict, for a person.
       assert.equal(synced.ok, !conflict);
       assert.equal(git(worktree, "diff", "--name-only", "--no-ext-diff", "--diff-filter=U"), "");
       fs.rmSync(path.join(dir, "ran"), { force: true });
       git(worktree, "diff", "HEAD~1");
       assert.notEqual(ranIn(dir), "", "plain git does run them, so the checks above mean something");
     }
+  });
+
+  it("merges a file that both sides changed as git itself does when its merge driver is not run", () => {
+    const lines = (first: string, last: string) => [first, ..."2345678", last, ""].join("\n");
+    const { dir, root, worktree } = setup({ ".gitattributes": "*.txt merge=own\n" });
+    git(worktree, "merge", "-q", "--no-edit", "origin/main");
+    fs.writeFileSync(path.join(root, "b.txt"), lines("1", "9"));
+    git(root, "commit", "-q", "-am", "chore: long file");
+    git(worktree, "merge", "-q", "--no-edit", "main");
+    fs.writeFileSync(path.join(root, "b.txt"), lines("main", "9"));
+    git(root, "commit", "-q", "-am", "chore: first line");
+    git(root, "push", "-q", "origin", "main");
+    fs.writeFileSync(path.join(worktree, "b.txt"), lines("1", "branch"));
+    git(worktree, "commit", "-q", "-am", "feat: last line");
+    git(root, "config", "merge.own.driver", `sh -c "echo ran > '${path.join(dir, "ran").replaceAll("\\", "/")}'"`);
+    const [, , , synced] = lookAt(dir, worktree) as [unknown, unknown, unknown, { ok: boolean; reason?: string }];
+    assert.ok(synced.ok, synced.reason);
+    assert.equal(ranIn(dir), "");
+    assert.equal(fs.readFileSync(path.join(worktree, "b.txt"), "utf8").replaceAll("\r", ""), lines("main", "branch"));
   });
 
   it("runs no program of the branch that is named like one of ours: Windows looks in the current folder first", { skip: process.platform !== "win32" && "Windows only" }, () => {

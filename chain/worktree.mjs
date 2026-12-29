@@ -155,8 +155,8 @@ async function create(...args) {
   if (noDiffIssue(root, number)) die(`#${number} is labelled \`${NO_DIFF_LABEL}\`: its result goes on the issue, so it gets no worktree. If it does change the repo, take the label off and re-run`, 3);
   const dir = worktreeDir(root, branch);
   const bare = parsed.values["no-setup"];
-  // A repo can keep its hooks and filters in the tree, and then a checkout runs the branch's own.
-  const addTree = (args) => (bare ? gitWithoutPrograms(root, args, UNCAPPED) : git(args, root, UNCAPPED));
+  // A repo can keep its hooks and filters in the tree, and then a checkout runs the branch's own: `filesOnly` checks it out without.
+  const addTree = (how, ...args) => (bare ? gitWithoutPrograms(root, ["worktree", "add", "--no-checkout", ...how, ...args], UNCAPPED) : git(["worktree", "add", ...how, ...args], root, UNCAPPED));
   const ready = (at, options) => (bare ? filesOnly(root, at) : setup(cfg, root, at, options));
 
   const trees = listTrees(root);
@@ -174,7 +174,7 @@ async function create(...args) {
       // Without the folder it is in, git does not know the path again and makes a second record.
       fs.mkdirSync(path.dirname(existing.path), { recursive: true });
       // Forced twice, for our own lock. Git still refuses a folder that got files since the check above.
-      addTree(["worktree", "add", "--force", "--force", "--lock", "--reason", COPIES_OWED, existing.path, branch]);
+      addTree(["--force", "--force", "--lock", "--reason", COPIES_OWED], existing.path, branch);
       return ready(existing.path, { overwrite: true });
     }
     console.error(`worktree: ${branch} already has a worktree${bare ? "" : ", running its setup again"}`);
@@ -194,7 +194,7 @@ async function create(...args) {
   // A first fetch of a big repo is slow, and one killed half-way starts from nothing the next time.
   git(["fetch", "origin", "--", base], root, { timeout: 600_000 });
   // Cut from origin/<base>, not the local branch: a stale local main must not matter.
-  addTree(["worktree", "add", "--lock", "--reason", COPIES_OWED, "-b", branch, dir, `origin/${base}`]);
+  addTree(["--lock", "--reason", COPIES_OWED, "-b", branch], dir, `origin/${base}`);
   console.error(`worktree: created ${dir} from origin/${base}`);
   ready(dir, { overwrite: true });
 }
@@ -204,6 +204,8 @@ const filesOnlyMark = (dir) => gitPath(dir, "chain-files-only");
 const isFilesOnly = (dir) => fs.existsSync(filesOnlyMark(dir));
 
 function filesOnly(root, dir) {
+  // From inside the worktree, where the config that applies to its branch only is seen. Without an index nothing was checked out yet.
+  if (!fs.existsSync(gitPath(dir, "index"))) gitWithoutPrograms(dir, ["reset", "-q", "--hard", "--no-recurse-submodules"], UNCAPPED);
   fs.writeFileSync(filesOnlyMark(dir), "");
   unlock(root, dir);
   console.log(dir);
@@ -521,7 +523,7 @@ function neverRemoved(root, dir) {
   if (sameDir(root, dir)) return "is the main checkout, not a worktree of it";
   if (fs.existsSync(gitPath(dir, "locked")) && !owesCopies(root, dir)) return `is locked; \`git worktree unlock "${dir}"\` first`;
   // As git decides it: a submodule's repository is kept here, or one is checked out.
-  const submodules = git(["-C", dir, "ls-files", "--stage", "-z"], root, { maxBuffer: 64 * 1024 * 1024 }).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
+  const submodules = gitWithoutPrograms(dir, ["ls-files", "--stage", "-z"], UNCAPPED).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
   if (fs.existsSync(gitPath(dir, "modules")) || submodules.some((sub) => fs.existsSync(path.join(dir, sub, ".git")))) return "has a submodule, and git removes no worktree with one; remove it by hand";
   return null;
 }
@@ -556,7 +558,7 @@ async function removeTree(root, branch) {
   if (dirty) die(`${tree.path} has uncommitted or untracked files; commit or remove them first:
 ${dirty}`);
   // Before anything deletes: on Windows git would follow them out of the worktree.
-  unlinkOutward(tree.path, (link) => console.error(`worktree: unlinked ${link}, which leads out of the worktree; what it leads to is kept`));
+  unlinkOutward(tree.path, (link) => console.error(`worktree: unlinked ${link}, which leads out of the worktree; what it leads to is kept`), quietGit);
   unlock(root, tree.path);
   try {
     quietGit(root, ["worktree", "remove", tree.path], { of: tree.path, ...UNCAPPED });

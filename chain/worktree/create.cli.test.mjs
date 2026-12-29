@@ -117,12 +117,13 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     expect(read(log)).not.toContain("feat-7-x");
   });
 
-  it("removes a worktree without setting off a hook the branch keeps in its tree", () => {
+  it("removes a worktree without setting off a hook or the fsmonitor the branch keeps in its tree", () => {
     configure({});
     git(repo, "config", "core.hooksPath", "hooks");
+    git(repo, "config", "core.fsmonitor", "./hooks/fsmonitor");
     fs.mkdirSync(inRepo("hooks"));
     const ran = path.join(base, "hooked.txt");
-    fs.writeFileSync(inRepo("hooks/post-index-change"), `#!/bin/sh\ntouch "${ran.replaceAll("\\", "/")}"\n`, { mode: 0o755 });
+    for (const hook of ["post-index-change", "fsmonitor"]) fs.writeFileSync(inRepo(`hooks/${hook}`), `#!/bin/sh\ntouch "${ran.replaceAll("\\", "/")}"\n`, { mode: 0o755 });
     git(repo, "add", "-f", "hooks");
     git(repo, "commit", "-q", "-m", "hooks");
     git(repo, "push", "-q", "origin", "main");
@@ -133,6 +134,26 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
     fs.rmSync(ran, { force: true }); // from the commit above
     expect(run("remove", "feat/7-x").status).toBe(0);
     expect(fs.existsSync(ran)).toBe(false);
+  });
+
+  it("checks an existing branch out with --no-setup without its filters, also those the config has for such a branch only", () => {
+    configure({});
+    const ran = path.join(base, "filtered.txt");
+    fs.writeFileSync(path.join(base, "branch.config"), `[filter "own"]\n\tsmudge = "sh ./filter.sh"\n`);
+    git(repo, "checkout", "-q", "-b", "feat/7-x");
+    fs.writeFileSync(inRepo("filter.sh"), `echo ran > "${ran.replaceAll("\\", "/")}"\ncat\n`);
+    fs.writeFileSync(inRepo("z.txt"), "z\n");
+    fs.writeFileSync(inRepo(".gitattributes"), "z.txt filter=own\n");
+    git(repo, "add", "-f", "filter.sh", "z.txt", ".gitattributes");
+    git(repo, "commit", "-q", "-m", "filter");
+    git(repo, "checkout", "-q", "main");
+    git(repo, "config", "includeIf.onbranch:feat/**.path", path.join(base, "branch.config").replaceAll("\\", "/"));
+    git(repo, "worktree", "add", "-q", "--no-checkout", tree, "feat/7-x");
+    fs.rmSync(tree, { recursive: true }); // git still has it on record, and create makes it again
+    expect(create("--no-setup").status).toBe(0);
+    expect(read(inTree("z.txt")).trim()).toBe("z");
+    expect(fs.existsSync(ran)).toBe(false);
+    expect(git(tree, "status", "--porcelain") ?? "").toBe("");
   });
 
   it("refuses a flag it does not know, and makes nothing", () => {

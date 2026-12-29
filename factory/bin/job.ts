@@ -183,7 +183,7 @@ async function main(argv: string[]): Promise<number> {
       try {
         run = JSON.parse(fs.readFileSync(args[1], "utf8"));
       } catch (e) {
-        run = { unreadable: String(e instanceof Error ? e.message : e) }; // fails closed in acceptRun
+        run = { unreadable: messageOf(e) }; // fails closed in acceptRun
       }
       const r = recordIntake(root, n, run, config, now);
       if (!r.recorded) {
