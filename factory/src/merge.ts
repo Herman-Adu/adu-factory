@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { attempt } from "./attempt.ts";
+import type { MergeAnswer } from "../../scripts/worktree/merge-method.mjs";
 import type { WorktreeInfo } from "./build-launch.ts";
 import type { Clock } from "./clock.ts";
 import { gateLockFile, gateReport, writeGateReport } from "./gate.ts";
@@ -45,7 +46,7 @@ export interface MergeDeps extends Clock {
   /** The longest `awaitChecks` takes. */
   checksMs: number;
   /** The repo's own answer for the PR with this head (engine.ts, `mergeMethodOf`), or null when only the config decides. Throws when it gives none. */
-  mergeMethod: (head: string) => "merge" | "squash" | null;
+  mergeMethod: (head: string) => MergeAnswer | null;
   /** Merges through the API, only if the PR head is still `sha`. Throws when GitHub refuses. */
   mergePr: (pr: number, method: Config["mergeMethod"], sha: string) => void;
   postComment: (pr: number, body: string) => void;

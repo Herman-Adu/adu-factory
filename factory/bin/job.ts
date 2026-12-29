@@ -333,7 +333,7 @@ async function main(argv: string[]): Promise<number> {
         clock: () => new Date(),
         markReady: (pr) => gh.markPrReady(repo, pr, root),
         ...checksWait({ gh: gh.checksGh(root), repo, chain, rerun: (sha, contexts) => gh.rerunCancelled(repo, sha, contexts, root), sleep: sleepSync, now: () => Date.now() }),
-        mergeMethod: (head) => mergeMethodOf(root, chain, head),
+        mergeMethod: (head) => mergeMethodOf(root, head),
         mergePr: (pr, method, sha) => gh.mergePr(repo, pr, method, sha, root),
         postComment: (pr, body) => gh.postComment(repo, pr, body, root),
         closeIssue: (issue) => gh.closeIssue(repo, issue, root),

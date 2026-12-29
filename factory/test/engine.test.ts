@@ -33,24 +33,30 @@ describe("createWorktree", { timeout: 120_000 }, () => {
 });
 
 describe("mergeMethodOf", { timeout: 120_000 }, () => {
-  it("is the answer of the repo's command, throws when there is none to use, and is null without the setting", () => {
+  /** A clone with this in its config, pushed, and a command that answers `merge`. */
+  const repoWith = (over: object) => {
     const dir = fs.realpathSync.native(tempDir("engine-method-"));
     const root = path.join(dir, "repo");
     const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     git(dir, "init", "-q", "--bare", "-b", "main", "origin.git");
     git(dir, "clone", "-q", path.join(dir, "origin.git"), root);
     git(root, "checkout", "-q", "-B", "main");
-    const mergeMethodCommand = ["node", "method.mjs"];
-    fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, mergeMethodCommand, verify: { steps: ["test"] } }));
+    fs.writeFileSync(path.join(root, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] }, ...over }));
     fs.writeFileSync(path.join(root, "method.mjs"), `console.log("merge");`);
     git(root, "add", "-A");
     git(root, "commit", "-q", "-m", "init");
     git(root, "push", "-q", "origin", "main");
-    const head = git(root, "rev-parse", "HEAD");
+    return { root, head: git(root, "rev-parse", "HEAD") };
+  };
 
-    assert.equal(mergeMethodOf(root, { mergeMethodCommand }, head), "merge");
+  it("is the answer of the repo's command, and throws when there is none to use", () => {
+    const { root, head } = repoWith({ mergeMethodCommand: ["node", "method.mjs"] });
+    assert.equal(mergeMethodOf(root, head), "merge");
     fs.writeFileSync(path.join(root, "method.mjs"), `console.log("rebase");`);
-    assert.throws(() => mergeMethodOf(root, { mergeMethodCommand }, head), /it printed: rebase/);
-    assert.equal(mergeMethodOf(root, { mergeMethodCommand: null }, head), null);
+    assert.throws(() => mergeMethodOf(root, head), /it printed: rebase/);
+  });
+  it("is null in a repo without the setting", () => {
+    const { root, head } = repoWith({});
+    assert.equal(mergeMethodOf(root, head), null);
   });
 });

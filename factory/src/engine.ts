@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import type { ChainConfig } from "../../scripts/worktree/config.mjs";
+import { isMergeAnswer, type MergeAnswer } from "../../scripts/worktree/merge-method.mjs";
 
 /** Install ships it to the same place in every repo; the template has it as a generated copy. */
 const ENGINE = path.resolve(import.meta.dirname, "../../scripts/worktree.mjs");
@@ -27,9 +27,11 @@ export const createWorktree = (root: string, branch: string): string => lastLine
 export const nameBranch = (root: string, issue: number): string => lastLine(runEngine(root, "name", String(issue)).stdout);
 
 /** How the repo's `mergeMethodCommand` says to merge the PR with this head, or null when the repo has none. Throws when it gives no usable answer. */
-export function mergeMethodOf(root: string, chain: Pick<ChainConfig, "mergeMethodCommand">, head: string): "merge" | "squash" | null {
-  if (chain.mergeMethodCommand === null) return null;
-  return runEngine(root, "merge-method", head).stdout as "merge" | "squash"; // the engine prints one of these, or fails
+export function mergeMethodOf(root: string, head: string): MergeAnswer | null {
+  const { stdout } = runEngine(root, "merge-method", head);
+  if (stdout === "") return null;
+  if (!isMergeAnswer(stdout)) throw new Error(`worktree merge-method printed ${JSON.stringify(stdout)}`);
+  return stdout;
 }
 
 const lastLine = (stdout: string): string => stdout.split(/\r?\n/).at(-1) as string;

@@ -62,22 +62,35 @@ describe("mergeMethodCommand", { timeout: 120_000 }, () => {
     });
 
     it.each([
-      ["another word", `console.log("rebase");`, /must print merge or squash.*it printed: rebase/],
-      ["more than the word", `console.log("> x\\nmerge");`, /must print merge or squash/],
-      ["nothing", "", /must print merge or squash.*it printed nothing/],
-      ["a failure, whatever it printed", `console.log("squash"); console.error("no template remote"); process.exitCode = 4;`, /failed \(exit 4\): no template remote/],
-    ])("refuses %s, and shows it", ([, body, message]) => {
+      { answer: "another word", body: `console.log("rebase");`, message: /must print merge or squash.*it printed: rebase/ },
+      { answer: "more than the word", body: `console.log("> x\\nmerge");`, message: /must print merge or squash.*it printed: > x\nmerge/ },
+      { answer: "nothing", body: "", message: /must print merge or squash.*it printed nothing/ },
+      { answer: "a failure", body: `console.error("no template remote"); process.exitCode = 4;`, message: /failed \(exit 4\): no template remote/ },
+      { answer: "a failure that says why on stdout", body: `console.log("squash\\nno template remote"); process.exitCode = 4;`, message: /failed \(exit 4\).*it printed: squash\nno template remote/ },
+    ])("refuses $answer, and shows it", ({ body, message }) => {
       command(body);
       const res = ask();
       expect([res.status, res.stdout]).toEqual([1, ""]);
       expect(res.stderr).toMatch(message);
     });
 
-    it("has nothing to ask in a repo without the setting, and says so", () => {
+    it("prints no method in a repo without the setting, and says so", () => {
       configure({});
       const res = ask();
-      expect([res.status, res.stdout]).toEqual([2, ""]);
+      expect([res.status, res.stdout]).toEqual([0, ""]);
       expect(res.stderr).toContain("mergeMethodCommand");
+    });
+
+    it("refuses when the base has the setting and this checkout is too old to have it", () => {
+      const other = path.join(base, "other");
+      git(base, "clone", "-q", path.join(base, "origin.git"), other);
+      fs.writeFileSync(path.join(other, "worktree.config.json"), JSON.stringify({ schemaVersion: 1, mergeMethodCommand: ["node", "method.mjs"], verify: { steps: ["test"] } }));
+      commit(other, "setting.txt");
+      git(repo, "fetch", "-q", "origin");
+      configure({});
+      const res = ask();
+      expect([res.status, res.stdout]).toEqual([1, ""]);
+      expect(res.stderr).toMatch(/origin\/main has a mergeMethodCommand.*git pull/);
     });
 
     it("refuses anything but a full sha", () => {

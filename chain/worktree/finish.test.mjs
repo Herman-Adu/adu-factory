@@ -485,11 +485,22 @@ describe("finish: merging and tearing down", () => {
   });
 
   it("no usable answer refuses before the merge, with the reason", async () => {
-    const { env, calls } = world({ mergeMethod: () => { throw new Error("it printed: rebase"); } });
+    const { env, calls } = world({ mergeMethod: () => { throw new Error("it printed: > x\nrebase"); } });
     const e = await refusal(() => finish("7", env));
-    expect(e.message).toContain("it printed: rebase");
+    expect(e.message).toContain("it printed: > x\nrebase");
     expect(e.next).toContain("finish 7");
-    expect(calls.some((c) => c.startsWith("merge") || c === "teardown")).toBe(false);
+    expect(calls.filter((c) => c.startsWith("merge") || c === "teardown")).toEqual([]);
+  });
+
+  it("a thread opened while the repo's command ran still stops the merge", async () => {
+    const { env, calls, w } = world({ mergeMethod: () => { w.threads = 1; return "merge"; } });
+    expect((await refusal(() => finish("7", env))).message).toMatch(/1 unresolved review thread/);
+    expect(calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+  });
+
+  it("a merge commit GitHub refuses names the setting that may forbid it", async () => {
+    const { env } = world({ mergeFails: true, mergeMethod: () => "merge" });
+    expect((await refusal(() => finish("7", env))).next).toMatch(/allow merge commits/);
   });
 
   it("a refused merge reports GitHub's reason and tears nothing down", async () => {

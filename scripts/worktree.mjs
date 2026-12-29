@@ -15,7 +15,7 @@
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha);
 //                                                          with "review": "local" in worktree.config.json, only if a review is on record for it (or that waiver)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if the checks worktree.config.json names and GitHub requires passed
-//   node scripts/worktree.mjs merge-method <head-sha>    prints merge or squash, as the repo's mergeMethodCommand answers; exit 1 if it gives neither
+//   node scripts/worktree.mjs merge-method <head-sha>    prints merge or squash, as the repo's mergeMethodCommand answers; exit 1 if it gives neither; nothing in a repo without one
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
 //   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here
 //   node scripts/worktree.mjs reviewed <head-sha>        records that the review covered HEAD and every finding is settled
@@ -897,7 +897,7 @@ function finishEnv(root, cfg) {
     checksReader: (of) => checksReader(tickets, { base: cfg.base, named: cfg.requiredChecks, ...of }),
     unreported: (sha) => unreported(tickets, { base: cfg.base, named: cfg.requiredChecks }, sha),
     gate: (pr, sha, waiver) => gateWithWaiver(String(pr), sha, waiver),
-    mergeMethod: async (sha) => (cfg.mergeMethodCommand === null ? "squash" : mergeMethodFor(root, cfg, sha)),
+    mergeMethod: async (sha) => (await repoMergeMethod(root, cfg, sha)) ?? "squash",
     merge: (pr, title, sha, method) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", `merge_method=${method}`, "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
     teardown: async (branch) => {
       // No limit on the whole: each step in there has its own, and a stop killed half-way leaves containers behind.
@@ -938,22 +938,36 @@ function finishEnv(root, cfg) {
   };
 }
 
+/** Whether the config on origin/<base>, as last fetched, has a `mergeMethodCommand`. */
+function baseHasMergeMethodCommand(root, base) {
+  try {
+    return Boolean(JSON.parse(git(["show", `origin/${base}:worktree.config.json`], root)).mergeMethodCommand);
+  } catch {
+    return false; // no such file there, or not one this could use
+  }
+}
+
 /**
- * The repo's answer for a head, against the base as it is on GitHub now. The command runs in the main checkout, as the config
- * is read there: a branch does not choose how it is merged itself.
+ * The repo's answer for a head, against the base as it is on GitHub now, or null in a repo without the setting. The command runs
+ * in the main checkout, as the config is read there: a branch does not choose how it is merged itself.
  */
-function mergeMethodFor(root, cfg, head) {
+async function repoMergeMethod(root, cfg, head) {
+  if (cfg.mergeMethodCommand === null) {
+    // A checkout from before the setting would squash a PR that should be a merge, and that cannot be put right.
+    if (baseHasMergeMethodCommand(root, cfg.base)) throw new Error(`origin/${cfg.base} has a mergeMethodCommand and the main checkout does not yet: run git pull in ${root}`);
+    return null;
+  }
   git(["fetch", "--no-prune", "origin", "--", cfg.base], root);
   return askMergeMethod(cfg.mergeMethodCommand, { head, base: git(["rev-parse", "--verify", `origin/${cfg.base}^{commit}`], root), cwd: root });
 }
 
 /** Print how the PR with this head is to be merged. The factory asks here, so that both get one answer. */
-async function mergeMethod(sha) {
+async function mergeMethodCmd(sha) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) die("usage: merge-method <full 40-char head sha>", 2);
   const root = canonicalRoot();
-  const cfg = loadConfig(root);
-  if (cfg.mergeMethodCommand === null) die("worktree.config.json has no mergeMethodCommand, so there is nothing to ask", 2);
-  console.log(await mergeMethodFor(root, cfg, sha));
+  const method = await repoMergeMethod(root, loadConfig(root), sha);
+  if (method === null) console.error("worktree: worktree.config.json has no mergeMethodCommand, so the caller's own default applies");
+  else console.log(method);
 }
 
 /** Land the PR for an issue and tear it down, then print the rung block, whatever happened. Exit 0 done, 3 refused. */
@@ -1029,7 +1043,7 @@ try {
   else if (cmd === "port") await portStatus();
   else if (cmd === "gate") gate(...rest);
   else if (cmd === "checks") checks(...rest);
-  else if (cmd === "merge-method") await mergeMethod(...rest);
+  else if (cmd === "merge-method") await mergeMethodCmd(...rest);
   else if (cmd === "rungs") rungs(...rest);
   else if (cmd === "cleared") cleared();
   else if (cmd === "reviewed") reviewed(...rest);

@@ -71,9 +71,10 @@ The doctor compares the names with what GitHub requires, and warns when admins m
 
 - It runs in the main checkout, just before the merge, with two more arguments: the full sha of the PR's head, then that of `base` as it is on GitHub now. Both commits are there to read with git. It runs from the main checkout so that a branch cannot change how it is merged itself.
 - It prints `merge` or `squash`, and nothing else on stdout. A package manager's own lines count as output: use `pnpm --silent` or call the script with `node`.
-- Any other output, a failure, or more than 2 minutes stops before the merge and shows the message. It never falls back to a squash.
-- The factory's `job merge` asks the same command (`node scripts/worktree.mjs merge-method <head-sha>`), and its answer goes before `mergeMethod` in `factory/config.json`. Without the setting, `finish` squashes and `job merge` uses `mergeMethod`.
-- The doctor fails unless the repo's settings and the rulesets on `base` allow both merge commits and squash merges. It does not read "Require linear history" in classic branch protection, which refuses merge commits too: turn that off yourself.
+- Any other output, a failure, or more than 2 minutes stops before the merge and shows the message. It never falls back to a squash. A main checkout that does not have the setting yet, while `base` on GitHub has it, stops too. Pull after a change to the script itself: that is not noticed.
+- On Windows the parts of a command are joined with spaces and not quoted, here as in every command of this file, so keep spaces out of the script's path.
+- The factory's `job merge` asks the same command (`node scripts/worktree.mjs merge-method <head-sha>`), and its answer goes before `mergeMethod` in `factory/config.json`. Without the setting, `finish` squashes and `job merge` uses `mergeMethod`. A person who merges on GitHub, as with `autoMerge` off, chooses there: run that same command to see which to pick.
+- The doctor fails unless the repo's settings and the rulesets on `base` allow both merge commits and squash merges, and warns when it cannot read them. It does not read "Require linear history" in classic branch protection, which refuses merge commits too: turn that off yourself.
 
 **The check that runs the tests.** `autoMerge: true` in `factory/config.json` works only when a check in `factory/checks.json` is marked as the tests:
 

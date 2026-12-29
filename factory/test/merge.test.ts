@@ -439,8 +439,8 @@ describe("runMerge: the repo's command gives no usable answer (#211)", () => {
     const r = runMerge(root, 7, on, s.deps, now);
     assert.ok(r.ok && r.outcome === "needs-human");
     assert.match(r.reason as string, /it printed: rebase/);
-    assert.equal(s.log.some((l) => l.startsWith("merge ")), false);
-    assert.ok(s.log.some((l) => l.startsWith("comment 12: ") && l.includes("it printed: rebase")));
+    assert.deepEqual(s.log.filter((l) => l.startsWith("merge ")), []);
+    assert.match(s.log.find((l) => l.startsWith("comment 12: ")) ?? "", /it printed: rebase/);
   });
 });
 

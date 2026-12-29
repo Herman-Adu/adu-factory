@@ -5,6 +5,7 @@
 import { runCommand } from "./proc.mjs";
 
 const ANSWERS = ["merge", "squash"];
+export const isMergeAnswer = (text) => ANSWERS.includes(text);
 const LIMIT = 2 * 60_000;
 
 /**
@@ -16,8 +17,9 @@ const LIMIT = 2 * 60_000;
 export async function askMergeMethod(command, { head, base, cwd }) {
   const asked = [...command, head, base];
   const res = await runCommand(asked, { cwd, limit: LIMIT, output: "capture" });
-  if (!res.ok) throw new Error(`mergeMethodCommand: ${res.problem}`);
   const answer = res.stdout.trim();
-  if (ANSWERS.includes(answer)) return answer;
-  throw new Error(`mergeMethodCommand: \`${asked.join(" ")}\` must print ${ANSWERS.join(" or ")} and nothing else; it printed${answer === "" ? " nothing" : `: ${answer.slice(0, 2000)}`}`);
+  const printed = answer === "" ? "it printed nothing" : `it printed: ${answer.slice(0, 2000)}`;
+  if (!res.ok) throw new Error(`mergeMethodCommand: ${res.problem}; ${printed}`);
+  if (isMergeAnswer(answer)) return answer;
+  throw new Error(`mergeMethodCommand: \`${asked.join(" ")}\` must print ${ANSWERS.join(" or ")} and nothing else; ${printed}`);
 }

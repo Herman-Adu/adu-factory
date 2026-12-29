@@ -446,10 +446,12 @@ export function checkChainConfig(probe: Probe): { finding: Finding; chain: Chain
   }
 }
 
+/** The setting that allows each method in `repos/{owner}/{repo}`. */
+const MERGE_FLAGS = { squash: "allow_squash_merge", merge: "allow_merge_commit", rebase: "allow_rebase_merge" } as const;
+
 /** `mergeMethod` must be one the repo allows. `repo` is the body of `repos/{owner}/{repo}`. */
 export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Finding {
-  const flag = { squash: "allow_squash_merge", merge: "allow_merge_commit", rebase: "allow_rebase_merge" }[method];
-  return repo[flag] === true
+  return repo[MERGE_FLAGS[method]] === true
     ? ok("merge-method", `the repo allows ${method} merges`)
     : fail("merge-method", `config.json mergeMethod is "${method}" but the repo does not allow it`, `allow ${method} merges in the repo settings, or change mergeMethod`);
 }
@@ -460,23 +462,16 @@ export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Find
  */
 export function checkMergeMethodCommand(repo: Raw, rules: Raw[], branch: string): Finding {
   const name = "merge-method";
-  const uses = "worktree.config.json has a mergeMethodCommand, which may answer merge or squash";
-  const said = { merge: "merge commits", squash: "squash merges" };
-  const forbidden = (["merge", "squash"] as const).filter((m) => repo[m === "merge" ? "allow_merge_commit" : "allow_squash_merge"] !== true);
-  if (forbidden.length > 0) {
-    const what = forbidden.map((m) => said[m]).join(" or ");
-    return fail(name, `${uses}, but the repo does not allow ${what}`, `allow ${what} in the repo settings`);
-  }
-  if (rules.some((r) => r["type"] === "required_linear_history")) {
-    return fail(name, `${uses}, but a ruleset on ${branch} requires linear history, which refuses merge commits`, "turn off \"Require linear history\" in that ruleset");
-  }
-  const allowed = rules.filter((r) => r["type"] === "pull_request").map((r) => (r["parameters"] as { allowed_merge_methods?: string[] } | undefined)?.allowed_merge_methods);
-  const ruledOut = (["merge", "squash"] as const).filter((m) => allowed.some((list) => list !== undefined && !list.includes(m)));
-  if (ruledOut.length > 0) {
-    const what = ruledOut.map((m) => said[m]).join(" or ");
-    return fail(name, `${uses}, but a ruleset on ${branch} does not allow ${what}`, `allow ${what} in that ruleset's pull request rule`);
-  }
-  return ok(name, `the repo allows merge commits and squash merges on ${branch}`);
+  const lists = rules.filter((r) => r["type"] === "pull_request").map((r) => (r["parameters"] as { allowed_merge_methods?: string[] } | undefined)?.allowed_merge_methods);
+  const linear = rules.some((r) => r["type"] === "required_linear_history");
+  const refusals = ([["merge", "merge commits"], ["squash", "squash merges"]] as const).flatMap(([method, what]) => [
+    ...(repo[MERGE_FLAGS[method]] === true ? [] : [`the repo does not allow ${what}`]),
+    ...(lists.some((list) => list !== undefined && !list.includes(method)) ? [`a ruleset on ${branch} does not allow ${what}`] : []),
+    ...(method === "merge" && linear ? [`a ruleset on ${branch} requires linear history, which refuses ${what}`] : []),
+  ]);
+  return refusals.length === 0
+    ? ok(name, `the repo and the rulesets on ${branch} allow merge commits and squash merges`)
+    : fail(name, `worktree.config.json has a mergeMethodCommand, which may answer merge or squash, but ${refusals.join("; ")}`, "allow both there, or take mergeMethodCommand out");
 }
 
 /** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash; with `autoMerge` on, not knowing who may bypass the checks is a fail. */
