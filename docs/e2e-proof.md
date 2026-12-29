@@ -423,7 +423,7 @@ One line each. Open means the issue is open at the time of writing (2026-12-24; 
 - **#204 (open).** The approver's turn cap is 1.4 times the largest live run, not the documented two.
 - **Gap: gate FAIL has never run live.** No retained job holds a failed gate report; unit tests only.
 - **Gap: S10 is not proved live** after #42 and #91; it is unit-tested (`stages.ts`). S3 (CHANGES to round 2) was not provoked on #29 and #86, and came by itself on #107 (#189), whose merge was not part of the run.
-- **#250 (open).** The builder's budget cap is 1.3 times the largest live run, not the documented two.
+- **#250 (fixed).** The builder's budget cap was 1.3 times the largest live run, not the documented two. It is $1 now (`docs/build-agent.md`, "Caps").
 - **#233 (open).** The builder does not look at the page it builds; on #109 it checked three criteria from its CSS.
 - **fixture#112 (open; the fixture's page, not the factory).** A service's status is missing from its summary's name.
 - **Gap: `job summary` has no per-agent split and cannot count a job whose record a person deleted** (#91's $0.13 left the total after an `rm` of its folder; no factory code removes a record). Retire a waiting job with `job reject`, not `rm`. Not filed.
