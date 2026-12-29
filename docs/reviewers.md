@@ -176,8 +176,8 @@ second on the same page with three parts that open:
 | `reviewer-spec` | 10 turns, $0.077 | 7 turns, $0.064 | 12 turns, $0.093 |
 | `reviewer-standards` | 14 turns, $0.099 | 12 turns, $0.083 | 12 turns, $0.089 |
 
-**The page cap is 60 since #232.** It was 40, 1.4 times the largest of these 36 page reviews (29 turns). A few controls were enough to add
-seven turns, and a review that hits the cap is not recorded, so its cost is lost. 60 is about twice the largest, the rule the builder's caps follow
+**The page cap is 60 since #232.** It was 40, 1.4 times the largest of these 36 page reviews (29 turns). The page with controls came with
+seven more turns, and a review that hits the cap is not recorded, so its cost is lost. 60 is about twice the largest, the rule the builder's turn cap follows
 (`docs/build-agent.md`, "Caps"). A page with many states will need more: measure again on the first real one.
 
 **The cap without a page stays at 30.** It is 1.8 times the largest of the 55 such reviews in the fixture's job records (17 turns, `reviewer-standards` on #30).
