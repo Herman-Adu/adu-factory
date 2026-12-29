@@ -47,7 +47,7 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 }
 ```
 
-`base`, `copy`, `postSetup`, `devServer`, `devServers`, `environment`, `review`, `requiredChecks`, `checksTimeoutMinutes` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. `copy` names files that git ignores, such as `.env.local`, to take from the main checkout into a worktree; `postSetup` is the commands that then make it ready. When `start-work` reuses a worktree, `create` first stops the dev server that `dev start` started there (an `environment` stays up), keeps a `copy` file that is there (unless the first `create` ended before its copies were done, or the folder was gone and is made again), and runs `postSetup` again: that is where to clear build output that goes stale. The factory passes `create --recopy`, which copies the main checkout's file over it, so that a builder's edit to one does not reach the gate. A file the main checkout lacks is not touched. A repo with no server simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs, which `finish` needs on record for the head it merges. This repo's own values are in its `worktree.config.json`.
+`base`, `copy`, `postSetup`, `devServer`, `devServers`, `environment`, `review`, `requiredChecks`, `checksTimeoutMinutes`, `mergeMethodCommand` and `verify.env` are optional; `schemaVersion` and `verify.steps` are required. A step is a `package.json` script, run in order with the repo's package manager (`npm run <step>` in an npm repo); the first failure stops the run and is named. `copy` names files that git ignores, such as `.env.local`, to take from the main checkout into a worktree; `postSetup` is the commands that then make it ready. When `start-work` reuses a worktree, `create` first stops the dev server that `dev start` started there (an `environment` stays up), keeps a `copy` file that is there (unless the first `create` ended before its copies were done, or the folder was gone and is made again), and runs `postSetup` again: that is where to clear build output that goes stale. The factory passes `create --recopy`, which copies the main checkout's file over it, so that a builder's edit to one does not reach the gate. A file the main checkout lacks is not touched. A repo with no server simply has no dev-server stations. `review` says who reviews before the merge: `copilot` (the default) or `local`, the `/code-review` that `make-pr` runs, which `finish` needs on record for the head it merges. This repo's own values are in its `worktree.config.json`.
 
 **Required checks.** Before a merge, `finish` and the factory's `job merge` wait for the same checks, read by the same code (`chain/worktree/checks.mjs`):
 
@@ -62,6 +62,19 @@ One file per repo, read by `chain/worktree.mjs` and `chain/verify.mjs` and by th
 - `checksTimeoutMinutes` limits the wait. Left out, it is 20 minutes in `finish` and 10 in `job merge`.
 
 The doctor compares the names with what GitHub requires, and warns when admins may merge past it (a failure when `autoMerge` is on). Reading who may bypass needs admin rights on the repo; what cannot be read is a warning too, and a failure with `autoMerge` on.
+
+**Merge or squash, for each PR.** `finish` squashes. A repo that takes a template's updates by git merge needs those PRs to land as merge commits, because the next update looks for the last merged version and a squash loses it. Such a repo names a command that decides:
+
+```json
+"mergeMethodCommand": ["node", "scripts/merge-method.mjs"]
+```
+
+- It runs in the main checkout, just before the merge, with two more arguments: the full sha of the PR's head, then that of `base` as it is on GitHub now. Both commits are there to read with git. It runs from the main checkout so that a branch cannot change how it is merged itself.
+- It prints `merge` or `squash`, and nothing else on stdout. A package manager's own lines count as output: use `pnpm --silent` or call the script with `node`.
+- Any other output, a failure, or more than 2 minutes stops before the merge and shows the message. It never falls back to a squash. A main checkout that does not have the setting yet, while `base` on GitHub has it, stops too. Pull after a change to the script itself: that is not noticed.
+- On Windows the parts of a command are joined with spaces and not quoted, here as in every command of this file, so keep spaces out of the script's path.
+- The factory's `job merge` asks the same command (`node scripts/worktree.mjs merge-method <head-sha>`), and its answer goes before `mergeMethod` in `factory/config.json`. Without the setting, `finish` squashes and `job merge` uses `mergeMethod`. A person who merges on GitHub, as with `autoMerge` off, chooses there: run that same command to see which to pick.
+- The doctor fails unless the repo's settings and the rulesets on `base` allow both merge commits and squash merges, and warns when it cannot read them. It does not read "Require linear history" in classic branch protection, which refuses merge commits too: turn that off yourself.
 
 **The check that runs the tests.** `autoMerge: true` in `factory/config.json` works only when a check in `factory/checks.json` is marked as the tests:
 

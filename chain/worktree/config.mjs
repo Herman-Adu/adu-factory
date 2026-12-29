@@ -28,7 +28,7 @@ export function parseConfig(raw) {
   if (raw?.schemaVersion !== CONFIG_VERSION) {
     fail(`"schemaVersion" must be ${CONFIG_VERSION}, got ${JSON.stringify(raw?.schemaVersion)}`);
   }
-  refuseUnknown("", raw, ["schemaVersion", "base", "copy", "postSetup", "devServer", "devServers", "environment", "review", "requiredChecks", "checksTimeoutMinutes", "verify"]);
+  refuseUnknown("", raw, ["schemaVersion", "base", "copy", "postSetup", "devServer", "devServers", "environment", "review", "requiredChecks", "checksTimeoutMinutes", "mergeMethodCommand", "verify"]);
   if (raw.devServer && raw.devServers) fail(`has both "devServer" and "devServers"; list every server under "devServers"`);
   return {
     schemaVersion: CONFIG_VERSION,
@@ -41,6 +41,7 @@ export function parseConfig(raw) {
     review: parseReview(raw.review),
     requiredChecks: parseRequiredChecks(raw.requiredChecks),
     checksTimeoutMinutes: parseChecksTimeout(raw.checksTimeoutMinutes),
+    mergeMethodCommand: parseMergeMethodCommand(raw.mergeMethodCommand),
     verify: parseVerify(raw.verify),
   };
 }
@@ -89,6 +90,13 @@ function parseChecksTimeout(minutes) {
   if (minutes === undefined) return null;
   if (!Number.isInteger(minutes) || minutes < 1) fail(`"checksTimeoutMinutes" must be a whole number of minutes, 1 or more, got ${JSON.stringify(minutes)}`);
   return minutes;
+}
+
+/** The repo's own command that says how a PR is merged (merge-method.mjs). Null: every PR the same way. */
+function parseMergeMethodCommand(command) {
+  if (command === undefined || command === null) return null;
+  if (!isCommand(command)) fail(`"mergeMethodCommand" must be a command array, got ${JSON.stringify(command)}`);
+  return command;
 }
 
 /** How long to wait for the checks, in ms: the config's limit, or the caller's own. */

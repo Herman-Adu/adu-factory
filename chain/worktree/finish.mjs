@@ -245,20 +245,27 @@ export async function finish(issue, env, { waiver } = {}) {
   if (!reviewed.done && env.review === "local") throw new Stop(`the review gate for ${short(sha)} did not complete in ${LIMITS.review / 60_000} minutes (${reviewed.note})`, again);
   if (!reviewed.done) throw new Stop(`no Copilot review of ${short(sha)} after ${LIMITS.review / 60_000} minutes (${reviewed.note})`, `the owner decides whether to merge without it; otherwise ${again}`);
   waived = Boolean(reviewed.value.waived);
+  // The repo's own command can take minutes, so it is asked before the last look at the threads. All it said is shown, not one line.
+  let method;
+  try {
+    method = await env.mergeMethod(sha);
+  } catch (e) {
+    throw new Stop(`could not tell how to merge PR #${pr.number}, so it was not merged: ${String(e.stderr || e.message).trim()}`, `fix that, then ${again}`);
+  }
   threadsOpen(" (one landed while the checks ran)");
   const via = verdictTag(reviewed.value);
   step("gate", `${reviewed.value.reason}${via}`);
 
   // 6. Merge, pinned to the cleared head: GitHub refuses if it moved. The title is read now: the owner may
-  // have corrected a rejected one while the checks ran, and the squash commit must carry the corrected title.
+  // have corrected a rejected one while the checks ran, and the commit on the base must carry the corrected title.
   let mergeSha;
   try {
     const title = env.api([`repos/{owner}/{repo}/pulls/${pr.number}`]).title;
-    mergeSha = env.merge(pr.number, title, sha);
+    mergeSha = env.merge(pr.number, title, sha, method);
   } catch (e) {
-    throw new Stop(`GitHub refused the merge (${failure(e)})`, `if ${base} moved, ${again} brings the branch up to date and tries again`);
+    throw new Stop(`GitHub refused the merge (${failure(e)})`, `if ${base} moved, ${again} brings the branch up to date and tries again${method === "merge" ? `; if GitHub does not allow merge commits, allow merge commits in the repo settings and in the rules on ${base} first (linear history refuses them)` : ""}`);
   }
-  step("merge", `squashed as ${short(mergeSha)}`);
+  step("merge", `${method === "merge" ? "merged" : "squashed"} as ${short(mergeSha)}`);
 
   return teardown(env, { issue, branch, tree, pr, mergeSha, cleared: sha });
 }

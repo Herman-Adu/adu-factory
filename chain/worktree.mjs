@@ -15,6 +15,7 @@
 //                                                          exit 0 only if Copilot reviewed the head (or fix-only since, or an admin's waiver for head-sha);
 //                                                          with "review": "local" in worktree.config.json, only if a review is on record for it (or that waiver)
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if the checks worktree.config.json names and GitHub requires passed
+//   node scripts/worktree.mjs merge-method <head-sha>    prints merge or squash, as the repo's mergeMethodCommand answers; exit 1 if it gives neither; nothing in a repo without one
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
 //   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here
 //   node scripts/worktree.mjs reviewed <head-sha>        records that the review covered HEAD and every finding is settled
@@ -38,6 +39,7 @@ import { copilotReviewVerdict, localReviewVerdict, verdictTag } from "./worktree
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
 import { checksReader, unreported } from "./worktree/checks.mjs";
+import { askMergeMethod } from "./worktree/merge-method.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { unlinkOutward } from "./worktree/links.mjs";
@@ -895,7 +897,8 @@ function finishEnv(root, cfg) {
     checksReader: (of) => checksReader(tickets, { base: cfg.base, named: cfg.requiredChecks, ...of }),
     unreported: (sha) => unreported(tickets, { base: cfg.base, named: cfg.requiredChecks }, sha),
     gate: (pr, sha, waiver) => gateWithWaiver(String(pr), sha, waiver),
-    merge: (pr, title, sha) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", "merge_method=squash", "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
+    mergeMethod: async (sha) => (await repoMergeMethod(root, cfg, sha)) ?? "squash",
+    merge: (pr, title, sha, method) => JSON.parse(out("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${pr}/merge`, "-f", `merge_method=${method}`, "-f", `commit_title=${title}`, "-f", `sha=${sha}`])).sha,
     teardown: async (branch) => {
       // No limit on the whole: each step in there has its own, and a stop killed half-way leaves containers behind.
       const r = spawnSync(process.execPath, [here, "cleanup", branch], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...UNCAPPED });
@@ -933,6 +936,38 @@ function finishEnv(root, cfg) {
       return services.map((s) => (held.includes(s) ? { label: portLabel(s), free: false, detail: holder(s) } : { label: portLabel(s), free: true, detail: "" }));
     },
   };
+}
+
+/** Whether the config on origin/<base>, which the caller has fetched, has a `mergeMethodCommand`. */
+function baseHasMergeMethodCommand(root, base) {
+  try {
+    return Boolean(JSON.parse(git(["show", `origin/${base}:worktree.config.json`], root)).mergeMethodCommand);
+  } catch {
+    return false; // no such file there, or not one this could use
+  }
+}
+
+/**
+ * The repo's answer for a head, against the base as it is on GitHub now, or null in a repo without the setting. The command runs
+ * in the main checkout, as the config is read there: a branch does not choose how it is merged itself.
+ */
+async function repoMergeMethod(root, cfg, head) {
+  git(["fetch", "--no-prune", "origin", "--", cfg.base], root);
+  if (cfg.mergeMethodCommand === null) {
+    // A checkout from before the setting would squash a PR that should be a merge, and that cannot be put right.
+    if (baseHasMergeMethodCommand(root, cfg.base)) throw new Error(`origin/${cfg.base} has a mergeMethodCommand and the main checkout has none: run git pull in ${root}, or push the change that takes it out`);
+    return null;
+  }
+  return askMergeMethod(cfg.mergeMethodCommand, { head, base: git(["rev-parse", "--verify", `origin/${cfg.base}^{commit}`], root), cwd: root });
+}
+
+/** Print how the PR with this head is to be merged. The factory asks here, so that both get one answer. */
+async function mergeMethodCmd(sha) {
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) die("usage: merge-method <full 40-char head sha>", 2);
+  const root = canonicalRoot();
+  const method = await repoMergeMethod(root, loadConfig(root), sha);
+  if (method === null) console.error("worktree: worktree.config.json has no mergeMethodCommand, so the caller's own default applies");
+  else console.log(method);
 }
 
 /** Land the PR for an issue and tear it down, then print the rung block, whatever happened. Exit 0 done, 3 refused. */
@@ -1008,6 +1043,7 @@ try {
   else if (cmd === "port") await portStatus();
   else if (cmd === "gate") gate(...rest);
   else if (cmd === "checks") checks(...rest);
+  else if (cmd === "merge-method") await mergeMethodCmd(...rest);
   else if (cmd === "rungs") rungs(...rest);
   else if (cmd === "cleared") cleared();
   else if (cmd === "reviewed") reviewed(...rest);
@@ -1015,7 +1051,7 @@ try {
   else if (cmd === "claim") claimCmd(...rest);
   else if (cmd === "finish") await finishCmd(...rest);
   else if (cmd === "reinstall") await reinstall(...rest);
-  else die("usage: root | name <issue> | create <branch> [base] [--recopy] | dev start|stop <worktree> [--port N] | env start|stop|status <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
+  else die("usage: root | name <issue> | create <branch> [base] [--recopy] | dev start|stop <worktree> [--port N] | env start|stop|status <worktree> | remove <branch> | cleanup <branch> | port | gate <pr> [head-sha] [--waive-review <reason>] | checks <head-sha> | merge-method <head-sha> | rungs <issue> | cleared | reviewed <head-sha> | next | claim <issue> | finish <issue> [--waive-review <reason> --head <sha>] | reinstall [base]", 2);
 } catch (e) {
   if (e instanceof Exit) process.exitCode = e.code;
   else {

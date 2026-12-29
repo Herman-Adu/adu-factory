@@ -446,12 +446,32 @@ export function checkChainConfig(probe: Probe): { finding: Finding; chain: Chain
   }
 }
 
+/** The setting that allows each method in `repos/{owner}/{repo}`. */
+const MERGE_FLAGS = { squash: "allow_squash_merge", merge: "allow_merge_commit", rebase: "allow_rebase_merge" } as const;
+
 /** `mergeMethod` must be one the repo allows. `repo` is the body of `repos/{owner}/{repo}`. */
 export function checkMergeMethod(repo: Raw, method: Config["mergeMethod"]): Finding {
-  const flag = { squash: "allow_squash_merge", merge: "allow_merge_commit", rebase: "allow_rebase_merge" }[method];
-  return repo[flag] === true
+  return repo[MERGE_FLAGS[method]] === true
     ? ok("merge-method", `the repo allows ${method} merges`)
     : fail("merge-method", `config.json mergeMethod is "${method}" but the repo does not allow it`, `allow ${method} merges in the repo settings, or change mergeMethod`);
+}
+
+/**
+ * With a `mergeMethodCommand` a PR can land either way, so GitHub must allow both: in the repo's settings, and in the rulesets
+ * on the base. `rules` is `repos/{owner}/{repo}/rules/branches/{branch}`. Linear history in classic protection is not read.
+ */
+export function checkMergeMethodCommand(repo: Raw, rules: Raw[], branch: string): Finding {
+  const name = "merge-method";
+  const lists = rules.filter((r) => r["type"] === "pull_request").map((r) => (r["parameters"] as { allowed_merge_methods?: string[] } | undefined)?.allowed_merge_methods);
+  const linear = rules.some((r) => r["type"] === "required_linear_history");
+  const refusals = ([["merge", "merge commits"], ["squash", "squash merges"]] as const).flatMap(([method, what]) => [
+    ...(repo[MERGE_FLAGS[method]] === true ? [] : [`the repo does not allow ${what}`]),
+    ...(lists.some((list) => list !== undefined && !list.includes(method)) ? [`a ruleset on ${branch} does not allow ${what}`] : []),
+    ...(method === "merge" && linear ? [`a ruleset on ${branch} requires linear history, which refuses ${what}`] : []),
+  ]);
+  return refusals.length === 0
+    ? ok(name, `the repo and the rulesets on ${branch} allow merge commits and squash merges`)
+    : fail(name, `worktree.config.json has a mergeMethodCommand, which may answer merge or squash, but ${refusals.join("; ")}`, "allow both there, or take mergeMethodCommand out");
 }
 
 /** Every first-cut check. A call that cannot be made (no `gh`, no origin) is a warn naming it, never a crash; with `autoMerge` on, not knowing who may bypass the checks is a fail. */
@@ -469,7 +489,11 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
     }
   };
   guard("labels", (repo) => checkLabels((probe.gh(`repos/${repo}/labels?per_page=100`) as Raw[]).map((l) => String(l["name"])), config));
-  guard("merge-method", (repo) => checkMergeMethod(probe.gh(`repos/${repo}`) as Raw, config.mergeMethod));
+  guard("merge-method", (repo) => {
+    const settings = probe.gh(`repos/${repo}`) as Raw;
+    if (chain === null || chain.mergeMethodCommand === null) return checkMergeMethod(settings, config.mergeMethod);
+    return checkMergeMethodCommand(settings, probe.gh(`repos/${repo}/rules/branches/${encodeURIComponent(chain.base)}?per_page=100`) as Raw[], chain.base);
+  });
   if (chain === null) return out; // which branch and which checks is what that file says; its own finding is a fail
   let read: RequiredSource[] | null = null;
   const sources = (repo: string) => (read ??= requiredSources({ get: probe.gh, pages: (route) => probe.gh(route) as unknown[] }, chain.base, repo));

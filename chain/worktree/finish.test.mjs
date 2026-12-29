@@ -29,6 +29,7 @@ function world(over = {}) {
     readyFails: false,
     checks: () => ({ state: "ok", reason: "verify passed; conventions passed" }),
     gate: () => ({ ok: true, reason: `Copilot reviewed ${SHA}` }),
+    mergeMethod: () => "squash",
     mergeFails: false,
     teardown: { ok: true, reason: "" },
     tipAfterTeardown: null,
@@ -75,7 +76,8 @@ function world(over = {}) {
     checks: (sha) => { calls.push(`checks ${sha.slice(0, 1)}`); return w.checks(); },
     unreported: (sha) => { calls.push(`unreported ${sha.slice(0, 1)}`); return w.unreported(); },
     gate: (pr, sha) => { calls.push(`gate ${sha.slice(0, 1)}`); return w.gate(); },
-    merge: (pr, title, sha) => { if (w.mergeFails) throw new Error("Head branch was modified"); calls.push(`merge ${title} ${sha.slice(0, 1)}`); return MERGED; },
+    mergeMethod: async (sha) => w.mergeMethod(sha),
+    merge: (pr, title, sha, method) => { if (w.mergeFails) throw new Error("Head branch was modified"); calls.push(`merge ${title} ${sha.slice(0, 1)}${method === "squash" ? "" : ` as ${method}`}`); return MERGED; },
     teardown: async () => { calls.push("teardown"); return w.teardown; },
     sync: () => { calls.push("sync"); if (w.syncFails) throw new Error("not a fast-forward"); },
     install: () => { calls.push("install"); return w.install; },
@@ -471,6 +473,34 @@ describe("finish: merging and tearing down", () => {
     env.updateBranch = () => {};
     env.api = ([route]) => (/\/pulls\?head=/.test(route) ? [PR] : PR);
     expect((await refusal(() => finish("7", env))).message).toMatch(/head did not move/);
+  });
+
+  it("merges by the method the repo answers for the cleared head, and says which", async () => {
+    const asked = [];
+    const { env, calls, lines } = world({ behind: 1, mergeMethod: (sha) => { asked.push(sha); return "merge"; } });
+    await finish("7", env);
+    expect(asked).toEqual(["c".repeat(40)]);
+    expect(calls).toContain("merge feat: x c as merge");
+    expect(lines).toContain(`ok    merge     merged as ${MERGED.slice(0, 7)}`);
+  });
+
+  it("no usable answer refuses before the merge, with the reason", async () => {
+    const { env, calls } = world({ mergeMethod: () => { throw new Error("it printed: > x\nrebase"); } });
+    const e = await refusal(() => finish("7", env));
+    expect(e.message).toContain("it printed: > x\nrebase");
+    expect(e.next).toContain("finish 7");
+    expect(calls.filter((c) => c.startsWith("merge") || c === "teardown")).toEqual([]);
+  });
+
+  it("a thread opened while the repo's command ran still stops the merge", async () => {
+    const { env, calls, w } = world({ mergeMethod: () => { w.threads = 1; return "merge"; } });
+    expect((await refusal(() => finish("7", env))).message).toMatch(/1 unresolved review thread/);
+    expect(calls.filter((c) => c.startsWith("merge"))).toEqual([]);
+  });
+
+  it("a merge commit GitHub refuses names the setting that may forbid it", async () => {
+    const { env } = world({ mergeFails: true, mergeMethod: () => "merge" });
+    expect((await refusal(() => finish("7", env))).next).toMatch(/allow merge commits/);
   });
 
   it("a refused merge reports GitHub's reason and tears nothing down", async () => {

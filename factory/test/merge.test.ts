@@ -43,6 +43,7 @@ function stub(over: Partial<MergeDeps> = {}, state: { merged?: boolean; mergedAt
     markReady: (pr) => { log.push(`ready ${pr}`); return true; },
     checksMs: CHECKS_TIMEOUT_MS,
     awaitChecks: ({ sha }) => { log.push(`checks ${sha}`); return { ok: true }; },
+    mergeMethod: () => null,
     mergePr: (pr, method, sha) => { log.push(`merge ${pr} ${method} ${sha}`); state.merged = true; },
     postComment: (pr, body) => { log.push(`comment ${pr}: ${body}`); },
     closeIssue: (n) => { log.push(`close ${n}`); },
@@ -73,6 +74,13 @@ describe("runMerge: the path", () => {
     const s = stub();
     runMerge(root, 7, { ...on, mergeMethod: "rebase" }, s.deps, now);
     assert.ok(s.log.includes("merge 12 rebase abc123"));
+  });
+
+  it("the repo's own answer for the gated head goes before the configured method, and is asked for after the checks", () => {
+    const s = stub();
+    s.deps.mergeMethod = (head) => { s.log.push(`ask ${head}`); return "merge"; };
+    runMerge(setup(), 7, on, s.deps, now);
+    assert.deepEqual(s.log.slice(4, 7), ["checks abc123", "ask abc123", "merge 12 merge abc123"]);
   });
 
   it("a job left in merging by a crash is resumed", () => {
@@ -421,6 +429,18 @@ describe("runMerge: what goes wrong moves the job to needs-human with the reason
     const s = stub({ sync: () => ({ ok: false, reason: "x" }), postComment: () => { throw new Error("502"); } });
     const r = runMerge(root, 7, on, s.deps, now);
     assert.ok(r.ok && r.stage === "needs-human" && /could not comment on PR #12: 502/.test(r.problems[0] ?? ""));
+  });
+});
+
+describe("runMerge: the repo's command gives no usable answer (#211)", () => {
+  it("merges nothing, and a person gets the message", () => {
+    const root = setup();
+    const s = stub({ mergeMethod: () => { throw new Error("it printed: rebase"); } });
+    const r = runMerge(root, 7, on, s.deps, now);
+    assert.ok(r.ok && r.outcome === "needs-human");
+    assert.match(r.reason as string, /it printed: rebase/);
+    assert.deepEqual(s.log.filter((l) => l.startsWith("merge ")), []);
+    assert.match(s.log.find((l) => l.startsWith("comment 12: ")) ?? "", /it printed: rebase/);
   });
 });
 

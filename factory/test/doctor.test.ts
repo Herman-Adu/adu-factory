@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import {
-  checkAddenda, checkAdminBypass, checkAutoMerge, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkFactoryAllow, checkMergeMethod, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
+  checkAddenda, checkAdminBypass, checkAutoMerge, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkFactoryAllow, checkMergeMethod, checkMergeMethodCommand, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
   exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
@@ -231,6 +231,31 @@ describe("labels, ignore, ruleset, merge method", () => {
     assert.equal(checkMergeMethod({ allow_squash_merge: true }, "squash").level, "ok");
     assert.equal(checkMergeMethod({ allow_squash_merge: false, allow_merge_commit: true }, "squash").level, "fail");
     assert.equal(checkMergeMethod({ allow_rebase_merge: true }, "rebase").level, "ok");
+  });
+});
+
+describe("merge method command (#211)", () => {
+  const both = { allow_merge_commit: true, allow_squash_merge: true };
+  it("the repo must allow merge commits, and squash too: the command may answer either", () => {
+    assert.equal(checkMergeMethodCommand(both, [], "main").level, "ok");
+    const noMerge = checkMergeMethodCommand({ ...both, allow_merge_commit: false }, [], "main");
+    assert.equal(noMerge.level, "fail");
+    assert.match(noMerge.message, /does not allow merge commits/);
+    assert.match(checkMergeMethodCommand({ allow_merge_commit: true }, [], "main").message, /does not allow squash merges/);
+  });
+  it("a ruleset on the base can forbid what the repo's settings allow", () => {
+    const squashOnly = { type: "pull_request", parameters: { allowed_merge_methods: ["squash"] } };
+    const ruled = checkMergeMethodCommand(both, [squashOnly], "main");
+    assert.equal(ruled.level, "fail");
+    assert.match(ruled.message, /a ruleset on main does not allow merge commits/);
+    assert.match(checkMergeMethodCommand(both, [{ type: "required_linear_history" }], "main").message, /linear history/);
+    assert.equal(checkMergeMethodCommand(both, [{ type: "pull_request", parameters: {} }, { type: "deletion" }], "main").level, "ok", "a rule that names no methods allows all");
+  });
+  it("the doctor runs it in place of the configured method only when the command is set", () => {
+    const gh = (p: string) => (p.includes("/rules/branches/main") ? [{ type: "required_linear_history" }] : p === "repos/o/r" ? both : []);
+    const levels = (over: object) => runDoctor(probe({ "worktree.config.json": chainConfig(over) }, gh), { queueLabel: "q", waitingLabels: [], mergeMethod: "squash", autoMerge: false }).filter((f) => f.check === "merge-method").map((f) => f.level);
+    assert.deepEqual(levels({}), ["ok"]);
+    assert.deepEqual(levels({ mergeMethodCommand: ["node", "x.mjs"] }), ["fail"]);
   });
 });
 
