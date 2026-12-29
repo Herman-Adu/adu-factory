@@ -210,7 +210,7 @@ const isFilesOnly = (dir) => fs.existsSync(filesOnlyMark(dir));
  */
 function checkOutOwed(root, dir, run) {
   if (!owesCopies(root, dir) || fs.existsSync(gitPath(dir, "index"))) return;
-  if (fs.readdirSync(dir).some((name) => name !== ".git")) die(`the checkout of ${dir} was cut off, and what is there may not be whole. Save what you need of it, then move or delete that folder and re-run create`);
+  if (fs.readdirSync(dir).some((name) => name !== ".git")) die(`the checkout of ${dir} was cut off, and what is there may not be whole. Copy what you need out of it, then delete that folder and re-run create`);
   run(dir, ["reset", "-q", "--hard", "--no-recurse-submodules"], UNCAPPED);
 }
 

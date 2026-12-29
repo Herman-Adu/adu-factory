@@ -171,7 +171,7 @@ describe("worktree.mjs create on a branch that has a worktree", { timeout: 120_0
       fs.writeFileSync(inTree("tracked.txt"), "changed since");
       const refused = create(...flags);
       expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain("move or delete that folder");
+      expect(refused.stderr).toContain("then delete that folder and re-run create");
       expect(read(inTree("tracked.txt"))).toBe("changed since");
       fs.rmSync(tree, { recursive: true });
       expect(create(...flags).status).toBe(0);
