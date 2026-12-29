@@ -395,7 +395,7 @@ Re-run (2026-12-21, `ac078a4`, `autoMerge: true`, doctor all-green first):
 - cost: #109 $1.28, of it intake $0.18 for two runs, the builder $0.46 (19 turns), the four reviews $0.51, the approver $0.13 (10 turns). The two operator sessions $0.66, not in `job summary`
 - wall time: 14:00:55 to 14:07:08, with 62 s between intake's question and the job's return to intake. The gate stage took 34 s, the reviews 67 s, the merge 49 s
 - finding: the builder had no browser and said so; it checked three criteria by reading its own CSS (#233)
-- finding: the builder was refused three combined commands, as on #107: two that listed folders outside the repo, one that wrote a script to the job folder and ran it. It found another way each time
+- finding: the builder was refused three combined commands, as in round 1 of #107: two that looked for a browser outside the repo, one that wrote a script to the job folder and ran it. It made the change another way; the browser cache stayed unread, so `build.md` says that it does not know whether a browser is there
 - finding: the builder's $0.46 here and $0.48 on #107 are near its budget cap of $0.60, which was twice the largest run when it was set. Filed as #250
 - finding on the page, from both page reviewers: a badge's `status` or `alert` role keeps "Slow" and "Down" out of the name of its summary. Not in the ticket's scope; filed as fixture#112
 - source: `job.json` and the raw results of #109, the two operator session logs, and GitHub PR fixture#111 with the timeline of fixture issue #109
