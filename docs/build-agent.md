@@ -119,17 +119,27 @@ against what git and GitHub say before a job moves.
 
 ## Caps
 
-Launched with `--max-turns 60` and `--max-budget-usd 0.6` (`BUILD_MAX_TURNS`, `BUILD_MAX_BUDGET_USD` in
+Launched with `--max-turns 60` and `--max-budget-usd 1` (`BUILD_MAX_TURNS`, `BUILD_MAX_BUDGET_USD` in
 `factory/src/build-launch.ts`). A cap hit ends the run with `error_max_turns` or
 `error_max_budget_usd`, which `acceptBuildRun` rejects, as the intake probe in `docs/probes/caps.md`
 shows.
 
-**How they were set (2026-12-15).** Seven live builder runs on `Herman-Adu/factory-fixture` (below).
-The most turns in one run was 28 (#20 round 2) and the most spend was $0.276 (#14, 20 turns), two
-different runs. Each cap was about twice its own maximum: 60 turns, $0.60. They were 80
-and $6 before, a guess made with no run behind it. The fixture's tickets are small (one function and
-a test), so re-measure on a larger repo before trusting the caps there: a cap hit leaves the job in
-`build`, which is safe, only wasteful. The largest spend since is $0.478 (#107), so the budget cap is no longer twice the largest run: #250.
+**The rule: about twice the largest live run.** Measured on 2026-12-29 over the 29 builder runs in the fixture's job records
+(`build-raw*.json`) and the seven under "Live runs" below, which have no record there:
+
+| Cap | Largest run | Next largest | Cap over largest |
+| --- | --- | --- | --- |
+| 60 turns | 30 (#31 round 2, $0.204) | 29 (#68 round 2) | 2.0 |
+| $1 | $0.478 (#107 round 1, 20 turns) | $0.456 (#109, 19 turns) | 2.1 |
+
+None of these runs hit a cap. The two dearest runs are the first builds of the two tickets that change a page; the dearest of the others is $0.327 (#68 round 2).
+
+**Before.** The caps were 80 turns and $6, a guess made with no run behind it. On 2026-12-15 the first seven runs set them to 60 turns and
+$0.60, from a largest of 28 turns (#20 round 2) and $0.276 (#14). The budget cap became $1 with #250, when #107 had
+brought $0.60 down to 1.3 times the largest run.
+
+The fixture's tickets are small (one function or one page, and its test), so re-measure on a larger repo before trusting the caps there: a cap hit
+leaves the job in `build` until a person starts it again, which is safe, only wasteful.
 
 ## Live runs
 
@@ -158,7 +168,7 @@ The proof repo is `Herman-Adu/factory-fixture`, re-installed at a template commi
 | #24 | | 2 | READY; gate passes, both rounds' gate files kept | 18 | $0.208 |
 
 Builder spend $1.37 over seven runs (mean $0.20, 19 turns). Run #14 failed on the defect below and
-is counted anyway: it is the most expensive run, so it sets the budget cap conservatively. Intake per
+is counted anyway: it was the most expensive of the seven, so it set the first budget cap. Intake per
 ticket: #18 $0.077, #24 $0.055, #20 $0.05 to $0.09, #15 $0.23 over three runs.
 
 **Fixture readiness.** The fixture had the `ready-for-agent` queue label (the factory's queue label is now `ready-for-factory`; S1 ran before the rename), the `surface:contract` and
@@ -229,6 +239,6 @@ reply, a log kept per round. Differences:
 - The Bash rules keep the builder to its job, and are no wall: `node` and the repo's own package manager run any code. The wall is the sandbox. No
   other package manager is allowed, so the doctor fails a `factory/checks.json` that names one.
 - A protected-path edit is caught after the run, not stopped mid-run.
-- The caps come from seven runs on small tickets (one function and a test); see Caps.
+- The caps come from runs on small tickets (one function or one page, and its test); see Caps.
 - `node factory/bin/agent.ts json` reads the main checkout, as a job does, so it prints an agent change only after merge
   (`check` reads the checkout it is run from).

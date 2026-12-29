@@ -11,7 +11,7 @@ import type { Checks, Config } from "./schemas.ts";
 
 /** The runaway guards, set from measured live runs: see docs/build-agent.md. */
 export const BUILD_MAX_TURNS = 60;
-export const BUILD_MAX_BUDGET_USD = 0.6;
+export const BUILD_MAX_BUDGET_USD = 1;
 
 /** How long one build run may take before it is abandoned, in milliseconds. */
 export const BUILD_TIMEOUT_MS = 45 * 60_000;
