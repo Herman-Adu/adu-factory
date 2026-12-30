@@ -70,6 +70,9 @@ describe("app paths", () => {
     const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ environment: { start: ["a"], stop: ["b"], status: ["c"], paths: ["apps/**"] } }))));
     assert.equal(f?.level, "warn");
     assert.match(f?.message ?? "", /^`appPaths` is not set.*; could not check apps\/\*\*: EACCES/);
+    assert.match(f?.fix ?? "", /^set them in worktree\.config\.json.*; make the folder that was not read readable, then re-run the doctor$/);
+    const [only] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["apps/**"] }))));
+    assert.match(only?.fix ?? "", /^make the folder/, "the config is right, so nobody is sent to change it");
     assert.doesNotMatch(f?.message ?? "", /no such file/);
   });
   it("accepts patterns whose folder is there, and warns about one whose folder is not: it would match nothing", () => {

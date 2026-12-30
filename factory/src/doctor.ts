@@ -496,9 +496,14 @@ export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
     ...(folders.length > 0 ? [`these name a folder and match no file in it: ${folders.join(", ")}`] : []),
     ...new Set(unread),
   ];
-  return [problems.length === 0
-    ? ok(name, "worktree.config.json says which files are the app")
-    : warn(name, problems.join("; "), `${folders.length > 0 ? `write ${folders.map((f) => `${f}/**`).join(", ")}; ` : ""}set them in worktree.config.json; the template's README, "Which servers a ticket needs", says how`)];
+  if (problems.length === 0) return [ok(name, "worktree.config.json says which files are the app")];
+  const fixes = [
+    ...(folders.length > 0 ? [`write ${folders.map((f) => `${f}/**`).join(", ")}`] : []),
+    // Nothing is wrong with the config when all that happened is that a folder could not be read.
+    ...(problems.length > new Set(unread).size ? ['set them in worktree.config.json; the template\'s README, "Which servers a ticket needs", says how'] : []),
+    ...(unread.length > 0 ? ["make the folder that was not read readable, then re-run the doctor"] : []),
+  ];
+  return [warn(name, problems.join("; "), fixes.join("; "))];
 }
 
 /** The setting that allows each method in `repos/{owner}/{repo}`. */
