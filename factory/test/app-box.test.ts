@@ -39,7 +39,7 @@ describe("sandboxApp", { timeout: 120_000 }, () => {
     let prepared = 0;
     const app = sandboxApp(sbx, root, 7, () => { prepared++; });
     undo.push(() => app.stop(log));
-    return { wt, log, app, sbx, prepared: () => prepared, start: () => app.start({ path: wt, branch: "feat/7-x", base: "main" }, log), printed: () => fs.readFileSync(log, "utf8") };
+    return { wt, log, app, sbx, prepared: () => prepared, start: (changed: string[] = ["web/page.tsx"]) => app.start({ path: wt, branch: "feat/7-x", base: "main" }, changed, log), printed: () => fs.readFileSync(log, "utf8") };
   }
   const script = (name: string, body: string) => { const f = path.join(fs.realpathSync.native(tempDir("page-scripts-")), name); fs.writeFileSync(f, body); return f; };
   const serves = (what: string) => script("s.mjs", `import http from "node:http"; console.log("listening"); http.createServer((q, r) => r.end(${what})).listen(Number(process.argv[2]));${EXIT_WITH_TEST}`);
@@ -125,6 +125,25 @@ if (cmd === "status") console.log(JSON.stringify({ up: fs.existsSync("up"), serv
     assert.ok(app.kind === "up" && app.services.length === 1, JSON.stringify(app));
     assert.equal(app.services[0]?.name, "web");
     assert.equal(await get(app.services[0]?.url ?? ""), "/en?x=1");
+  });
+
+  it("with dev servers too, starts the environment only for a branch that changes how it is built or run", async () => {
+    const [port] = (await freePorts(1)) as [number];
+    const both = () => {
+      const stack = environment(`const cmd = process.argv[2];
+if (cmd === "start") console.log("building images");
+if (cmd === "status") console.log(JSON.stringify({ up: true, services: [{ name: "db", url: null, health: "healthy" }] }));`).environment;
+      return repo({ environment: { ...stack, paths: ["docker/**"] }, devServer: { command: ["node", serves('"the page"'), "{port}"], port } });
+    };
+    const page = both();
+    const app = await page.start(["web/page.tsx"]);
+    assert.equal(app.kind === "up" ? await get(app.services[0]?.url ?? "") : app.kind, "the page");
+    assert.doesNotMatch(page.printed(), /building images/);
+    page.app.stop(page.log);
+
+    const containers = both();
+    assert.equal((await containers.start(["web/page.tsx", "docker/web.Dockerfile"])).kind, "up");
+    assert.match(containers.printed(), /building images/);
   });
 
   it("refuses an environment that gives an address of its own: from here only the sandbox's localhost can be reached", async () => {

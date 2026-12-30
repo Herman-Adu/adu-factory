@@ -25,7 +25,8 @@ it, including after its code-review fixes.
 committed, then in the worktree: `npm run verify` (records its own pass),
 `/code-review` and any review skill this file names, and once every finding is
 settled `node scripts/worktree.mjs reviewed <head sha>`. A later commit voids
-both. Never record a review that did not run. Rules: `docs/agents/rungs.md`.
+both. Before those, run `node scripts/worktree.mjs cleared`: on `app: missing`, start
+the server it names and check the pages the diff changes. Never record a review that did not run. Rules: `docs/agents/rungs.md`.
 
 ## Best practice, not inference
 

@@ -451,6 +451,28 @@ export function checkChainConfig(probe: Probe): { finding: Finding; chain: Chain
   }
 }
 
+/** What the chain tells a change to the app from. Nothing in a repo that starts no server and no environment. */
+export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
+  const name = "app-paths";
+  const { environment, appPaths } = chain;
+  if (!environment && !chain.devServer && !chain.devServers) return [];
+  // The part of a pattern before its first `*` names a file or folder that has to be there.
+  const missing = [...(appPaths ?? []), ...(environment?.paths ?? [])].filter((pattern) => {
+    const parts = pattern.split("/");
+    const wild = parts.findIndex((p) => p.includes("*"));
+    const fixed = wild === -1 ? parts : parts.slice(0, wild);
+    return fixed.length > 0 && !probe.list(fixed.slice(0, -1).join("/") || ".").includes(fixed.at(-1) as string);
+  });
+  const problems = [
+    ...(appPaths === null ? ["`appPaths` is not set, so every file counts as the app and a ticket that changes only scripts needs a server too"] : []),
+    ...(environment && environment.paths.length === 0 ? ["`environment.paths` is not set, so no change is known to need the environment"] : []),
+    ...(missing.length > 0 ? [`these match nothing, as there is no such file or folder: ${missing.join(", ")}`] : []),
+  ];
+  return [problems.length === 0
+    ? ok(name, "worktree.config.json says which files are the app")
+    : warn(name, problems.join("; "), "set them in worktree.config.json; the template's README, \"Which servers a ticket needs\", says how")];
+}
+
 /** The setting that allows each method in `repos/{owner}/{repo}`. */
 const MERGE_FLAGS = { squash: "allow_squash_merge", merge: "allow_merge_commit", rebase: "allow_rebase_merge" } as const;
 
@@ -494,7 +516,7 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
   const lock = readLock(probe);
   const { finding: packageManager, pm } = checkPackageManager(probe);
   const { finding: chainConfig, chain } = checkChainConfig(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkFactoryAllow(probe, config.autoMerge), checkSandbox(probe, config.sandbox), checkIgnore(probe)];
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, ...(chain === null ? [] : checkAppPaths(probe, chain)), packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkFactoryAllow(probe, config.autoMerge), checkSandbox(probe, config.sandbox), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding, unread = warn) => {
     if (probe.repo === null) return out.push(unread(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {

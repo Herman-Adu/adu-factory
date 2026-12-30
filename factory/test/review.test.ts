@@ -409,7 +409,7 @@ describe("runReviews", () => {
     function withApp(app: App | Error, answers: Record<string, string | null> = looked, shots: [string, number][] = [["desktop.png", 1280], ["phone.png", 390]]) {
       const log: string[] = [];
       const s = stub(answers, { app: {
-        start: async (wt) => { log.push(`start ${wt.path}`); if (app instanceof Error) throw app; return app; },
+        start: async (wt, changed) => { log.push(`start ${wt.path} for ${changed.join()}`); if (app instanceof Error) throw app; return app; },
         stop: () => { log.push("stop"); },
       } });
       const run = s.deps.runClaude;
@@ -435,7 +435,7 @@ describe("runReviews", () => {
       const s = withApp(up);
       const r = await runReviews(root, 7, config, s.deps, now);
       assert.ok(r.ok && r.stage === "approve", JSON.stringify(r));
-      assert.deepEqual([s.log[0], s.log.at(-1)], ["start /wt", "stop"]);
+      assert.deepEqual([s.log[0], s.log.at(-1)], ["start /wt for x", "stop"]);
       assert.equal(s.log.length, 6);
       assert.deepEqual(Object.keys(s.configs).sort(), ["reviewer-ui", "reviewer-ux"], "the others get no browser");
       for (const lens of ["ui", "ux"]) {
@@ -458,7 +458,7 @@ describe("runReviews", () => {
       const t = withApp(up);
       t.deps.runClaude = () => Promise.reject(new Error("boom"));
       await assert.rejects(runReviews(throwing.root, 7, config, t.deps, now), /boom/);
-      assert.deepEqual(t.log, ["start /wt", "stop"]);
+      assert.deepEqual(t.log, ["start /wt for x", "stop"]);
     });
 
     it("does not take a look the screenshots do not bear out: that reviewer stays missing, and a run again clears its folder", async () => {
@@ -577,7 +577,7 @@ describe("runReviews", () => {
       s.deps.app.start = (...a) => { writeJob(root, { ...readJob(root, "issue-7"), stage: "needs-human" }); return start(...a); };
       const r = await runReviews(root, 7, config, s.deps, now);
       assert.ok(!r.ok && /changed while its app/.test(r.reason));
-      assert.deepEqual(s.log, ["start /wt", "stop"]);
+      assert.deepEqual(s.log, ["start /wt for x", "stop"]);
       assert.equal(readJob(root, "issue-7").stage, "needs-human");
 
       writeJob(root, { ...readJob(root, "issue-7"), stage: "review" });

@@ -6,6 +6,7 @@ import https from "node:https";
 import net from "node:net";
 import path from "node:path";
 
+import { environmentFile } from "../../scripts/worktree/app-check.mjs";
 import { isPortFree } from "../../scripts/worktree/proc.mjs";
 import { LOG_FILE, RECORD_FILE, serversIn } from "../../scripts/worktree/servers.mjs";
 import { attempt, messageOf } from "./attempt.ts";
@@ -19,8 +20,8 @@ import { openSandbox, type Sandbox, type SbxHost } from "./sandbox.ts";
 import { loadWorktreeConfig } from "./store.ts";
 
 export interface AppRunner {
-  /** Starts the branch's app, with what it prints going to `log`. Throws when it could not be started at all, and says so when its sandbox is still there. */
-  start: (wt: WorktreeInfo, log: string) => Promise<App>;
+  /** Starts what the branch's `changed` files need of the app, with what it prints going to `log`. Throws when it could not be started at all, and says so when its sandbox is still there. */
+  start: (wt: WorktreeInfo, changed: string[], log: string) => Promise<App>;
   /** Removes it and adds what its servers printed to `log`. Throws when either did not work, saying which. */
   stop: (log: string) => void;
 }
@@ -86,10 +87,12 @@ export function sandboxApp(sbx: SbxHost, root: string, issue: number, prepareBro
     if (problems.length > 0) throw new Error(problems.join("; "));
   };
 
-  const start: AppRunner["start"] = async (wt, log) => {
+  const start: AppRunner["start"] = async (wt, changed, log) => {
     const { environment, devServer, devServers } = loadWorktreeConfig(root);
     const hasServers = devServer !== null || devServers !== null;
     if (!environment && !hasServers) return { kind: "none" };
+    // A page needs the dev servers only. Building the containers takes minutes, and a fault in them would say the app is down when it is not.
+    const needsEnvironment = environment !== null && (!hasServers || environmentFile({ environment }, changed) !== undefined);
     prepareBrowser(root);
     fs.writeFileSync(log, "");
     const { spec, from } = jobSandbox(root, issue, "app", wt);
@@ -105,7 +108,7 @@ export function sandboxApp(sbx: SbxHost, root: string, issue: number, prepareBro
       giveEngine(opened, root);
       const services: { name: string | null; url: string }[] = [];
       let up = true;
-      if (environment) {
+      if (needsEnvironment) {
         const { healthy, state } = bring(startInside(opened, log, "env"), () => environmentOf(opened));
         up &&= healthy;
         services.push(...state.services.flatMap(({ name, url }) => (isWeb(url) ? [{ name, url }] : [])));

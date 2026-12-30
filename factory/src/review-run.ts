@@ -145,7 +145,7 @@ export async function runReviews(root: string, issue: number, config: Config, de
       feedback: personFeedback(jobDir),
     };
     if (todo.some(looks)) {
-      try { app = await deps.app.start(wt, appLog); } catch (e) { return { ok: false, reason: `the branch's app could not be started: ${messageOf(e)}` }; }
+      try { app = await deps.app.start(wt, diff.files, appLog); } catch (e) { return { ok: false, reason: `the branch's app could not be started: ${messageOf(e)}` }; }
     }
     const problems: string[] = [];
     const stopApp = () => { if (app.kind !== "none") attempt(problems, "the branch's app was not put away cleanly", () => deps.app.stop(appLog)); };

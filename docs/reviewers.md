@@ -73,7 +73,8 @@ nothing to act on.
 
 `reviewer-ui` and `reviewer-ux` look at the branch's page as well as its diff. The app is the one `worktree.config.json` in
 the main checkout describes (`devServer`, `devServers` or `environment`; README), so a branch cannot change the command
-it is run with. The code is `factory/src/app-box.ts` (the app), `factory/src/page-run.ts` (the browser) and `factory/src/page.ts` (the rules).
+it is run with. The dev servers alone are started, and the environment only when the branch changes a file under `environment.paths` or there are no dev
+servers (README, "Which servers a ticket needs"). The code is `factory/src/app-box.ts` (the app), `factory/src/page-run.ts` (the browser) and `factory/src/page.ts` (the rules).
 
 - **One app per job, for both reviewers.** The engine starts it in a sandbox of its own that holds the job's branch (`docs/build-agent.md`,
   "The sandbox"), and a port on this machine leads to each of its services: the service's own when that is free here, else another. So two UI reviews can

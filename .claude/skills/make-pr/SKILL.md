@@ -26,7 +26,7 @@ too large to summarise with confidence.
 
 Commit any pending changes first (§3), then run `node scripts/worktree.mjs cleared` in the
 worktree. (In a pnpm or yarn repo, read `pnpm run` or `yarn run` for `npm run` in this skill.) Exit `0` means `npm run verify` and the review are both on record for this
-exact head: go to §4. Otherwise run only what it prints as `missing`, as below, and
+exact head, and a changed app was seen running: go to §4. Otherwise run only what it prints as `missing`, as below, and
 run it again if more commits land before the push. Whatever the exit code, when it prints
 `review: recorded (verified template re-install)`, say so in the PR body ("Code review
 skipped: verified template re-install").
@@ -46,6 +46,10 @@ so in the PR body ("Code review skipped: verified template re-install"); in
 range, plus any repo-specific review skill the repo's `CLAUDE.md` names for it
 (both agent-callable), and fix what they find before opening the PR. Review the fix commits too, then record the head with
 `node scripts/worktree.mjs reviewed <head sha>` (`docs/agents/rungs.md`); `reinstall` records a whole-branch re-install itself.
+
+**`app: missing`.** The branch changed the app, or how its environment is built, and nothing has been up in this
+worktree. Run the command the line gives, check the pages the diff changes, and fix what is wrong in a new
+commit. Do this before the other two: a commit voids them. A re-install that `reinstall` verifies needs no server.
 
 ## 3. Commits
 
