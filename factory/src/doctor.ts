@@ -492,7 +492,7 @@ export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
   const problems = [
     ...(appPaths === null ? ["`appPaths` is not set, so every file counts as the app and a ticket that changes only scripts needs a server too"] : []),
     ...(environment && environment.paths.length === 0 ? [`\`environment.paths\` is not set, so no change is known to be one to how it is built${hasServers ? ", and a page review starts the dev servers without it: where they cannot run so, the app is down and no review of it can approve" : ""}`] : []),
-    ...(missing.length > 0 ? [`these match nothing, as there is no such file or folder: ${missing.join(", ")}`] : []),
+    ...(missing.length > 0 ? [`these match nothing, as what they name is absent or holds no file: ${missing.join(", ")}`] : []),
     ...(folders.length > 0 ? [`these name a folder and match no file in it: ${folders.join(", ")}`] : []),
     ...new Set(unread),
   ];
