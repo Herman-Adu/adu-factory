@@ -464,21 +464,23 @@ function within(probe: Probe, rel: string): string[] {
 
 /** What the chain tells a change to the app from. Nothing in a repo that starts no server and no environment. */
 export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
-  try {
-    return judgeAppPaths(probe, chain);
-  } catch (e) {
-    return [warn("app-paths", `could not check the paths in worktree.config.json: ${reason(e)}`, "make that folder readable, then re-run the doctor")];
-  }
-}
-
-function judgeAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
   const name = "app-paths";
   const { environment, appPaths } = chain;
   const hasServers = serversOf(chain) !== null;
   if (!environment && !hasServers) return [];
   const patterns = [...(appPaths ?? []), ...(environment?.paths ?? [])];
+  const unread: string[] = [];
+  /** The patterns `is` holds for; one it cannot tell goes to `unread`. */
+  const those = (is: (pattern: string) => boolean) => patterns.filter((pattern) => {
+    try {
+      return is(pattern);
+    } catch (e) {
+      unread.push(`could not check ${pattern}: ${reason(e)}`);
+      return false;
+    }
+  });
   // The part of a pattern before its first `*` names a file or folder that has to be there.
-  const missing = patterns.filter((pattern) => {
+  const missing = those((pattern) => {
     const parts = pattern.split("/");
     const wild = parts.findIndex((p) => p.includes("*"));
     const fixed = wild === -1 ? parts : parts.slice(0, wild);
@@ -486,12 +488,13 @@ function judgeAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
     return fixed.some((name, i) => !within(probe, fixed.slice(0, i).join("/") || ".").includes(name));
   });
   // Matches the folder's own name and nothing in it.
-  const folders = patterns.filter((p) => !p.includes("*") && within(probe, p).length > 0);
+  const folders = those((p) => !p.includes("*") && within(probe, p).length > 0);
   const problems = [
     ...(appPaths === null ? ["`appPaths` is not set, so every file counts as the app and a ticket that changes only scripts needs a server too"] : []),
     ...(environment && environment.paths.length === 0 ? [`\`environment.paths\` is not set, so no change is known to be one to how it is built${hasServers ? ", and a page review starts the dev servers without it: where they cannot run so, the app is down and no review of it can approve" : ""}`] : []),
     ...(missing.length > 0 ? [`these match nothing, as there is no such file or folder: ${missing.join(", ")}`] : []),
     ...(folders.length > 0 ? [`these name a folder and match no file in it: ${folders.join(", ")}`] : []),
+    ...new Set(unread),
   ];
   return [problems.length === 0
     ? ok(name, "worktree.config.json says which files are the app")

@@ -65,11 +65,11 @@ describe("app paths", () => {
     const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["docker/web.Dockerfile/x"] }))));
     assert.match(f?.message ?? "", /no such file or folder: docker\/web\.Dockerfile\/x/);
   });
-  it("says a folder could not be read, and does not call it absent", () => {
+  it("says a folder could not be read, does not call it absent, and still says the rest", () => {
     const list = () => { throw Object.assign(new Error("EACCES: permission denied, apps"), { code: "EACCES" }); };
-    const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["apps/**"] }))));
+    const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ environment: { start: ["a"], stop: ["b"], status: ["c"], paths: ["apps/**"] } }))));
     assert.equal(f?.level, "warn");
-    assert.match(f?.message ?? "", /could not check .*EACCES/);
+    assert.match(f?.message ?? "", /^`appPaths` is not set.*; could not check apps\/\*\*: EACCES/);
     assert.doesNotMatch(f?.message ?? "", /no such file/);
   });
   it("accepts patterns whose folder is there, and warns about one whose folder is not: it would match nothing", () => {
