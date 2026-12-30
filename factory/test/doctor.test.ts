@@ -61,9 +61,16 @@ describe("app paths", () => {
     assert.match(f?.message ?? "", /^`environment\.paths` is not set, so no change is known to be one to how it is built$/);
   });
   it("names a pattern that goes on past a file, where a real listing throws", () => {
-    const list = (rel: string) => { if (rel === "docker/web.Dockerfile") throw new Error("ENOTDIR"); return ({ ".": ["docker"], docker: ["web.Dockerfile"] })[rel] ?? []; };
+    const list = (rel: string) => { if (rel === "docker/web.Dockerfile") throw Object.assign(new Error("not a directory"), { code: "ENOTDIR" }); return ({ ".": ["docker"], docker: ["web.Dockerfile"] })[rel] ?? []; };
     const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["docker/web.Dockerfile/x"] }))));
     assert.match(f?.message ?? "", /no such file or folder: docker\/web\.Dockerfile\/x/);
+  });
+  it("says a folder could not be read, and does not call it absent", () => {
+    const list = () => { throw Object.assign(new Error("EACCES: permission denied, apps"), { code: "EACCES" }); };
+    const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["apps/**"] }))));
+    assert.equal(f?.level, "warn");
+    assert.match(f?.message ?? "", /could not check .*EACCES/);
+    assert.doesNotMatch(f?.message ?? "", /no such file/);
   });
   it("accepts patterns whose folder is there, and warns about one whose folder is not: it would match nothing", () => {
     const environment = { start: ["a"], stop: ["b"], status: ["c"], paths: ["docker/**"] };

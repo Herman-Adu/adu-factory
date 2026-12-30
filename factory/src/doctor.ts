@@ -452,13 +452,26 @@ export function checkChainConfig(probe: Probe): { finding: Finding; chain: Chain
   }
 }
 
-/** What is in a folder; nothing for a file, whose listing throws. */
+/** What is in a folder; nothing for a file. Throws for one that cannot be read, which is not the same as empty. */
 function within(probe: Probe, rel: string): string[] {
-  try { return probe.list(rel); } catch { return []; }
+  try {
+    return probe.list(rel);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOTDIR") return [];
+    throw e;
+  }
 }
 
 /** What the chain tells a change to the app from. Nothing in a repo that starts no server and no environment. */
 export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
+  try {
+    return judgeAppPaths(probe, chain);
+  } catch (e) {
+    return [warn("app-paths", `could not check the paths in worktree.config.json: ${reason(e)}`, "make that folder readable, then re-run the doctor")];
+  }
+}
+
+function judgeAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
   const name = "app-paths";
   const { environment, appPaths } = chain;
   const hasServers = serversOf(chain) !== null;
