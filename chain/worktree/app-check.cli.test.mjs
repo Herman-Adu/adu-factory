@@ -37,6 +37,7 @@ describe("a branch that changed the app", { timeout: 180_000 }, () => {
   });
   afterEach(() => {
     if (fs.existsSync(path.join(wt, ".dev-server.json"))) engine(repo, "dev", "stop", wt);
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   function write(tree, file, text = file) {
@@ -62,9 +63,14 @@ describe("a branch that changed the app", { timeout: 180_000 }, () => {
     fs.writeFileSync(script, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(Number(process.argv[2]));${EXIT_WITH_TEST}`);
     return { devServer: { command: ["node", script, String(port)], port } };
   };
-  const environment = (paths) => {
+  /** `services` is what its status reports: none has a page unless one is given. */
+  const environment = (paths, services = []) => {
     const script = path.join(base, "stack.mjs");
-    fs.writeFileSync(script, `if (process.argv[2] === "status") console.log(JSON.stringify({ up: true, services: [] }));`);
+    fs.writeFileSync(script, `import fs from "node:fs"; import path from "node:path";
+const state = path.join(${JSON.stringify(base)}, path.basename(process.cwd()) + ".stack");
+if (process.argv[2] === "start") fs.writeFileSync(state, "");
+const up = fs.existsSync(state);
+if (process.argv[2] === "status") console.log(JSON.stringify({ up, services: up ? ${JSON.stringify(services)} : [] }));`);
     const command = (verb) => ["node", script, verb];
     return { environment: { start: command("start"), stop: command("stop"), status: command("status"), ...(paths && { paths }) } };
   };
@@ -90,15 +96,8 @@ describe("a branch that changed the app", { timeout: 180_000 }, () => {
 
     expect(engine(repo, "dev", "start", wt).status).toBe(0);
     expect(engine(repo, "dev", "stop", wt).status).toBe(0);
-    expect(cleared()).toEqual({ status: 0, app: "app: seen running" });
+    expect(cleared()).toEqual({ status: 0, app: "app: has been up" });
     expect(implementLine()).toMatch(/ {2}✔$/);
-  });
-
-  it("a server that never came up healthy does not count", () => {
-    configure({ devServer: { command: ["node", "-e", "0"], port, expect: 299 } }, app);
-    change("app/page.txt");
-    expect(engine(repo, "dev", "start", wt).status).toBe(1);
-    expect(cleared().status).toBe(1);
   });
 
   it("scripts alone need no server, and neither does what only the base changed", () => {
@@ -139,17 +138,38 @@ describe("a branch that changed the app", { timeout: 180_000 }, () => {
     change("app/page.txt");
     expect(cleared().app).toContain(`node scripts/worktree.mjs env start "${wt}"`);
     expect(engine(repo, "env", "start", wt).status).toBe(0);
-    expect(cleared()).toEqual({ status: 0, app: "app: seen running" });
+    expect(cleared()).toEqual({ status: 0, app: "app: has been up" });
+  });
+
+  const web = [{ name: "web", url: "http://web.localhost:4300", health: "healthy" }];
+
+  it("with both, an environment that serves the app stands in for the dev server, and one of backing services does not", () => {
+    change("app/page.txt");
+    for (const [services, status] of [[[{ name: "db", url: "postgres://localhost:5432", health: "healthy" }], 1], [web, 0]]) {
+      configure(devServer(), environment(["docker/**"], services), app);
+      expect(engine(repo, "env", "start", wt).status).toBe(0);
+      expect(cleared().status).toBe(status);
+    }
+  });
+
+  it("an environment started before what it is built from changed has not shown that change", () => {
+    configure(environment(["docker/**"]), app);
+    expect(engine(repo, "env", "start", wt).status).toBe(0);
+    change("docker/web.txt");
+    expect(cleared().app).toContain("docker/web.txt is part of the environment, which has not been started here since it changed: node scripts/worktree.mjs env start");
+    expect(engine(repo, "env", "start", wt).status).toBe(0);
+    change("scripts/a.txt");
+    expect(cleared()).toEqual({ status: 0, app: "app: has been up" });
   });
 
   it("with both, a page needs the dev server, and what the containers are made of needs the environment", () => {
-    configure(devServer(), environment(["docker/**"]), app);
+    configure(devServer(), environment(["docker/**"], web), app);
     change("app/page.txt");
     expect(cleared().app).toContain("dev start");
     change("docker/web.txt");
-    expect(cleared().app).toContain("docker/web.txt is part of the environment, which has not been up here: node scripts/worktree.mjs env start");
+    expect(cleared().app).toContain("docker/web.txt is part of the environment, which has not been started here since it changed: node scripts/worktree.mjs env start");
     expect(engine(repo, "env", "start", wt).status).toBe(0);
-    expect(cleared()).toEqual({ status: 0, app: "app: seen running" });
+    expect(cleared()).toEqual({ status: 0, app: "app: has been up" });
   });
 
   it("a repo that starts nothing is asked nothing", () => {

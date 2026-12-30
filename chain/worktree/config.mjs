@@ -164,11 +164,11 @@ function parseEnvironment(e) {
   return { start: e.start, stop: e.stop, status: e.status, paths: e.paths === undefined ? [] : parsePaths("environment.paths", e.paths) };
 }
 
-/** Path patterns (glob.mjs). One that no name git prints can match is refused: the check it is for would never speak, and nobody would know. */
+/** Path patterns (glob.mjs). One spelled as no name git prints is refused: the check it is for would never speak, and nobody would know. */
 function parsePaths(field, paths) {
-  const usable = (p) => isString(p) && !/^(\/|\.\/|!)|[\\{]/.test(p);
+  const usable = (p) => isString(p) && !/^(\/|\.\/|!)|[\\{]|\/$/.test(p);
   if (!Array.isArray(paths) || paths.length === 0 || !paths.every(usable)) {
-    fail(`"${field}" must list one or more path patterns from the repo's root, such as "src/**", with "/" between folders and no leading "/", "./" or "!" and no "{", got ${JSON.stringify(paths)}`);
+    fail(`"${field}" must list one or more path patterns from the repo's root, such as "src/**", with "/" between folders and no leading "/", "./" or "!", no "/" at the end and no "{", got ${JSON.stringify(paths)}`);
   }
   return [...paths];
 }

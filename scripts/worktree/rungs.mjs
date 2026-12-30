@@ -13,7 +13,7 @@ import { NO_DIFF_LABEL } from "./lib.mjs";
  * @property {{ verify: boolean, review: boolean }} gates  Which gates are on record for the branch as it stands (record.mjs).
  * @property {string} [verifyCommand]  How this repo runs its verify script. Default `npm run verify`.
  * @property {boolean} [dirty]      The worktree has uncommitted changes, which no record covers.
- * @property {string|null} [appMissing]  Why the app still has to be seen running, and how (app-check.mjs); null when it does not.
+ * @property {string|null} [appMissing]  What still has to be started for the app the branch changed, and why (app-check.mjs); null when it does not.
  * @property {boolean} [behindPr]   The PR head is not in the worktree, so no record here covers it; needs headSha.
  * @property {number|null} pr          PR number for the branch, null before make-pr.
  * @property {{ open: number, resolved: number }|null} threads  Review threads, null when no PR.

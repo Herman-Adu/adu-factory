@@ -34,17 +34,23 @@ const chainConfig = (over: object = {}) => JSON.stringify({ schemaVersion: 1, ve
 describe("app paths", () => {
   const devServer = { command: ["x"], port: 3000 };
   const judge = (over: object) => {
-    const folders: Record<string, string[]> = { ".": ["apps", "docker"], apps: ["web"] };
+    const folders: Record<string, string[]> = { ".": ["apps", "docker"], apps: ["web"], docker: ["web.Dockerfile"] };
     return checkAppPaths({ ...probe({}), list: (rel) => folders[rel] ?? [] }, parseConfig(JSON.parse(chainConfig(over))));
   };
   it("says nothing in a repo that starts nothing", () => assert.deepEqual(judge({}), []));
   it("warns while no file can be told from the app", () => {
     assert.deepEqual(judge({ devServer }).map((f) => [f.level, /every file counts/.test(f.message)]), [["warn", true]]);
   });
+  it("warns about a folder without a star, which matches the folder and nothing in it", () => {
+    const [f] = judge({ devServer, appPaths: ["apps", "docker"] });
+    assert.equal(f?.level, "warn");
+    assert.match(f?.message ?? "", /match no file in it: apps, docker$/);
+    assert.match(f?.fix ?? "", /apps\/\*\*/);
+  });
   it("warns about an environment that no change is known to need", () => {
     const [f] = judge({ devServer, appPaths: ["apps/**"], environment: { start: ["a"], stop: ["b"], status: ["c"] } });
     assert.equal(f?.level, "warn");
-    assert.match(f?.message ?? "", /^`environment\.paths` is not set/);
+    assert.match(f?.message ?? "", /^`environment\.paths` is not set.*page review/);
   });
   it("accepts patterns whose folder is there, and warns about one whose folder is not: it would match nothing", () => {
     const environment = { start: ["a"], stop: ["b"], status: ["c"], paths: ["docker/**"] };

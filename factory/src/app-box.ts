@@ -8,7 +8,7 @@ import path from "node:path";
 
 import { environmentFile } from "../../scripts/worktree/app-check.mjs";
 import { isPortFree } from "../../scripts/worktree/proc.mjs";
-import { LOG_FILE, RECORD_FILE, serversIn } from "../../scripts/worktree/servers.mjs";
+import { LOG_FILE, RECORD_FILE, serversIn, serversOf as configuredServers } from "../../scripts/worktree/servers.mjs";
 import { attempt, messageOf } from "./attempt.ts";
 import type { WorktreeInfo } from "./build-launch.ts";
 import { WORKSPACE, bringIn } from "./code-box.ts";
@@ -88,11 +88,12 @@ export function sandboxApp(sbx: SbxHost, root: string, issue: number, prepareBro
   };
 
   const start: AppRunner["start"] = async (wt, changed, log) => {
-    const { environment, devServer, devServers } = loadWorktreeConfig(root);
-    const hasServers = devServer !== null || devServers !== null;
+    const chain = loadWorktreeConfig(root);
+    const { environment } = chain;
+    const hasServers = configuredServers(chain) !== null;
     if (!environment && !hasServers) return { kind: "none" };
     // A page needs the dev servers only. Building the containers takes minutes, and a fault in them would say the app is down when it is not.
-    const needsEnvironment = environment !== null && (!hasServers || environmentFile({ environment }, changed) !== undefined);
+    const needsEnvironment = environment !== null && (!hasServers || environmentFile(chain, changed) !== undefined);
     prepareBrowser(root);
     fs.writeFileSync(log, "");
     const { spec, from } = jobSandbox(root, issue, "app", wt);

@@ -6,6 +6,7 @@ import { messageOf } from "./attempt.ts";
 import { MANAGER_TOOLS, ownWords, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { requiredSources, type RequiredSource } from "../../scripts/worktree/checks.mjs";
 import { NO_DIFF_LABEL } from "../../scripts/worktree/lib.mjs";
+import { serversOf } from "../../scripts/worktree/servers.mjs";
 import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { ADDENDA_DIR, ADDENDA_RECORD, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { INSTALL_AGAIN, hashText } from "./agents.ts";
@@ -451,26 +452,35 @@ export function checkChainConfig(probe: Probe): { finding: Finding; chain: Chain
   }
 }
 
+/** Listing a file throws. */
+function isFolder(probe: Probe, rel: string): boolean {
+  try { return probe.list(rel).length > 0; } catch { return false; }
+}
+
 /** What the chain tells a change to the app from. Nothing in a repo that starts no server and no environment. */
 export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
   const name = "app-paths";
   const { environment, appPaths } = chain;
-  if (!environment && !chain.devServer && !chain.devServers) return [];
+  if (!environment && serversOf(chain) === null) return [];
+  const patterns = [...(appPaths ?? []), ...(environment?.paths ?? [])];
   // The part of a pattern before its first `*` names a file or folder that has to be there.
-  const missing = [...(appPaths ?? []), ...(environment?.paths ?? [])].filter((pattern) => {
+  const missing = patterns.filter((pattern) => {
     const parts = pattern.split("/");
     const wild = parts.findIndex((p) => p.includes("*"));
     const fixed = wild === -1 ? parts : parts.slice(0, wild);
     return fixed.length > 0 && !probe.list(fixed.slice(0, -1).join("/") || ".").includes(fixed.at(-1) as string);
   });
+  // Matches the folder's own name and nothing in it.
+  const folders = patterns.filter((p) => !p.includes("*") && isFolder(probe, p));
   const problems = [
     ...(appPaths === null ? ["`appPaths` is not set, so every file counts as the app and a ticket that changes only scripts needs a server too"] : []),
-    ...(environment && environment.paths.length === 0 ? ["`environment.paths` is not set, so no change is known to need the environment"] : []),
+    ...(environment && environment.paths.length === 0 ? ["`environment.paths` is not set, so no change is known to need the environment, and a page review never starts it beside the dev servers"] : []),
     ...(missing.length > 0 ? [`these match nothing, as there is no such file or folder: ${missing.join(", ")}`] : []),
+    ...(folders.length > 0 ? [`these name a folder and match no file in it: ${folders.join(", ")}`] : []),
   ];
   return [problems.length === 0
     ? ok(name, "worktree.config.json says which files are the app")
-    : warn(name, problems.join("; "), "set them in worktree.config.json; the template's README, \"Which servers a ticket needs\", says how")];
+    : warn(name, problems.join("; "), `${folders.length > 0 ? `write ${folders.map((f) => `${f}/**`).join(", ")}; ` : ""}set them in worktree.config.json; the template's README, "Which servers a ticket needs", says how`)];
 }
 
 /** The setting that allows each method in `repos/{owner}/{repo}`. */

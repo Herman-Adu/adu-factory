@@ -17,7 +17,7 @@
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if the checks worktree.config.json names and GitHub requires passed
 //   node scripts/worktree.mjs merge-method <head-sha>    prints merge or squash, as the repo's mergeMethodCommand answers; exit 1 if it gives neither; nothing in a repo without one
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
-//   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here, and the app was seen running if the branch changed it
+//   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here, and a server or the environment has been up if the branch changed the app
 //   node scripts/worktree.mjs reviewed <head-sha>        records that the review covered HEAD and every finding is settled
 //   node scripts/worktree.mjs next                          prints done sprints to close, the first ready ticket, and open issues in no sprint
 //   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed, a pull request, or held by others and not you
@@ -38,13 +38,13 @@ import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, s
 import { copilotReviewVerdict, localReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
-import { checkApp, recordSeen, worktreeTop } from "./worktree/app-check.mjs";
+import { checkApp, recordEnvironment, recordServers } from "./worktree/app-check.mjs";
 import { checksReader, unreported } from "./worktree/checks.mjs";
 import { askMergeMethod } from "./worktree/merge-method.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { unlinkOutward } from "./worktree/links.mjs";
-import { gitPath, gitRaw, gitWithoutHooks, gitWithoutPrograms } from "./worktree/git.mjs";
+import { gitPath, gitRaw, gitWithoutHooks, gitWithoutPrograms, worktreeTop } from "./worktree/git.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { beforePull, installAfterPull } from "./worktree/dependencies.mjs";
 import { holdsCommit, recordedGates, recordGate, reviewedCommit, snapshot, throughBaseMerges } from "./worktree/record.mjs";
@@ -346,7 +346,7 @@ async function devStart(dir, servers, port) {
     services = servers.services.flatMap((s) => mine.filter((m) => m.name === s.name).map((m) => ({ ...s, port: m.port })));
     if (services.length !== servers.services.length) die(`this worktree's servers, on :${running}, are not the ones worktree.config.json lists now; run dev stop first`);
     if ((await waitHealthy(services, { tries: 1 })).length === 0) {
-      recordSeen(dir, "dev");
+      recordServers(dir);
       return say(services, " (already running for this worktree)");
     }
   } else {
@@ -367,7 +367,7 @@ async function devStart(dir, servers, port) {
     if (strangers.length > 0) throw new Exit(3);
   }
   say(services.filter((s) => !down.includes(s)));
-  if (down.length === 0) return recordSeen(dir, "dev");
+  if (down.length === 0) return recordServers(dir);
   for (const s of down) console.error(`worktree: started but not answering ${s.expect} on :${portLabel(s)}; see ${path.join(dir, LOG_FILE)}`);
   throw new Exit(1);
 }
@@ -469,7 +469,7 @@ async function env(action, dirArg) {
   for (const s of status.services) if (!bad.includes(s)) console.log(`up: ${s.name}${s.url ? ` ${s.url}` : ""} (${s.health})`);
   for (const s of bad) console.error(`worktree: ${s.name} is ${s.health === "starting" ? "still starting" : s.health}${s.url ? ` at ${s.url}` : ""}`);
   if (bad.length) throw new Exit(1);
-  recordSeen(dir, "env");
+  recordEnvironment(dir, status.services);
 }
 
 /** The environments that are up in other worktrees, whoever started them: only the repo's status command knows. Not asked in one made with --no-setup. */
@@ -856,9 +856,9 @@ function rungsText(issue) {
 
 /** What `checkApp` says of a worktree. A diff that cannot be read counts as missing; a verified template re-install holds no work of the repo's own. */
 function appState(cfg, dir, gates) {
-  if (gates.reinstall) return serversOf(cfg) || cfg.environment ? { changed: false, missing: null } : null;
   try {
-    return checkApp(cfg, dir, `origin/${cfg.base}`);
+    const app = checkApp(cfg, dir, `origin/${cfg.base}`);
+    return app && gates.reinstall ? { changed: false, missing: null } : app;
   } catch (e) {
     return { changed: true, missing: `could not read whether the branch changed the app: ${failure(e)}` };
   }
@@ -1045,14 +1045,14 @@ async function finishCmd(...args) {
   if (code) throw new Exit(code);
 }
 
-/** What is on record for HEAD of the worktree this runs in, and whether its app was seen; make-pr does only what is missing. */
+/** What is on record for HEAD of the worktree this runs in, and whether a changed app has been up; make-pr does only what is missing. */
 function cleared() {
   const { head, clean } = snapshot(process.cwd());
   const recorded = recordedGates(process.cwd(), [head]);
   console.log(`verify: ${recorded.verify ? "recorded" : "missing"}`);
   console.log(`review: ${recorded.reinstall ? "recorded (verified template re-install)" : recorded.review ? "recorded" : "missing"}`);
   const app = appState(loadConfig(canonicalRoot()), worktreeTop(process.cwd()), recorded);
-  if (app) console.log(`app: ${app.missing ? `missing: ${app.missing}` : app.changed ? "seen running" : "not changed"}`);
+  if (app) console.log(`app: ${app.missing ? `missing: ${app.missing}` : app.changed ? "has been up" : "not changed"}`);
   if (!clean) die("uncommitted changes are not covered by any record; commit them, then check");
   if (!recorded.verify || !recorded.review || app?.missing) throw new Exit(1);
 }

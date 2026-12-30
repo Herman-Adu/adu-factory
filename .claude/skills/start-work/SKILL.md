@@ -78,8 +78,10 @@ Decide from what the ticket changes. When it changes several of these, take ever
 | How the containers are built or run, or the app must run in two worktrees at once | as needed | yes |
 
 - Unclear from the ticket: dev servers yes, environment no.
-- `appPaths` and `environment.paths` in `worktree.config.json` say which files are the app and the environment. With no
-  `appPaths` every file counts as the app when `implement` ends, so start the dev servers for any ticket.
+- `appPaths` and `environment.paths` in `worktree.config.json` say which files are the app and what its environment is built
+  from. A ticket that changes files under `environment.paths` needs the environment, whatever they are.
+- With no `appPaths` the table still decides, but `implement` will ask for a server whatever changed. Say so in the report,
+  and that setting it avoids that.
 - Only an `environment` in the config: it stands in for the dev servers. Only dev servers: there is no environment to start.
 
 The ticket is only a prediction: before `implement` is ticked, the real diff is checked (`docs/agents/rungs.md`).
