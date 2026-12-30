@@ -64,15 +64,20 @@ is the re-install exemption, which `make-pr` reports in the PR.
 ### The app has been up
 
 `start-work` starts only the servers the ticket seems to need, so the real diff is checked before the rung is ticked. When the
-branch changed a file under `appPaths` in `worktree.config.json` and the app has not been up and healthy in its
-worktree, the rung stays un-ticked, and `cleared` prints `app: missing` and exits `1`. The dev servers count, and so does an
-environment that serves a page, or any environment in a repo with no dev servers. A file under `environment.paths` needs the
-environment started since that file last changed, because containers keep what they were built from. Both name the file and the command. Start it, then check the pages the diff changes: a gate that never boots the app does not replace that.
+branch changed something that has not been up and healthy in its worktree, the rung stays un-ticked, and `cleared` prints
+`app: missing` and exits `1`. Both name the file and the command. Start it, then check the pages the diff changes: a gate that
+never boots the app does not replace that.
+
+| The branch changed a file under | What has to have been up |
+|---|---|
+| `appPaths` in `worktree.config.json` | the dev servers, once. In a repo with none, the environment, started with that commit |
+| `environment.paths` | the environment, started with that commit: containers keep what they were built from |
+
 
 - With no `appPaths`, every changed file counts as the app. A repo with no server and no environment is never asked.
 - `dev start` and `env start` keep the record themselves, in the worktree's git dir. It says that the app was up, not that
-  anyone looked: checking the pages is the agent's part. For the dev servers it holds for the worktree, whatever is committed later, since they
-  follow the files; a stop voids neither.
+  anyone looked: checking the pages is the agent's part. A start on an edit that is not committed yet
+  does not count for the environment, so commit first. The dev servers follow the files, so theirs holds whatever is committed later. A stop voids neither.
 - A verified template re-install is exempt. So is an open PR in `copilot` mode, as with the gates.
 
 In `copilot` mode an open PR keeps `implement` ticked: later commits belong to the

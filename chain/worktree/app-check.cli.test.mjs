@@ -63,14 +63,13 @@ describe("a branch that changed the app", { timeout: 180_000 }, () => {
     fs.writeFileSync(script, `import http from "node:http"; http.createServer((q, r) => r.end("ok")).listen(Number(process.argv[2]));${EXIT_WITH_TEST}`);
     return { devServer: { command: ["node", script, String(port)], port } };
   };
-  /** `services` is what its status reports: none has a page unless one is given. */
-  const environment = (paths, services = []) => {
+  const environment = (paths) => {
     const script = path.join(base, "stack.mjs");
     fs.writeFileSync(script, `import fs from "node:fs"; import path from "node:path";
 const state = path.join(${JSON.stringify(base)}, path.basename(process.cwd()) + ".stack");
 if (process.argv[2] === "start") fs.writeFileSync(state, "");
 const up = fs.existsSync(state);
-if (process.argv[2] === "status") console.log(JSON.stringify({ up, services: up ? ${JSON.stringify(services)} : [] }));`);
+if (process.argv[2] === "status") console.log(JSON.stringify({ up, services: up ? [{ name: "admin", url: "http://" + path.basename(process.cwd()) + ".localhost:4300", health: "healthy" }] : [] }));`);
     const command = (verb) => ["node", script, verb];
     return { environment: { start: command("start"), stop: command("stop"), status: command("status"), ...(paths && { paths }) } };
   };
@@ -141,34 +140,51 @@ if (process.argv[2] === "status") console.log(JSON.stringify({ up, services: up 
     expect(cleared()).toEqual({ status: 0, app: "app: has been up" });
   });
 
-  const web = [{ name: "web", url: "http://web.localhost:4300", health: "healthy" }];
-
-  it("with both, an environment that serves the app stands in for the dev server, and one of backing services does not", () => {
-    change("app/page.txt");
-    for (const [services, status] of [[[{ name: "db", url: "postgres://localhost:5432", health: "healthy" }], 1], [web, 0]]) {
-      configure(devServer(), environment(["docker/**"], services), app);
-      expect(engine(repo, "env", "start", wt).status).toBe(0);
-      expect(cleared().status).toBe(status);
-    }
-  });
-
-  it("an environment started before what it is built from changed has not shown that change", () => {
+  it("containers started before a change have not shown it: not to what they are built from, nor to the app in them", () => {
     configure(environment(["docker/**"]), app);
-    expect(engine(repo, "env", "start", wt).status).toBe(0);
-    change("docker/web.txt");
-    expect(cleared().app).toContain("docker/web.txt is part of the environment, which has not been started here since it changed: node scripts/worktree.mjs env start");
+    for (const [file, part] of [["docker/web.txt", "environment"], ["app/page.txt", "app"]]) {
+      expect(engine(repo, "env", "start", wt).status).toBe(0);
+      change(file);
+      expect(cleared().app).toContain(`${file} is part of the ${part}, and the environment has not been started here with that commit: node scripts/worktree.mjs env start`);
+    }
     expect(engine(repo, "env", "start", wt).status).toBe(0);
     change("scripts/a.txt");
     expect(cleared()).toEqual({ status: 0, app: "app: has been up" });
   });
 
+  it("an environment started on an edit that was not committed does not vouch for the commit", () => {
+    configure(environment(), app);
+    write(wt, "app/new.txt");
+    expect(engine(repo, "env", "start", wt).status).toBe(0);
+    commit();
+    expect(cleared().status).toBe(1);
+    write(wt, "app/new.txt", "an edit");
+    expect(engine(repo, "env", "start", wt).status).toBe(0);
+    git(wt, "checkout", "-q", "--", "app/new.txt");
+    expect(cleared().status).toBe(1);
+  });
+
+  it("a commit made while the environment starts is not in it", () => {
+    const { environment: slow } = environment();
+    const script = path.join(base, "late.mjs");
+    fs.writeFileSync(script, `import { execFileSync } from "node:child_process"; import fs from "node:fs";
+fs.writeFileSync("app/late.txt", ""); const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a]);
+git("add", "-A"); git("commit", "-q", "-m", "late"); fs.writeFileSync(${JSON.stringify(path.join(base, "feat-7-x.stack"))}, "");`);
+    configure({ environment: { ...slow, start: ["node", script] } }, app);
+    expect(engine(repo, "env", "start", wt).status).toBe(0);
+    record();
+    expect(cleared().app).toContain("app/late.txt is part of the app");
+  });
+
   it("with both, a page needs the dev server, and what the containers are made of needs the environment", () => {
-    configure(devServer(), environment(["docker/**"], web), app);
+    configure(devServer(), environment(["docker/**"]), app);
     change("app/page.txt");
     expect(cleared().app).toContain("dev start");
     change("docker/web.txt");
-    expect(cleared().app).toContain("docker/web.txt is part of the environment, which has not been started here since it changed: node scripts/worktree.mjs env start");
+    expect(cleared().app).toContain("docker/web.txt is part of the environment, and the environment has not been started here with that commit: node scripts/worktree.mjs env start");
     expect(engine(repo, "env", "start", wt).status).toBe(0);
+    expect(cleared().app).toContain("app/page.txt is part of the app"); // whatever web address the environment has
+    expect(engine(repo, "dev", "start", wt).status).toBe(0);
     expect(cleared()).toEqual({ status: 0, app: "app: has been up" });
   });
 

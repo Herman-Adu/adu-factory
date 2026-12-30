@@ -468,13 +468,14 @@ export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
     const parts = pattern.split("/");
     const wild = parts.findIndex((p) => p.includes("*"));
     const fixed = wild === -1 ? parts : parts.slice(0, wild);
-    return fixed.length > 0 && !probe.list(fixed.slice(0, -1).join("/") || ".").includes(fixed.at(-1) as string);
+    // Each folder in turn: Windows finds one in another case, and git prints the case it has.
+    return fixed.some((name, i) => !probe.list(fixed.slice(0, i).join("/") || ".").includes(name));
   });
   // Matches the folder's own name and nothing in it.
   const folders = patterns.filter((p) => !p.includes("*") && isFolder(probe, p));
   const problems = [
     ...(appPaths === null ? ["`appPaths` is not set, so every file counts as the app and a ticket that changes only scripts needs a server too"] : []),
-    ...(environment && environment.paths.length === 0 ? ["`environment.paths` is not set, so no change is known to need the environment, and a page review never starts it beside the dev servers"] : []),
+    ...(environment && environment.paths.length === 0 ? ["`environment.paths` is not set, so no change is known to need the environment, and a page review starts the dev servers without it: where they cannot run so, the app is down and no review of it can approve"] : []),
     ...(missing.length > 0 ? [`these match nothing, as there is no such file or folder: ${missing.join(", ")}`] : []),
     ...(folders.length > 0 ? [`these name a folder and match no file in it: ${folders.join(", ")}`] : []),
   ];

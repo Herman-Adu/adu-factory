@@ -48,8 +48,9 @@ range, plus any repo-specific review skill the repo's `CLAUDE.md` names for it
 `node scripts/worktree.mjs reviewed <head sha>` (`docs/agents/rungs.md`); `reinstall` records a whole-branch re-install itself.
 
 **`app: missing`.** The branch changed the app, or how its environment is built, and what shows that has not been up in
-this worktree, or not since the change. Run the command the line gives, check the pages the diff changes, and fix what is wrong in a new
-commit. Do this before the other two: a commit voids them. A re-install that `reinstall` verifies needs no server.
+this worktree, or not since the change. Run each command the line gives (when it could not read the diff, put right what it names), check the pages the diff changes, and fix what is wrong in a new
+commit. Do this before the other two, a commit voids them, and
+run `cleared` again until the line is gone. A re-install that `reinstall` verifies needs no server.
 
 ## 3. Commits
 

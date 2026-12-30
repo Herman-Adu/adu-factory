@@ -205,7 +205,7 @@ describe("parseConfig appPaths", () => {
   });
 
   // Each would match no file git names, so the check it is for would never speak.
-  it.each([[], "apps/**", [7], [""], ["/apps/**"], ["./apps/**"], ["!apps/**"], ["apps\\**"], ["{apps,packages}/**"], ["apps/"]])("refuses %s", (paths) => {
+  it.each([[], "apps/**", [7], [""], ["/apps/**"], ["./apps/**"], ["!apps/**"], ["apps\\**"], ["{apps,packages}/**"], ["apps/"], ["apps//web/**"], ["../web/**"]])("refuses %s", (paths) => {
     expect(() => cfg({ appPaths: paths })).toThrow(/"appPaths"/);
     expect(() => cfg({ environment: { start: ["a"], stop: ["b"], status: ["c"], paths } })).toThrow(/"environment\.paths"/);
   });

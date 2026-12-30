@@ -38,7 +38,7 @@ import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, s
 import { copilotReviewVerdict, localReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
-import { checkApp, recordEnvironment, recordServers } from "./worktree/app-check.mjs";
+import { checkApp, recordEnvironment, recordServers, sourceOf } from "./worktree/app-check.mjs";
 import { checksReader, unreported } from "./worktree/checks.mjs";
 import { askMergeMethod } from "./worktree/merge-method.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
@@ -448,6 +448,7 @@ async function env(action, dirArg) {
   }
   // Up already, it is not ours to stop over a clash. Unreadable counts as down: the start will show why.
   const [others, wasUp] = await Promise.all([environmentsElsewhere(root, environment, dir), readStatus(environment, dir).then((s) => s.up, () => false)]);
+  const source = sourceOf(dir);
   let status;
   try {
     status = await startEnvironment(environment, dir);
@@ -469,7 +470,7 @@ async function env(action, dirArg) {
   for (const s of status.services) if (!bad.includes(s)) console.log(`up: ${s.name}${s.url ? ` ${s.url}` : ""} (${s.health})`);
   for (const s of bad) console.error(`worktree: ${s.name} is ${s.health === "starting" ? "still starting" : s.health}${s.url ? ` at ${s.url}` : ""}`);
   if (bad.length) throw new Exit(1);
-  recordEnvironment(dir, status.services);
+  recordEnvironment(dir, source);
 }
 
 /** The environments that are up in other worktrees, whoever started them: only the repo's status command knows. Not asked in one made with --no-setup. */

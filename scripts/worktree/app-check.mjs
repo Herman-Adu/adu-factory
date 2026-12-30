@@ -35,33 +35,36 @@ const write = (dir, seen) => fs.writeFileSync(recordPath(dir), `${JSON.stringify
 /** Record that the dev servers came up healthy in the worktree `dir`. */
 export const recordServers = (dir) => write(dir, { dev: { at: new Date().toISOString() } });
 
-/**
- * The same for its environment, with the commit it was built from, and whether it serves pages or only what the app needs, such as a database.
- * @param {{ url: string | null }[]} services  as its status gives them
- */
-export const recordEnvironment = (dir, services) =>
-  write(dir, { env: { at: new Date().toISOString(), head: git(dir, ["rev-parse", "HEAD"]), page: services.some((s) => /^https?:/.test(s.url ?? "")) } });
+/** What an environment started now is made from: the commit, and the files that differ from it. Read it before the start, which can take minutes. */
+export const sourceOf = (dir) => ({
+  head: git(dir, ["rev-parse", "HEAD"]),
+  uncommitted: gitRaw(dir, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"]).split("\0").filter(Boolean).map((entry) => entry.slice(3)),
+});
+
+/** Record that the environment came up healthy in the worktree `dir`, made from `source` (sourceOf). */
+export const recordEnvironment = (dir, source) => write(dir, { env: { at: new Date().toISOString(), ...source } });
 
 // ---- The check ----------------------------------------------------------------------------------
 
 /** Every path that differs over `range`: a moved file's old path too, and no name quoted. */
 const changedFiles = (dir, range) => gitRaw(dir, ["diff", "--name-only", "--no-renames", "-z", range]).split("\0").filter(Boolean);
 
-/** Those of `files` that changed since the environment was last started; all of them when it never was, or from a commit that is gone. */
-function sinceStart(dir, files, env) {
+/** Those of `files` that the environment was not started with as they are committed now; all of them when it never was, or from a commit that is gone. */
+function notInEnvironment(dir, files, env) {
   if (!env) return files;
   try {
-    const later = new Set(changedFiles(dir, `${env.head}..HEAD`));
-    return files.filter((f) => later.has(f));
+    const other = new Set([...env.uncommitted, ...changedFiles(dir, `${env.head}..HEAD`)]);
+    return files.filter((f) => other.has(f));
   } catch {
     return files;
   }
 }
 
 /**
- * What the branch in `dir` still has to be started for. Null when the repo starts nothing; else `changed` says whether the app or its
- * environment changed, and `missing` what to start and why, null when that has been up. Containers show what they were built from, so a
- * later change to that needs another start; a dev server follows the files, so one start is enough.
+ * What still has to be started for what the branch in `dir` changed. Null when the repo starts nothing; else `changed` says whether the
+ * app or its environment changed, and `missing` what to start and why, null when nothing is. Containers may hold a copy of the files, so
+ * only a start with the change in it counts; a dev server follows the files, so one start is enough. With dev servers in the config
+ * they show the app, not the environment, which may hold no more than a database.
  * @param {object} config   worktree.config.json, parsed
  * @param {string} dir      the worktree
  * @param {string} baseRef  e.g. origin/main
@@ -71,16 +74,23 @@ export function checkApp(config, dir, baseRef) {
   const hasServers = serversOf(config) !== null;
   if (!hasServers && !config.environment) return null;
   const files = changedFiles(dir, `${baseRef}...HEAD`);
-  const inApp = firstMatch(files, config.appPaths ?? ["**"]);
+  const appFile = (among) => firstMatch(among, config.appPaths ?? ["**"]);
   const seen = readSeen(dir);
-  const start = (what) => `node scripts/worktree.mjs ${what} start "${dir}", then check the pages it changes`;
-  const appUp = seen.dev || (seen.env && (seen.env.page || !hasServers));
-  const stale = environmentFile(config, sinceStart(dir, files, seen.env));
-  let missing = null;
-  if (stale !== undefined) missing = `${stale} is part of the environment, which has not been started here since it changed: ${start("env")}`;
-  else if (inApp !== undefined && !appUp) {
+  const unseen = notInEnvironment(dir, files, seen.env);
+  const command = (what) => `node scripts/worktree.mjs ${what} start "${dir}"`;
+  const notStarted = `the environment has not been started here with that commit: ${command("env")}`;
+
+  const missing = [];
+  const inEnvironment = environmentFile(config, unseen);
+  if (inEnvironment !== undefined) missing.push(`${inEnvironment} is part of the environment, and ${notStarted}`);
+  const inApp = appFile(hasServers ? (seen.dev ? [] : files) : unseen);
+  // With no dev servers, the one start named above is for the app too.
+  if (inApp !== undefined && (hasServers || inEnvironment === undefined)) {
     const why = config.appPaths ? "" : " (worktree.config.json has no appPaths, so every file is)";
-    missing = `${inApp} is part of the app${why}, and no server has been up here: ${start(hasServers ? "dev" : "env")}`;
+    missing.push(`${inApp} is part of the app${why}, and ${hasServers ? `no server has been up here: ${command("dev")}` : notStarted}`);
   }
-  return { changed: environmentFile(config, files) !== undefined || inApp !== undefined, missing };
+  return {
+    changed: environmentFile(config, files) !== undefined || appFile(files) !== undefined,
+    missing: missing.length > 0 ? `${missing.join("; ")}, then check the pages it changes` : null,
+  };
 }
