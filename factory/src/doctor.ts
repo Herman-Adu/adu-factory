@@ -479,13 +479,13 @@ export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
       return false;
     }
   });
-  // The part of a pattern before its first `*` names a file or folder that has to be there.
+  // The part of a pattern before its first `*` names a folder that has to be there with something in it; a pattern with none names a file or folder.
   const missing = those((pattern) => {
     const parts = pattern.split("/");
     const wild = parts.findIndex((p) => p.includes("*"));
     const fixed = wild === -1 ? parts : parts.slice(0, wild);
     // Each folder in turn: Windows finds one in another case, and git prints the case it has.
-    return fixed.some((name, i) => !within(probe, fixed.slice(0, i).join("/") || ".").includes(name));
+    return fixed.some((name, i) => !within(probe, fixed.slice(0, i).join("/") || ".").includes(name)) || (wild > 0 && within(probe, fixed.join("/")).length === 0);
   });
   // Matches the folder's own name and nothing in it.
   const folders = those((p) => !p.includes("*") && !missing.includes(p) && within(probe, p).length > 0);

@@ -34,7 +34,7 @@ const chainConfig = (over: object = {}) => JSON.stringify({ schemaVersion: 1, ve
 describe("app paths", () => {
   const devServer = { command: ["x"], port: 3000 };
   const judge = (over: object) => {
-    const folders: Record<string, string[]> = { ".": ["apps", "docker"], apps: ["web"], docker: ["web.Dockerfile"] };
+    const folders: Record<string, string[]> = { ".": ["apps", "docker"], apps: ["web"], "apps/web": ["page.tsx"], docker: ["web.Dockerfile"] };
     return checkAppPaths({ ...probe({}), list: (rel) => folders[rel] ?? [] }, parseConfig(JSON.parse(chainConfig(over))));
   };
   it("says nothing in a repo that starts nothing", () => assert.deepEqual(judge({}), []));
@@ -65,6 +65,10 @@ describe("app paths", () => {
     const list = (rel: string) => { if (rel === "docker/web.Dockerfile") throw Object.assign(new Error("not a directory"), { code: "ENOTDIR" }); return ({ ".": ["docker"], docker: ["web.Dockerfile"] })[rel] ?? []; };
     const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["docker/web.Dockerfile/x"] }))));
     assert.match(f?.message ?? "", /no such file or folder: docker\/web\.Dockerfile\/x/);
+  });
+  it("names a file that is written as a folder: nothing is in it", () => {
+    const [f] = judge({ devServer, appPaths: ["apps/web/page.tsx/**", "apps/web/page.tsx", "apps/web/*.tsx"] });
+    assert.match(f?.message ?? "", /no such file or folder: apps\/web\/page\.tsx\/\*\*$/);
   });
   it("says a folder could not be read, does not call it absent, and still says the rest", () => {
     const list = () => { throw Object.assign(new Error("EACCES: permission denied, apps"), { code: "EACCES" }); };
