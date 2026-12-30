@@ -17,7 +17,7 @@
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if the checks worktree.config.json names and GitHub requires passed
 //   node scripts/worktree.mjs merge-method <head-sha>    prints merge or squash, as the repo's mergeMethodCommand answers; exit 1 if it gives neither; nothing in a repo without one
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
-//   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here, and a server or the environment has been up if the branch changed the app
+//   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here, and what the branch changed needs no start of the app or its environment
 //   node scripts/worktree.mjs reviewed <head-sha>        records that the review covered HEAD and every finding is settled
 //   node scripts/worktree.mjs next                          prints done sprints to close, the first ready ticket, and open issues in no sprint
 //   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed, a pull request, or held by others and not you

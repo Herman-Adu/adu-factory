@@ -56,6 +56,15 @@ describe("app paths", () => {
     assert.equal(f?.level, "warn");
     assert.match(f?.message ?? "", /^`environment\.paths` is not set.*page review/);
   });
+  it("tells a repo with only an environment what is missing there, and nothing about dev servers it does not have", () => {
+    const [f] = judge({ appPaths: ["apps/**"], environment: { start: ["a"], stop: ["b"], status: ["c"] } });
+    assert.match(f?.message ?? "", /^`environment\.paths` is not set, so no change is known to be one to how it is built$/);
+  });
+  it("names a pattern that goes on past a file, where a real listing throws", () => {
+    const list = (rel: string) => { if (rel === "docker/web.Dockerfile") throw new Error("ENOTDIR"); return ({ ".": ["docker"], docker: ["web.Dockerfile"] })[rel] ?? []; };
+    const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["docker/web.Dockerfile/x"] }))));
+    assert.match(f?.message ?? "", /no such file or folder: docker\/web\.Dockerfile\/x/);
+  });
   it("accepts patterns whose folder is there, and warns about one whose folder is not: it would match nothing", () => {
     const environment = { start: ["a"], stop: ["b"], status: ["c"], paths: ["docker/**"] };
     assert.deepEqual(judge({ devServer, environment, appPaths: ["apps/web/**", "**/*.css", "apps/*/page.tsx"] }).map((f) => f.level), ["ok"]);

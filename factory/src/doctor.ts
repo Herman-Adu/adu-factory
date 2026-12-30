@@ -452,16 +452,17 @@ export function checkChainConfig(probe: Probe): { finding: Finding; chain: Chain
   }
 }
 
-/** Listing a file throws. */
-function isFolder(probe: Probe, rel: string): boolean {
-  try { return probe.list(rel).length > 0; } catch { return false; }
+/** What is in a folder; nothing for a file, whose listing throws. */
+function within(probe: Probe, rel: string): string[] {
+  try { return probe.list(rel); } catch { return []; }
 }
 
 /** What the chain tells a change to the app from. Nothing in a repo that starts no server and no environment. */
 export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
   const name = "app-paths";
   const { environment, appPaths } = chain;
-  if (!environment && serversOf(chain) === null) return [];
+  const hasServers = serversOf(chain) !== null;
+  if (!environment && !hasServers) return [];
   const patterns = [...(appPaths ?? []), ...(environment?.paths ?? [])];
   // The part of a pattern before its first `*` names a file or folder that has to be there.
   const missing = patterns.filter((pattern) => {
@@ -469,13 +470,13 @@ export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
     const wild = parts.findIndex((p) => p.includes("*"));
     const fixed = wild === -1 ? parts : parts.slice(0, wild);
     // Each folder in turn: Windows finds one in another case, and git prints the case it has.
-    return fixed.some((name, i) => !probe.list(fixed.slice(0, i).join("/") || ".").includes(name));
+    return fixed.some((name, i) => !within(probe, fixed.slice(0, i).join("/") || ".").includes(name));
   });
   // Matches the folder's own name and nothing in it.
-  const folders = patterns.filter((p) => !p.includes("*") && isFolder(probe, p));
+  const folders = patterns.filter((p) => !p.includes("*") && within(probe, p).length > 0);
   const problems = [
     ...(appPaths === null ? ["`appPaths` is not set, so every file counts as the app and a ticket that changes only scripts needs a server too"] : []),
-    ...(environment && environment.paths.length === 0 ? ["`environment.paths` is not set, so no change is known to need the environment, and a page review starts the dev servers without it: where they cannot run so, the app is down and no review of it can approve"] : []),
+    ...(environment && environment.paths.length === 0 ? [`\`environment.paths\` is not set, so no change is known to be one to how it is built${hasServers ? ", and a page review starts the dev servers without it: where they cannot run so, the app is down and no review of it can approve" : ""}`] : []),
     ...(missing.length > 0 ? [`these match nothing, as there is no such file or folder: ${missing.join(", ")}`] : []),
     ...(folders.length > 0 ? [`these name a folder and match no file in it: ${folders.join(", ")}`] : []),
   ];
