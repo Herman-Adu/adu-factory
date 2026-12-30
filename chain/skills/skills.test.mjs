@@ -95,6 +95,21 @@ describe("the shipped station skills", () => {
     expect(step).toMatch(/`no-diff`.*once claimed skip steps 3 and 4/);
   });
 
+  it("start-work starts only what the ticket needs, and reports what it skipped and how to start it", () => {
+    const step = sectionText(read("start-work"), /\n## 4\. Servers([\s\S]*?)\n## 5\./);
+    expect(step).toMatch(/Scripts, guards, docs, CI, the chain \| no \| no \|/);
+    expect(step).toMatch(/App code, .* \| yes \| no \|/);
+    expect(step).toMatch(/How the containers are built or run.* \| as needed \| yes \|/);
+    expect(step).toMatch(/Unclear from the ticket: dev servers yes, environment no/);
+    expect(step).toMatch(/Only an `environment`.*stands in for the dev servers/);
+    expect(step).toContain("Servers: none (scripts only)");
+  });
+
+  it("make-pr does not open the PR while a changed app was never seen running", () => {
+    const step = sectionText(read("make-pr"), /\n## 2\.([\s\S]*?)\n## 3\./);
+    expect(step).toMatch(/`app: missing`.*check the pages/);
+  });
+
   it("make-pr records an out-of-scope finding on the ticket it affects before it reports", () => {
     const step = sectionText(read("make-pr"), /\n## 6\.([\s\S]*)$/);
     expect(step).toMatch(/out of this ticket's scope/);

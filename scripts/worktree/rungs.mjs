@@ -13,6 +13,7 @@ import { NO_DIFF_LABEL } from "./lib.mjs";
  * @property {{ verify: boolean, review: boolean }} gates  Which gates are on record for the branch as it stands (record.mjs).
  * @property {string} [verifyCommand]  How this repo runs its verify script. Default `npm run verify`.
  * @property {boolean} [dirty]      The worktree has uncommitted changes, which no record covers.
+ * @property {string|null} [appMissing]  What still has to be started for the app the branch changed, and why (app-check.mjs); null when it does not.
  * @property {boolean} [behindPr]   The PR head is not in the worktree, so no record here covers it; needs headSha.
  * @property {number|null} pr          PR number for the branch, null before make-pr.
  * @property {{ open: number, resolved: number }|null} threads  Review threads, null when no PR.
@@ -42,13 +43,15 @@ function finishLines(s, hasPr) {
 }
 
 /** What still has to happen before the head counts as cleared, as the commands that do it; null when nothing is missing. */
-function missingEvidence({ dirty, behindPr, headSha, verifyCommand = "npm run verify", gates: { verify, review } }) {
+function missingEvidence({ dirty, behindPr, headSha, appMissing = null, verifyCommand = "npm run verify", gates: { verify, review } }) {
   if (dirty) return "(uncommitted changes: commit them, then verify and review the new head)";
   if (behindPr) return `(the PR head ${headSha.slice(0, 7)} is not in the worktree: pull it, then verify and review the new head)`;
   const run = [];
   if (!verify) run.push(verifyCommand);
   if (!review) run.push("/code-review and any review skill CLAUDE.md names, then node scripts/worktree.mjs reviewed <head sha>");
-  return run.length > 0 ? `(not recorded for the head: ${run.join("; ")})` : null;
+  // The app first: what is found on the page is fixed in a commit, and that voids the other two.
+  const missing = [...(appMissing === null ? [] : [appMissing]), ...(run.length > 0 ? [`not recorded for the head: ${run.join("; ")}`] : [])];
+  return missing.length > 0 ? `(${missing.join(". ")})` : null;
 }
 
 /** The block: the header names the first unticked rung, and a rung's detail lines go once it is ticked. */

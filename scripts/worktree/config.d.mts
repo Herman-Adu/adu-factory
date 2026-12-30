@@ -15,6 +15,8 @@ export interface Environment {
   start: string[];
   stop: string[];
   status: string[];
+  /** What the environment is built from or run by; none unless the repo says. */
+  paths: string[];
 }
 export interface ChainConfig {
   schemaVersion: number;
@@ -25,6 +27,8 @@ export interface ChainConfig {
   devServer: DevServer | null;
   devServers: DevServers | null;
   environment: Environment | null;
+  /** What counts as the app; null when the repo does not say, and then every file does. */
+  appPaths: string[] | null;
   review: "copilot" | "local";
   /** The checks that must end in `success` before a merge. */
   requiredChecks: string[];

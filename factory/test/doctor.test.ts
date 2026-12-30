@@ -8,9 +8,10 @@ import { describe, it } from "node:test";
 
 import { tempDir } from "../../chain/test-fixtures.mjs";
 import {
-  checkAddenda, checkAdminBypass, checkAutoMerge, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkFactoryAllow, checkMergeMethod, checkMergeMethodCommand, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
+  checkAddenda, checkAdminBypass, checkAppPaths, checkAutoMerge, checkChainEdited, checkCiContract as judgeCi, checkIgnore, checkLabels, checkLockBehind, checkFactoryAllow, checkMergeMethod, checkMergeMethodCommand, checkPackage, checkPackageManager, checkRequiredChecks, checkScripts, jobNamesOnPullRequests, reportedBy, wantedLabels,
   checkSandbox, exitCodeOf, formatFindings, runDoctor, worst, type Probe,
 } from "../src/doctor.ts";
+import { parseConfig } from "../../scripts/worktree/config.mjs";
 import type { PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { npm, pnpm, yarn1, yarn2, yarn4 } from "./package-managers.ts";
 import { FACTORY_ALLOW } from "../src/chain-manifest.mjs";
@@ -29,6 +30,65 @@ const lock = (extra: object = {}) => JSON.stringify({ schemaVersion: 1, template
 
 const checkCiContract = (workflow: string | null, pm: PackageManager | null, required = ["verify", "conventions"]) => judgeCi(workflow, pm, required);
 const chainConfig = (over: object = {}) => JSON.stringify({ schemaVersion: 1, verify: { steps: ["test"] }, ...over });
+
+describe("app paths", () => {
+  const devServer = { command: ["x"], port: 3000 };
+  const judge = (over: object) => {
+    const folders: Record<string, string[]> = { ".": ["apps", "docker"], apps: ["web"], "apps/web": ["page.tsx"], docker: ["web.Dockerfile"] };
+    return checkAppPaths({ ...probe({}), list: (rel) => folders[rel] ?? [] }, parseConfig(JSON.parse(chainConfig(over))));
+  };
+  it("says nothing in a repo that starts nothing", () => assert.deepEqual(judge({}), []));
+  it("warns while no file can be told from the app", () => {
+    assert.deepEqual(judge({ devServer }).map((f) => [f.level, /every file counts/.test(f.message)]), [["warn", true]]);
+  });
+  it("warns about a folder without a star, which matches the folder and nothing in it", () => {
+    const [f] = judge({ devServer, appPaths: ["apps", "docker"] });
+    assert.equal(f?.level, "warn");
+    assert.match(f?.message ?? "", /match no file in it: apps, docker$/);
+    assert.match(f?.fix ?? "", /apps\/\*\*/);
+  });
+  it("warns about a folder in another case, which Windows would find and git never prints", () => {
+    const [f] = checkAppPaths({ ...probe({}), list: (rel) => ({ ".": ["apps"], apps: ["web"], Apps: ["web"] })[rel] ?? [] }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["Apps/web/**", "Apps"] }))));
+    assert.match(f?.message ?? "", /absent or holds no file: Apps\/web\/\*\*, Apps$/);
+    assert.doesNotMatch(f?.fix ?? "", /write/, "Apps/** would match nothing either");
+  });
+  it("warns about an environment that no change is known to need", () => {
+    const [f] = judge({ devServer, appPaths: ["apps/**"], environment: { start: ["a"], stop: ["b"], status: ["c"] } });
+    assert.equal(f?.level, "warn");
+    assert.match(f?.message ?? "", /^`environment\.paths` is not set.*page review/);
+  });
+  it("tells a repo with only an environment what is missing there, and nothing about dev servers it does not have", () => {
+    const [f] = judge({ appPaths: ["apps/**"], environment: { start: ["a"], stop: ["b"], status: ["c"] } });
+    assert.match(f?.message ?? "", /^`environment\.paths` is not set, so no change is known to be one to how it is built$/);
+  });
+  it("names a pattern that goes on past a file, where a real listing throws", () => {
+    const list = (rel: string) => { if (rel === "docker/web.Dockerfile") throw Object.assign(new Error("not a directory"), { code: "ENOTDIR" }); return ({ ".": ["docker"], docker: ["web.Dockerfile"] })[rel] ?? []; };
+    const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["docker/web.Dockerfile/x"] }))));
+    assert.match(f?.message ?? "", /absent or holds no file: docker\/web\.Dockerfile\/x/);
+  });
+  it("names a file that is written as a folder: nothing is in it", () => {
+    const [f] = judge({ devServer, appPaths: ["apps/web/page.tsx/**", "apps/web/page.tsx", "apps/web/*.tsx"] });
+    assert.match(f?.message ?? "", /absent or holds no file: apps\/web\/page\.tsx\/\*\*$/);
+  });
+  it("says a folder could not be read, does not call it absent, and still says the rest", () => {
+    const list = () => { throw Object.assign(new Error("EACCES: permission denied, apps"), { code: "EACCES" }); };
+    const [f] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ environment: { start: ["a"], stop: ["b"], status: ["c"], paths: ["apps/**"] } }))));
+    assert.equal(f?.level, "warn");
+    assert.match(f?.message ?? "", /^`appPaths` is not set.*; could not check apps\/\*\*: EACCES/);
+    assert.match(f?.fix ?? "", /^set them in worktree\.config\.json.*; make the folder that was not read readable, then re-run the doctor$/);
+    const [only] = checkAppPaths({ ...probe({}), list }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["apps/**"] }))));
+    assert.match(only?.fix ?? "", /^make the folder/, "the config is right, so nobody is sent to change it");
+    assert.doesNotMatch(f?.message ?? "", /absent/);
+  });
+  it("accepts patterns whose folder is there, and warns about one whose folder is not: it would match nothing", () => {
+    const environment = { start: ["a"], stop: ["b"], status: ["c"], paths: ["docker/**"] };
+    assert.deepEqual(judge({ devServer, environment, appPaths: ["apps/web/**", "**/*.css", "apps/*/page.tsx"] }).map((f) => f.level), ["ok"]);
+    const [f] = judge({ devServer, environment: { ...environment, paths: ["dokcer/**"] }, appPaths: ["apps/web/**", "apps/wbe/**"] });
+    assert.equal(f?.level, "warn");
+    assert.match(f?.message ?? "", /apps\/wbe\/\*\*, dokcer\/\*\*/);
+    assert.doesNotMatch(f?.message ?? "", /apps\/web/);
+  });
+});
 
 describe("ci contract", () => {
   it("fails the ci.yml as it was at 197e870 and says why", () => {

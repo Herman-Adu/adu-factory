@@ -61,22 +61,39 @@ absolute path. Do not `cd` there: a `cd` does not persist between tool calls,
 so every later station addresses the worktree by absolute path.
 
 For a branch that already has a worktree, `create` makes that one ready again: it stops its dev server
-if `dev start` started it (step 4 starts it again; an environment is left up), keeps every `copy` file
+if `dev start` started it (step 4 says whether to start it again; an environment is left up), keeps every `copy` file
 that is there and names it, copies one that is missing, and runs `postSetup` again. When the
 folder is gone, it makes the worktree again from its branch. The copies are all made anew only then, and
 when the first `create` ended before they were done. The branch and its commits stay as they are. When
 it refuses, its message says what to do.
 
-## 4. Servers (a step, not a favour)
+## 4. Servers: only what the ticket needs
 
-Run the line for each block `worktree.config.json` has, the environment first:
+Decide from what the ticket changes. When it changes several of these, take every `yes`:
+
+| The ticket changes | Dev servers | Environment |
+|---|---|---|
+| Scripts, guards, docs, CI, the chain | no | no |
+| App code, styles, content, schemas, shared packages, app dependencies | yes | no |
+| How the containers are built or run, or the app must run in two worktrees at once | as needed | yes |
+
+- Unclear from the ticket: dev servers yes, environment no.
+- `appPaths` and `environment.paths` in `worktree.config.json` say which files are the app and what its environment is built
+  from. A ticket that changes files under `environment.paths` needs the environment, whatever they are.
+- With no `appPaths` the table still decides, but `implement` will ask for a server whatever changed. Say so in the report,
+  and that setting it avoids that.
+- Only an `environment` in the config: it stands in for the dev servers. Only dev servers: there is no environment to start.
+
+The ticket is only a prediction: before `implement` is ticked, the real diff is checked (`docs/agents/rungs.md`).
+Run the line for each one needed, the environment first:
 
 ```bash
 node scripts/worktree.mjs env start "<absolute worktree path>"   # "environment"
 node scripts/worktree.mjs dev start "<absolute worktree path>"   # "devServer" or "devServers"
 ```
 
-With none of them, skip this step and report `Servers: none (none configured)`.
+Report what you skipped and why, with its command, for example `Servers: none (scripts only); to start: node
+scripts/worktree.mjs dev start "<path>"`. With none in the config, report `Servers: none (none configured)`.
 Quote the path; Windows paths contain spaces. `env start` can take minutes: run it in the
 background and wait for its exit. Both gate on health, not on an open port. Exit `0` up, with
 the URLs on stdout; `3` a port or address is taken, and the message names the holder (say so;
@@ -91,7 +108,7 @@ Branch:   <branch>
 Base:     origin/<base>
 Worktree: <absolute path>
 Issue:    #<n> <title>
-Servers:  <verdict and URLs>
+Servers:  <verdict and URLs; what was skipped, why, and the command that starts it>
 ```
 
 Then run `node scripts/worktree.mjs rungs <n>` and paste its stdout verbatim as

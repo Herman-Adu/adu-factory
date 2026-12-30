@@ -18,6 +18,9 @@ export const git = (cwd, args) => gitRaw(cwd, args).trim();
  */
 export const gitPath = (cwd, name) => path.resolve(cwd, git(process.cwd(), ["-C", cwd, "rev-parse", "--git-path", name]));
 
+/** The top of the worktree that `cwd` is in, as this system writes paths. */
+export const worktreeTop = (cwd) => path.resolve(git(cwd, ["rev-parse", "--show-toplevel"]));
+
 /** @typedef {[key: string, value: string][]} GitConfig */
 
 /** The names in the config that applies at `dir` and match `pattern`, lower case but for the part in the middle. */

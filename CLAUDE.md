@@ -21,7 +21,9 @@ it. `/implement` is vendored and cannot carry this itself, so this rule covers
 it, including after its code-review fixes.
 
 **`implement` is ticked on evidence, not on commits.** End it with everything
-committed, then in the worktree: `npm run verify` (records its own pass),
+committed, then in the worktree: `node scripts/worktree.mjs cleared`, and on
+`app: missing` start what it names and check the pages the diff changes;
+`npm run verify` (records its own pass),
 `/code-review` and any review skill this file names, and once every finding is
 settled `node scripts/worktree.mjs reviewed <head sha>`. A later commit voids
 both. Never record a review that did not run. Rules: `docs/agents/rungs.md`.

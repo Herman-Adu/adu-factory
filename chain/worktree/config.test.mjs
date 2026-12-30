@@ -32,6 +32,7 @@ describe("parseConfig", () => {
       devServer: null,
       devServers: null,
       environment: null,
+      appPaths: null,
       review: "copilot",
       requiredChecks: ["verify", "conventions"],
       checksTimeoutMinutes: null,
@@ -52,7 +53,7 @@ describe("parseConfig", () => {
         env: { CONTENT_SOURCE: "local" },
       },
     };
-    expect(parseConfig(adu)).toEqual({ ...adu, devServers: null, environment: null, review: "copilot", requiredChecks: ["verify", "conventions"], checksTimeoutMinutes: null, mergeMethodCommand: null });
+    expect(parseConfig(adu)).toEqual({ ...adu, devServers: null, environment: null, appPaths: null, review: "copilot", requiredChecks: ["verify", "conventions"], checksTimeoutMinutes: null, mergeMethodCommand: null });
   });
 
   it.each([
@@ -172,7 +173,8 @@ describe("parseConfig environment", () => {
   const all = { start: ["pnpm", "up"], stop: ["pnpm", "down"], status: ["pnpm", "status"] };
 
   it("takes the repo's own three commands", () => {
-    expect(cfg(all).environment).toEqual(all);
+    expect(cfg(all).environment).toEqual({ ...all, paths: [] });
+    expect(cfg({ ...all, paths: ["docker/**"] }).environment.paths).toEqual(["docker/**"]);
   });
 
   it.each(["start", "stop", "status"])("refuses one without %s: the engine cannot then manage it", (key) => {
@@ -192,5 +194,19 @@ describe("readConfig", () => {
     expect(() => readConfig(file)).toThrow(/^Error: worktree\.config\.json: ENOENT/);
     fs.writeFileSync(file, "{not json");
     expect(() => readConfig(file)).toThrow(/^Error: worktree\.config\.json: .*JSON/);
+  });
+});
+
+describe("parseConfig appPaths", () => {
+  const cfg = (over) => parseConfig({ schemaVersion: 1, verify: { steps: ["test"] }, ...over });
+
+  it("takes the patterns, a folder named in brackets too", () => {
+    expect(cfg({ appPaths: ["apps/**", "src/[slug]/page.tsx"] }).appPaths).toEqual(["apps/**", "src/[slug]/page.tsx"]);
+  });
+
+  // Each would match no file git names, so the check it is for would never speak.
+  it.each([[], "apps/**", [7], [""], ["/apps/**"], ["./apps/**"], ["!apps/**"], ["apps\\**"], ["{apps,packages}/**"], ["apps/"], ["apps//web/**"], ["../web/**"]])("refuses %s", (paths) => {
+    expect(() => cfg({ appPaths: paths })).toThrow(/"appPaths"/);
+    expect(() => cfg({ environment: { start: ["a"], stop: ["b"], status: ["c"], paths } })).toThrow(/"environment\.paths"/);
   });
 });

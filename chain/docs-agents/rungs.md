@@ -32,7 +32,7 @@ that station had already printed its block.
 | Rung | Ticked when |
 |---|---|
 | `start-work` | a worktree exists for the issue's branch |
-| `implement` | the branch is at least one commit ahead of `origin/<base>`, both `verify` and the review are on record for its head (see below), the worktree has no uncommitted changes, and it holds the PR head. In `copilot` mode an open PR ticks it instead. With commits ahead, an un-ticked rung names what is missing and how to record it |
+| `implement` | the branch is at least one commit ahead of `origin/<base>`, both `verify` and the review are on record for its head (see below), what a changed app needs has been up (below), the worktree has no uncommitted changes, and it holds the PR head. In `copilot` mode an open PR ticks it instead. With commits ahead, an un-ticked rung names what is missing and how to record it |
 | `make-pr` | a PR exists for the branch (`(PR #<pr>)`); before that the placeholder `#<PR n>` stands |
 | `resolve-review-suggestions` | a PR exists, a review has landed on it, and zero review threads are unresolved (`(no threads)` or `(<n> resolved)`). Before any review it reads `(awaiting review)`; open threads name the blocker |
 | `finish-work` | the PR is merged and its worktree is gone |
@@ -58,8 +58,27 @@ not run. The one exemption is a verified template re-install:
 whole branch.
 
 `node scripts/worktree.mjs cleared`, run in the worktree, prints what is on record for
-`HEAD` and exits `0` only when both are and the tree is clean. It says when the review half
+`HEAD` and exits `0` only when both are, the tree is clean and nothing has to be started for what the branch changed. It says when the review half
 is the re-install exemption, which `make-pr` reports in the PR.
+
+### The app has been up
+
+`start-work` starts only the servers the ticket seems to need, so the real diff is checked before the rung is ticked. When the
+branch changed something that has not been up and healthy in its worktree, the rung stays un-ticked, and `cleared` prints
+`app: missing` and exits `1`. Both name the file and the command. Start it, then check the pages the diff changes: a gate that
+never boots the app does not replace that.
+
+| The branch changed a file under | What has to have been up |
+|---|---|
+| `appPaths` in `worktree.config.json` | the dev servers, once. In a repo with none, the environment, started with that commit |
+| `environment.paths` | the environment, started with that commit: containers keep what they were built from |
+
+
+- With no `appPaths`, every changed file counts as the app. A repo with no server and no environment is never asked.
+- `dev start` and `env start` keep the record themselves, in the worktree's git dir. It says that the app was up, not that
+  anyone looked: checking the pages is the agent's part. A start on an edit that is not committed yet
+  does not count for the environment, so commit first. The dev servers follow the files, so theirs holds whatever is committed later. A stop voids neither.
+- A verified template re-install is exempt. So is an open PR in `copilot` mode, as with the gates.
 
 In `copilot` mode an open PR keeps `implement` ticked: later commits belong to the
 resolve station, GitHub's required checks and the Copilot gate. In `local` mode no later review

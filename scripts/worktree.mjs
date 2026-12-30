@@ -17,7 +17,7 @@
 //   node scripts/worktree.mjs checks <head-sha>          exit 0 only if the checks worktree.config.json names and GitHub requires passed
 //   node scripts/worktree.mjs merge-method <head-sha>    prints merge or squash, as the repo's mergeMethodCommand answers; exit 1 if it gives neither; nothing in a repo without one
 //   node scripts/worktree.mjs rungs <issue>              prints the rung block from live state
-//   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here
+//   node scripts/worktree.mjs cleared                    exit 0 only if verify and review are on record for HEAD, here, and what the branch changed needs no start of the app or its environment
 //   node scripts/worktree.mjs reviewed <head-sha>        records that the review covered HEAD and every finding is settled
 //   node scripts/worktree.mjs next                          prints done sprints to close, the first ready ticket, and open issues in no sprint
 //   node scripts/worktree.mjs claim <issue>                 assigns the ticket to you; exit 3 if it is closed, a pull request, or held by others and not you
@@ -38,12 +38,13 @@ import { claimedPorts, fillPorts, LOG_FILE, pickPorts, portLabel, readServers, s
 import { copilotReviewVerdict, localReviewVerdict, verdictTag } from "./worktree/gate.mjs";
 import { makeBaseMerge, makeCleanMerge, makeRangeSince } from "./worktree/range.mjs";
 import { clashes, readStatus, startEnvironment, stopEnvironment, wasStarted } from "./worktree/environment.mjs";
+import { checkApp, recordEnvironment, recordServers, sourceOf } from "./worktree/app-check.mjs";
 import { checksReader, unreported } from "./worktree/checks.mjs";
 import { askMergeMethod } from "./worktree/merge-method.mjs";
 import { fetchWithoutPruning, sweepStale } from "./worktree/sweep.mjs";
 import { checksLimitMs, readConfig } from "./worktree/config.mjs";
 import { unlinkOutward } from "./worktree/links.mjs";
-import { gitPath, gitRaw, gitWithoutHooks, gitWithoutPrograms } from "./worktree/git.mjs";
+import { gitPath, gitRaw, gitWithoutHooks, gitWithoutPrograms, worktreeTop } from "./worktree/git.mjs";
 import { readPackageManager, runScript, withArgs } from "./worktree/package-manager.mjs";
 import { beforePull, installAfterPull } from "./worktree/dependencies.mjs";
 import { holdsCommit, recordedGates, recordGate, reviewedCommit, snapshot, throughBaseMerges } from "./worktree/record.mjs";
@@ -344,7 +345,10 @@ async function devStart(dir, servers, port) {
     if (port !== undefined && mine[0].port !== port) die(`this worktree's server is already running on :${running}; run dev stop first, or use --port ${running}`);
     services = servers.services.flatMap((s) => mine.filter((m) => m.name === s.name).map((m) => ({ ...s, port: m.port })));
     if (services.length !== servers.services.length) die(`this worktree's servers, on :${running}, are not the ones worktree.config.json lists now; run dev stop first`);
-    if ((await waitHealthy(services, { tries: 1 })).length === 0) return say(services, " (already running for this worktree)");
+    if ((await waitHealthy(services, { tries: 1 })).length === 0) {
+      recordServers(dir);
+      return say(services, " (already running for this worktree)");
+    }
   } else {
     services = await startServers(root, dir, servers, port);
     started = true;
@@ -363,7 +367,7 @@ async function devStart(dir, servers, port) {
     if (strangers.length > 0) throw new Exit(3);
   }
   say(services.filter((s) => !down.includes(s)));
-  if (down.length === 0) return;
+  if (down.length === 0) return recordServers(dir);
   for (const s of down) console.error(`worktree: started but not answering ${s.expect} on :${portLabel(s)}; see ${path.join(dir, LOG_FILE)}`);
   throw new Exit(1);
 }
@@ -444,6 +448,7 @@ async function env(action, dirArg) {
   }
   // Up already, it is not ours to stop over a clash. Unreadable counts as down: the start will show why.
   const [others, wasUp] = await Promise.all([environmentsElsewhere(root, environment, dir), readStatus(environment, dir).then((s) => s.up, () => false)]);
+  const source = sourceOf(dir);
   let status;
   try {
     status = await startEnvironment(environment, dir);
@@ -465,6 +470,7 @@ async function env(action, dirArg) {
   for (const s of status.services) if (!bad.includes(s)) console.log(`up: ${s.name}${s.url ? ` ${s.url}` : ""} (${s.health})`);
   for (const s of bad) console.error(`worktree: ${s.name} is ${s.health === "starting" ? "still starting" : s.health}${s.url ? ` at ${s.url}` : ""}`);
   if (bad.length) throw new Exit(1);
+  recordEnvironment(dir, source);
 }
 
 /** The environments that are up in other worktrees, whoever started them: only the repo's status command knows. Not asked in one made with --no-setup. */
@@ -792,7 +798,8 @@ function strayBranches(issue, root, base) {
 /** The rung block for an issue from live git/GitHub state. The only place the block is built. */
 function rungsText(issue) {
   const root = canonicalRoot();
-  const { base, review } = loadConfig(root);
+  const cfg = loadConfig(root);
+  const { base, review } = cfg;
   const noDiff = noDiffIssue(root, issue);
   if (noDiff) {
     const repo = noDiff.repository_url.split("/repos/")[1]; // the repo that was read, so the one to close it in
@@ -843,8 +850,19 @@ function rungsText(issue) {
     } catch (e) {
       console.error(`worktree: could not read which gates are recorded (${failure(e)}); an unread one stays unticked`);
     }
+    state.appMissing = appState(cfg, path.resolve(tree.path), state.gates)?.missing ?? null;
   }
   return renderRungs(state);
+}
+
+/** What `checkApp` says of a worktree. A diff that cannot be read counts as missing; a verified template re-install holds no work of the repo's own. */
+function appState(cfg, dir, gates) {
+  try {
+    const app = checkApp(cfg, dir, `origin/${cfg.base}`);
+    return app && gates.reinstall ? { changed: false, missing: null } : app;
+  } catch (e) {
+    return { changed: true, missing: `could not read whether the branch changed the app: ${failure(e)}` };
+  }
 }
 
 /** Print the rung block. */
@@ -1028,14 +1046,16 @@ async function finishCmd(...args) {
   if (code) throw new Exit(code);
 }
 
-/** What is on record for HEAD of the worktree this runs in; make-pr skips a gate that is. */
+/** What is on record for HEAD of the worktree this runs in, and whether a changed app has been up; make-pr does only what is missing. */
 function cleared() {
   const { head, clean } = snapshot(process.cwd());
   const recorded = recordedGates(process.cwd(), [head]);
   console.log(`verify: ${recorded.verify ? "recorded" : "missing"}`);
   console.log(`review: ${recorded.reinstall ? "recorded (verified template re-install)" : recorded.review ? "recorded" : "missing"}`);
+  const app = appState(loadConfig(canonicalRoot()), worktreeTop(process.cwd()), recorded);
+  if (app) console.log(`app: ${app.missing ? `missing: ${app.missing}` : app.changed ? "has been up" : "not changed"}`);
   if (!clean) die("uncommitted changes are not covered by any record; commit them, then check");
-  if (!recorded.verify || !recorded.review) throw new Exit(1);
+  if (!recorded.verify || !recorded.review || app?.missing) throw new Exit(1);
 }
 
 /** The sha is typed, not read from HEAD, so a review of an older commit cannot clear a newer one. */

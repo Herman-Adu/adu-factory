@@ -28,7 +28,7 @@ export function parseConfig(raw) {
   if (raw?.schemaVersion !== CONFIG_VERSION) {
     fail(`"schemaVersion" must be ${CONFIG_VERSION}, got ${JSON.stringify(raw?.schemaVersion)}`);
   }
-  refuseUnknown("", raw, ["schemaVersion", "base", "copy", "postSetup", "devServer", "devServers", "environment", "review", "requiredChecks", "checksTimeoutMinutes", "mergeMethodCommand", "verify"]);
+  refuseUnknown("", raw, ["schemaVersion", "base", "copy", "postSetup", "devServer", "devServers", "environment", "appPaths", "review", "requiredChecks", "checksTimeoutMinutes", "mergeMethodCommand", "verify"]);
   if (raw.devServer && raw.devServers) fail(`has both "devServer" and "devServers"; list every server under "devServers"`);
   return {
     schemaVersion: CONFIG_VERSION,
@@ -38,6 +38,7 @@ export function parseConfig(raw) {
     devServer: parseDevServer(raw.devServer),
     devServers: parseDevServers(raw.devServers),
     environment: parseEnvironment(raw.environment),
+    appPaths: raw.appPaths === undefined ? null : parsePaths("appPaths", raw.appPaths),
     review: parseReview(raw.review),
     requiredChecks: parseRequiredChecks(raw.requiredChecks),
     checksTimeoutMinutes: parseChecksTimeout(raw.checksTimeoutMinutes),
@@ -159,8 +160,17 @@ function parseEnvironment(e) {
   if (e === undefined || e === null) return null;
   const keys = ["start", "stop", "status"];
   for (const key of keys) if (!isCommand(e[key])) fail(`"environment.${key}" must be a command array`);
-  refuseUnknown("environment.", e, keys);
-  return { start: e.start, stop: e.stop, status: e.status };
+  refuseUnknown("environment.", e, [...keys, "paths"]);
+  return { start: e.start, stop: e.stop, status: e.status, paths: e.paths === undefined ? [] : parsePaths("environment.paths", e.paths) };
+}
+
+/** Path patterns (glob.mjs). One spelled as no name git prints is refused: the check it is for would never speak, and nobody would know. */
+function parsePaths(field, paths) {
+  const usable = (p) => isString(p) && !/^!|[\\{]/.test(p) && p.split("/").every((part) => !["", ".", ".."].includes(part));
+  if (!Array.isArray(paths) || paths.length === 0 || !paths.every(usable)) {
+    fail(`"${field}" must list one or more path patterns from the repo's root, such as "src/**", with "/" between folders and no "/" at either end, no "." or ".." as a folder, no leading "!" and no "{", got ${JSON.stringify(paths)}`);
+  }
+  return [...paths];
 }
 
 function parseVerify(verify) {

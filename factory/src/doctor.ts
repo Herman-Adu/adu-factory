@@ -6,6 +6,7 @@ import { messageOf } from "./attempt.ts";
 import { MANAGER_TOOLS, ownWords, packageManagerOf, runScript, strayLockfiles, type PackageManager } from "../../scripts/worktree/package-manager.mjs";
 import { requiredSources, type RequiredSource } from "../../scripts/worktree/checks.mjs";
 import { NO_DIFF_LABEL } from "../../scripts/worktree/lib.mjs";
+import { serversOf } from "../../scripts/worktree/servers.mjs";
 import { parseConfig, type ChainConfig } from "../../scripts/worktree/config.mjs";
 import { ADDENDA_DIR, ADDENDA_RECORD, addendaDrift, addendaProblems, addendumFiles } from "./addenda.ts";
 import { INSTALL_AGAIN, hashText } from "./agents.ts";
@@ -451,6 +452,60 @@ export function checkChainConfig(probe: Probe): { finding: Finding; chain: Chain
   }
 }
 
+/** What is in a folder; nothing for a file. Throws for one that cannot be read, which is not the same as empty. */
+function within(probe: Probe, rel: string): string[] {
+  try {
+    return probe.list(rel);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOTDIR") return [];
+    throw e;
+  }
+}
+
+/** What the chain tells a change to the app from. Nothing in a repo that starts no server and no environment. */
+export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
+  const name = "app-paths";
+  const { environment, appPaths } = chain;
+  const hasServers = serversOf(chain) !== null;
+  if (!environment && !hasServers) return [];
+  const patterns = [...(appPaths ?? []), ...(environment?.paths ?? [])];
+  const unread: string[] = [];
+  /** The patterns `is` holds for; one it cannot tell goes to `unread`. */
+  const those = (is: (pattern: string) => boolean) => patterns.filter((pattern) => {
+    try {
+      return is(pattern);
+    } catch (e) {
+      unread.push(`could not check ${pattern}: ${reason(e)}`);
+      return false;
+    }
+  });
+  // The part of a pattern before its first `*` names a folder that has to be there with something in it; a pattern with none names a file or folder.
+  const missing = those((pattern) => {
+    const parts = pattern.split("/");
+    const wild = parts.findIndex((p) => p.includes("*"));
+    const fixed = wild === -1 ? parts : parts.slice(0, wild);
+    // Each folder in turn: Windows finds one in another case, and git prints the case it has.
+    return fixed.some((name, i) => !within(probe, fixed.slice(0, i).join("/") || ".").includes(name)) || (wild > 0 && within(probe, fixed.join("/")).length === 0);
+  });
+  // Matches the folder's own name and nothing in it.
+  const folders = those((p) => !p.includes("*") && !missing.includes(p) && within(probe, p).length > 0);
+  const problems = [
+    ...(appPaths === null ? ["`appPaths` is not set, so every file counts as the app and a ticket that changes only scripts needs a server too"] : []),
+    ...(environment && environment.paths.length === 0 ? [`\`environment.paths\` is not set, so no change is known to be one to how it is built${hasServers ? ", and a page review starts the dev servers without it: where they cannot run so, the app is down and no review of it can approve" : ""}`] : []),
+    ...(missing.length > 0 ? [`these match nothing, as what they name is absent or holds no file: ${missing.join(", ")}`] : []),
+    ...(folders.length > 0 ? [`these name a folder and match no file in it: ${folders.join(", ")}`] : []),
+    ...new Set(unread),
+  ];
+  if (problems.length === 0) return [ok(name, "worktree.config.json says which files are the app")];
+  const fixes = [
+    ...(folders.length > 0 ? [`write ${folders.map((f) => `${f}/**`).join(", ")}`] : []),
+    // Nothing is wrong with the config when all that happened is that a folder could not be read.
+    ...(problems.length > new Set(unread).size ? ['set them in worktree.config.json; the template\'s README, "Which servers a ticket needs", says how'] : []),
+    ...(unread.length > 0 ? ["make the folder that was not read readable, then re-run the doctor"] : []),
+  ];
+  return [warn(name, problems.join("; "), fixes.join("; "))];
+}
+
 /** The setting that allows each method in `repos/{owner}/{repo}`. */
 const MERGE_FLAGS = { squash: "allow_squash_merge", merge: "allow_merge_commit", rebase: "allow_rebase_merge" } as const;
 
@@ -494,7 +549,7 @@ export function runDoctor(probe: Probe, config: Pick<Config, "queueLabel" | "wai
   const lock = readLock(probe);
   const { finding: packageManager, pm } = checkPackageManager(probe);
   const { finding: chainConfig, chain } = checkChainConfig(probe);
-  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkFactoryAllow(probe, config.autoMerge), checkSandbox(probe, config.sandbox), checkIgnore(probe)];
+  const out: Finding[] = [checkLockBehind(probe, lock), checkChainEdited(probe, lock), checkAddenda(probe, lock), chainConfig, ...(chain === null ? [] : checkAppPaths(probe, chain)), packageManager, checkCiContract(probe.read(".github/workflows/ci.yml"), pm, chain?.requiredChecks ?? []), ...checkPackage(probe, pm), ...checkScripts(probe, pm, chain?.verify.steps ?? []), checkAutoMerge(probe, config.autoMerge), checkFactoryAllow(probe, config.autoMerge), checkSandbox(probe, config.sandbox), checkIgnore(probe)];
   const guard = (check: string, f: (repo: string) => Finding, unread = warn) => {
     if (probe.repo === null) return out.push(unread(check, "no GitHub origin, so this was not checked", "add an `origin` remote on github.com"));
     try {
