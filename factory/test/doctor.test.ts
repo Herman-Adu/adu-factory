@@ -48,8 +48,9 @@ describe("app paths", () => {
     assert.match(f?.fix ?? "", /apps\/\*\*/);
   });
   it("warns about a folder in another case, which Windows would find and git never prints", () => {
-    const [f] = checkAppPaths({ ...probe({}), list: (rel) => ({ ".": ["apps"], apps: ["web"], Apps: ["web"] })[rel] ?? [] }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["Apps/web/**"] }))));
-    assert.match(f?.message ?? "", /no such file or folder: Apps\/web\/\*\*/);
+    const [f] = checkAppPaths({ ...probe({}), list: (rel) => ({ ".": ["apps"], apps: ["web"], Apps: ["web"] })[rel] ?? [] }, parseConfig(JSON.parse(chainConfig({ devServer, appPaths: ["Apps/web/**", "Apps"] }))));
+    assert.match(f?.message ?? "", /no such file or folder: Apps\/web\/\*\*, Apps$/);
+    assert.doesNotMatch(f?.fix ?? "", /write/, "Apps/** would match nothing either");
   });
   it("warns about an environment that no change is known to need", () => {
     const [f] = judge({ devServer, appPaths: ["apps/**"], environment: { start: ["a"], stop: ["b"], status: ["c"] } });

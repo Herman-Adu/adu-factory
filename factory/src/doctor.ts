@@ -488,7 +488,7 @@ export function checkAppPaths(probe: Probe, chain: ChainConfig): Finding[] {
     return fixed.some((name, i) => !within(probe, fixed.slice(0, i).join("/") || ".").includes(name));
   });
   // Matches the folder's own name and nothing in it.
-  const folders = those((p) => !p.includes("*") && within(probe, p).length > 0);
+  const folders = those((p) => !p.includes("*") && !missing.includes(p) && within(probe, p).length > 0);
   const problems = [
     ...(appPaths === null ? ["`appPaths` is not set, so every file counts as the app and a ticket that changes only scripts needs a server too"] : []),
     ...(environment && environment.paths.length === 0 ? [`\`environment.paths\` is not set, so no change is known to be one to how it is built${hasServers ? ", and a page review starts the dev servers without it: where they cannot run so, the app is down and no review of it can approve" : ""}`] : []),
